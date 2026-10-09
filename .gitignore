@@ -22,3 +22,6 @@ build/
 
 # Local test scratch output (never committed)
 tmp/
+
+# Houdini HDA backups written on every asset save (also excluded from the wheel)
+python/kur1ous/dcc/backup/
