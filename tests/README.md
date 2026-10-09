@@ -1,0 +1,236 @@
+# kur1ous tests
+
+Two layers: DCC-free unit tests, and end-to-end suites that drive the real
+applications installed on this machine.
+
+## Unit tests (no DCC required)
+
+Every gather function takes its DCC module handle as an argument, so the
+recursion, de-duplication and error paths are covered by fakes:
+
+```
+python tests/test_geometry_codec.py       # .krsgeo ascii/binary codec + content address
+python tests/test_assigner.py             # look -> model slot assignment rules
+python tests/test_look_plan.py            # DCC look seam: planning, and the apply gap
+python tests/test_recursive_export.py     # recursive selection + output paths + UV weld
+python tests/test_python_api.py           # schema / transform smoke tests
+```
+
+`test_geometry_codec.py` needs the native module and pins the same entry points the DCC
+integrations use, so it covers real export/import behaviour: both encodings must decode to
+the same geometry, round-trip awkward `f32` values bit-exactly, reject non-finite
+coordinates (ASCII used to write an undecodable `null`), handle degenerate topology
+without the old `BufferError`, and give one geometry **one** content address regardless of
+the encoding chosen.
+
+## End-to-end tests
+
+Each script pins the checkout ahead of any installed copy of `kur1ous` and fails
+loudly if it loads the wrong one, so a stale install cannot produce a false pass.
+
+| DCC | command |
+|-----|---------|
+| Maya 2027 | `& "C:\Program Files\Autodesk\Maya2027\bin\mayapy.exe" tests\dcc\maya_recursive_roundtrip.py` |
+| Blender 5.2 | `& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup --python tests\dcc\blender_recursive_roundtrip.py` |
+| Houdini 22 | `& "C:\Program Files\Side Effects Software\Houdini 22.0.429\bin\hython.exe" tests\dcc\houdini_recursive_roundtrip.py` |
+| 3ds Max 2027 | see below |
+
+`3dsmaxbatch.exe` runs a Python script directly, but Python's `stdout` only
+reaches the listener log, so capture that and read it back:
+
+```powershell
+& "C:\Program Files\Autodesk\3ds Max 2027\3dsmaxbatch.exe" `
+    tests\dcc\max_recursive_roundtrip.py -v 1 -listenerlog tmp\max.log
+Select-String -Path tmp\max.log -Pattern '\[ok|\[FAIL|\[skip|passed'
+```
+
+Notes on what these suites can and cannot reach:
+
+- **Maya** — the full set: groups, nested groups, locators, sets, sets of sets,
+  intermediate shapes, the single-mesh path, and UV shell counts before/after a
+  round trip (a continuous 2-quad mesh must come back as 1 shell, a genuinely
+  seamed one as 2).
+- **Blender** — parent empties, collection empties, collections, mesh parents,
+  round trip, and the add-on operators. Calling `view_layer.update()` in the
+  exporter is what makes a world offset set through the API survive.
+- **Houdini** — subnets and geo objects, the enclosing OBJ transform, and node
+  paths. The recursion suite decodes the `.krsgeo` directly rather than importing,
+  to keep a read-only run; `houdini_uv_roundtrip.py` *does* exercise `import_model`
+  (it installs the digital asset and rewrites `kur1ous_krsgeo.hda`), so it backs
+  that tracked file up and restores it.
+- **3ds Max** — group heads and parent objects are verified live; **containers
+  are skipped**, because the container globals (`CreateContainer`,
+  `isContainerNode`) are not registered in a batch session. Containers use the
+  same `node.children` idiom as the verified group path (Autodesk.Max SDK,
+  `IContainerObject`: "Content nodes of containers are all children of the
+  container").
+
+## UV round-trip tests
+
+The same fixture everywhere — two quads sharing an edge, built twice: matching UVs
+across that edge (one shell) and different ones (a genuine seam, two shells) —
+exported and re-imported in both encodings:
+
+| DCC | command | checks |
+|-----|---------|--------|
+| Maya 2027 | part of `tests\dcc\maya_recursive_roundtrip.py` | UV ids + shells |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\blender_uv_roundtrip.py` | 20 |
+| Houdini 22 | `hython tests\dcc\houdini_uv_roundtrip.py` | 20 |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\max_uv_roundtrip.py -v 1 -listenerlog tmp\max_uv.log` | 12 |
+
+`_uv_probe.py` holds the fixture, the corner-UV maths and two shell counters:
+`uv_shell_count` works from UV *coordinates* (Blender and Houdini store UVs per
+corner, so coordinates are all there is to go on) and `map_shell_count` works from
+map-vertex *ids* (Maya and 3ds Max). The distinction matters: a writer that gives
+every corner its own map vertex still scores one shell under the coordinate-based
+counter, because the values are right — only the id-based count shows the split.
+That is exactly how Max's unseamed import hid until it was measured by id.
+
+## Look-apply tests
+
+`import_look(look, resolver)` builds real materials from a resolver's `MaterialDef`s,
+and each suite drives that end to end on a mesh with three slots named after the
+fixture look's bindings (`skin`, `cloth`, `eyes` — so the look's unbound `cloth` slot and
+a resolver missing a hash are both exercised):
+
+| DCC | command | checks |
+|-----|---------|--------|
+| Maya 2027 | `mayapy tests\dcc\maya_look_apply.py` | 9 |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\blender_look_apply.py` | 7 |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\max_look_apply.py -v 1 -listenerlog tmp\max_look.log` | 9 |
+| Houdini 22 | `hython tests\dcc\houdini_look_apply.py` | 14 |
+
+Each asserts the applied slots, the channel values the resolver asked for, the
+DCC-specific behaviour worth protecting (Maya restores the caller's selection and wires
+the texture to the colour channel; Blender drives the Principled BSDF sockets; Max
+replaces the sub-material in place and leaves unbound slots alone), the skip when a
+resolver does not cover a hash, and that `strict=True` refuses a partial resolver.
+
+## What a slot name is
+
+A slot is a **material**, not a shading group: Maya records the shader driving the group
+(a default cube exports `openPBR_shader1`, not `initialShadingGroup`), Blender and 3ds Max
+record material names, and Houdini records the material node name from the per-primitive
+`shop_materialpath` attribute (`skin` from `/mat/skin`) — so an equivalent scene exports
+the same slot names from all four. Which faces use which slot travels in the geometry
+payload as `face_slots` (`docs/krsgeo_spec.md`); a sidecar without it means every face
+uses slot 0, which is what sidecars written before 2026-10 mean.
+
+## Camera tests (`.krscam`)
+
+The camera layer is format-only, mirroring `.krsx`: a rig of cameras with shot parameters and
+a canonical placement that matches `.krsly`'s convention exactly, so a layout can position a
+camera with no further conversion.
+
+| Command | Checks |
+|---------|--------|
+| `cargo test -p kur1ous-camera` | 4 — round trip, kind check, parameter validation, identity defaults |
+| `python tests\test_camera.py` | 7 — round trip, defaults, layout-convention agreement, save/load, refusals, a light rig is not a camera rig, the fixture |
+
+The fixture check doubles as a **cross-language agreement test**: `tests/fixtures/hero_cams.krscam`
+is written by the Rust crate (`cargo run -p kur1ous-fixtures --bin gen-fixtures`) and then
+loaded and compared against the rig the Python API builds, so the two implementations must
+agree exactly.
+
+## Layout tests (`.krsly` hand-off)
+
+`import_layout(path, models=None)` places each layout node's model at its canonical
+transform under its parent, parents first. The fixture translates the *parent* as well, so a
+local-vs-world mix-up cannot hide: the child's world must be (1, 0, 2.5) m against the
+parent's (0, 0, 2) m, while the offset between them stays the local (1, 0, 0.5) m.
+
+| DCC | command | checks |
+|-----|---------|--------|
+| all | `python tests\test_layout_apply.py` | lookup, ordering, transform conversion |
+| Maya 2027 | `mayapy tests\dcc\maya_layout_apply.py` | 6 |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\blender_layout_apply.py` | 6 |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\max_layout_apply.py -v 1 -listenerlog tmp\max_layout.log` | 6 |
+| Houdini 22 | `hython tests\dcc\houdini_layout_apply.py` | 6 |
+
+The DCC-free suite is the one that pins conventions: a canonical rotation about the up axis
+must become a rotation about the *scene's* up axis (the linear part is conjugated with the
+axis change, not merely axis-swapped), and an identity layout transform must stay the
+identity in a Z-up centimetre scene. Getting that wrong is invisible in a translation-only
+test and tilts every parented child.
+
+## Transform tests (canonical-space agreement)
+
+Separate from the suites above, because they answer a different question: does
+the same physical object survive the trip? Each harness authors the **same
+physical object** (a 1x2x3 m tetrahedron) under the **same physical transform**
+in metres — zero transform, translate (2, 3, 4) m, rotate 90 deg about the up
+axis, uniform scale 2, and all three combined — and checks both directions:
+
+- **canonical export** — `decode_geometry_uv(data, "Y", 1.0)` must equal the
+  physical world positions in metres, so a unit or axis mistake cannot cancel
+  itself out between the expectation and the code under test;
+- **round trip** — re-importing must reproduce the original world positions.
+
+| DCC | command | unit settings covered |
+|-----|---------|----------------------|
+| Maya 2027 | `mayapy tests\dcc\maya_transforms.py` | cm, m, mm scenes |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\blender_transforms.py` | `scale_length` 1.0, 0.01 |
+| Houdini 22 | `hython tests\dcc\houdini_transforms.py` | hip unit length m, cm |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\max_transforms.py -v 1 -listenerlog tmp\max_xform.log` | metres, inches |
+| all four | `python tests\dcc\compare_transforms.py` | — |
+
+Each harness writes its raw numbers to `%TEMP%\kur1ous_transform_<dcc>.json`,
+which `compare_transforms.py` reads back. Only DCCs sharing an up axis are
+compared directly: identical object-space numbers describe a *different*
+physical object in a Y-up DCC than in a Z-up one, so the per-DCC check is the
+conversion test and the pairwise check catches a wrong axis map.
+
+### Cross-DCC hand-off (A exports, B imports)
+
+The transform suites above prove each DCC converts *to* canonical space
+correctly. This proves the other half — that geometry exported by one DCC
+arrives correctly in another. Each harness authors the same physical probe,
+exports it, and records its own world positions in metres; every other DCC then
+imports those files and records what it read back. Both sides are converted into
+canonical space with their own up axis, so a Y-up destination and a Z-up source
+are directly comparable.
+
+```powershell
+$env:KUR1OUS_HANDOFF_DIR  = "D:\kur1ous\tmp\handoff"
+$env:KUR1OUS_HANDOFF_MODE = "export"   # run all four harnesses (commands above)
+$env:KUR1OUS_HANDOFF_MODE = "import"   # run all four harnesses again
+python tests\dcc\compare_handoff.py
+```
+
+Each destination uses its **own default scene unit** (Maya cm, Blender m,
+Houdini m, 3ds Max inches), which is what a user gets out of the box. Expected
+result — all twelve directed pairs agree in canonical space:
+
+```
+  source \ dest         maya    blender    houdini        max
+  maya                   --   4.44e-16          0   4.44e-16
+  blender          4.44e-16         --   4.44e-16          0
+  houdini                 0   4.44e-16         --   4.44e-16
+  max              4.44e-16          0   4.44e-16         --
+```
+
+Scope: this covers the geometry's position, orientation and scale (the world
+transform is baked into the blob at export). Scene *hierarchy* is `.krsly`
+layout's job and is not part of the mesh import path; UVs and material slots are
+carried separately (Maya's UV weld is covered by
+`maya_recursive_roundtrip.py`).
+
+### Application quirks these harnesses encode (measured, not assumed)
+
+- **Maya** — `MFnMesh.getPoints` and `MDagPath.inclusiveMatrix` always work in
+  Maya's internal unit (centimetres), *never* the scene's display unit, so the
+  exporter converts with a fixed 0.01 (`_INTERNAL_METERS_PER_UNIT`). Pairing the
+  display unit with API values made a metre scene export 100x too large while
+  Maya's own round trip still looked perfect.
+- **3ds Max** — `snapshotAsMesh` returns **world**-space geometry, so the
+  exporter applies only the Z-up -> Y-up conversion plus the unit scale;
+  `getVert` on a node is world space while `getVert node.mesh` is object space.
+  Its Euler `rotation` property is clockwise-positive about Z, and assigning
+  `rotation` *after* `pos` rotates the position vector too (giving `R @ T @ S`),
+  so authors should assign `pos` last.
+- **Houdini** — `geo.createPolygon([points])` silently creates a 0-vertex
+  polygon on Houdini 22; use `createPolygon()` then `addVertex()`. A geometry
+  with no faces also makes the native encoder raise `BufferError` ("buffer
+  contents are insufficiently aligned for i32") instead of a clear message.
+- **Blender** — `matrix_world` is stale until the depsgraph is evaluated, which
+  is why the exporter calls `view_layer.update()` before reading transforms.

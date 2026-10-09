@@ -1,0 +1,9 @@
+
+Extension Map
+Extension	Name	Purpose	Status
+.krs	Plain	JSON form of any family member (debug/diff/VC)	v0.1
+.krsm	Model	Geometry + material slots — the look target	v0.1
+.krsz	Look	Textures + material bindings	v0.1
+.krsx	Light	Lighting rig / HDRI / render context	v0.2 (reserved)
+.krsc	Combo	Model + Look + Light bundle	v0.3 (reserved)
+.krsl	Library	Collection of looks / lights / presets	v0.4 (reserved)

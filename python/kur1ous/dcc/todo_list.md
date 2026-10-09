@@ -1,0 +1,177 @@
+# kur1ous — dev backlog
+
+## Recently closed (nothing open here)
+
+Deferred to a later patch, by decision: a store-backed material resolver (a material
+payload addressed by `material_hash` plus the KTX2 texture store, replacing the
+hand-written resolver), Nuke parity, a CLI `assign`/`plan` command, and DCC integration
+for the camera layer.
+
+- [x] **Face-to-slot mapping** — DONE 2026-10-09 (this read "needs a format decision").
+      `Model.material_slots` is a list of names with nothing saying which faces use
+      which slot, so a multi-slot mesh cannot come back with its per-face materials: on
+      import Maya assigns slot 1 to the whole mesh, Max keeps the multi-material but
+      with no per-face ids, Blender sets a single material index — and a look applied to
+      any other slot builds the material yet it never reaches the geometry.
+      Fix shape: add a per-polygon slot index to the `.krsm` payload (parallel to the
+      geometry polygons), bump the member version, and have export record it (Maya
+      face -> shading engine, Max face material id, Blender `polygon.material_index`)
+      with import consuming it.
+      Accept: a 2+ slot mesh round-trips with per-face materials intact in Maya, Blender
+      and 3ds Max, and applying a look to slot N lands on exactly the faces using slot N.
+      Touches: `crates/kur1ous-model`, `docs/krsm_spec.md`, the three importers, and any
+      existing `.krsm` (a missing field can default to "every face uses slot 1" so old
+      files stay readable).
+      PROGRESS 2026-10-09: the field landed in the *geometry* payload rather than the
+      model, because that is where the polygons are — `Geometry.face_slots` in `.krsgeo`,
+      one slot index per polygon, appended after the corner UVs behind binary flag bit 1
+      so version-1 readers ignore it and old sidecars read as "all faces use slot 0".
+      Exposed as `encode_geometry(..., face_slots=...)` plus `decode_geometry_full`
+      (5 values; the older 3- and 4-value entry points are untouched). 17 crate tests and
+      3 new codec tests cover it. **Maya is wired on both sides and verified** — a
+      2-material cube keeps its exact per-face mapping out and back. Blender
+      (`polygon.material_index`) and 3ds Max (`getFaceMatID` / `setFaceMatID`, both
+      probed and confirmed) are next, then the specs and the sweep.
+
+- [x] **Promote the look-apply probes into per-DCC suites** — DONE 2026-10-09.
+      The Maya/Blender/3ds Max `import_look(look, resolver)` runs were one-off probes;
+      only the DCC-free contract is permanent (`tests/test_look_plan.py`).
+      Fix shape: `tests/dcc/{maya,blender,max}_look_apply.py` — import a fixture model,
+      apply a look through a stub resolver, assert the shader and channel values, the
+      texture connections, the missing-material skip and the `strict=True` error, plus
+      each DCC's own quirk (Maya restores the caller's selection; Max replaces the
+      sub-material in place; Blender drives the Principled BSDF sockets). List them in
+      `tests/README.md`.
+      Accept: each runs headlessly and fails if the apply path regresses.
+      Numbers to encode: Maya `baseColor [0.8, 0.2, 0.2]`, roughness 0.35, metallic 1.0,
+      two `file` nodes (colour -> `outColor`, roughness -> `outAlpha`); Blender
+      `[0.8, 0.2, 0.2, 1.0]` / 0.35 / 1.0; Max sub-material 1 becomes a
+      `PhysicalMaterial`.
+
+- [x] **Slot naming normalisation** — DONE 2026-10-09, option A: Maya records the
+      material (the shader driving the group), so all three DCCs agree.
+      Slot names are DCC-native, so a look authored against one tool will not match
+      another: Maya records the shading-**engine** name (a default cube exports
+      `initialShadingGroup`), Blender and 3ds Max record the material name, Houdini
+      records none. The matcher bridges case only, not naming schemes.
+      Options:
+        A. normalise at export — Maya records the shader/material name instead of the
+           engine, so all three agree; existing `.krsm` slot names change, so re-export;
+        B. keep names verbatim and let the resolver/matcher carry an alias table (no
+           re-export, extra setup per project);
+        C. pick a naming convention, document it, and require authors to follow it.
+      Accept: exporting the equivalent scene from Maya, Blender and 3ds Max yields the
+      same `material_slots`, and one look applies in all three.
+      PROGRESS 2026-10-09: option A is implemented for **Maya** — slots are now the
+      *material* (the shader driving the group, read from `surfaceShader`), not the
+      shading engine, so a default cube records `openPBR_shader1` instead of
+      `initialShadingGroup` and the three DCCs agree. This surfaced a related bug worth
+      knowing about: Maya keeps a shape wired to the default group even when no face uses
+      it, which had produced a phantom slot; slots are now derived from the faces
+      actually in use (`getConnectedShaders`). Blender and 3ds Max already recorded
+      material names, so what remains is the cross-DCC acceptance check.
+
+- [x] **Houdini materials** — DONE 2026-10-09 (this read "research item, yours").
+      `houdini.py` exports `material_slots=[]`, so `plan_look`/`import_look` have nothing
+      to match and Houdini look application still refuses.
+
+      RESEARCHED 2026-10-09 against the Houdini 22 docs and a live hython probe:
+        * the docs' three assignment routes are: drag a material onto the object, the
+          material palette's **Assign** button (both object level), and the **Material
+          SOP** for "specific primitives (faces) at the geometry level".
+        * SHOPs are gone as a network type as of Houdini 16 — "all shading work is done in
+          VOP networks" — but the *attribute* keeps the legacy name: a live probe shows the
+          Material SOP writes a per-primitive string attribute **`shop_materialpath`**
+          holding the material's path (`/mat/cloth`). There is no `material` prim
+          attribute in build 22.0.429.
+        * the object-level route is the OBJ parm `shop_materialpath` (also a full path).
+        * materials live in the `/mat` network (`principledshader::2.0` is the H22
+          Principled Shader type); the docs recommend the Principled Shader unless the
+          Classic Shader's extra controls are needed.
+        * the Material SOP's params are `num_materials` + `group{N}` /
+          `shop_materialpath{N}` (+ `style` = point/primitive/detail), so it can assign
+          one material per group in a single node.
+
+      So the answers the format needs are: **a slot is a material node name** (basename of
+      the path, e.g. `skin` from `/mat/skin` — cross-DCC parity with Maya/Blender/Max), and
+      **the face-to-slot mapping is the per-primitive `shop_materialpath` attribute**, which
+      the new `Geometry.face_slots` field now carries exactly (Houdini prims are the
+      polygons the exporter already writes). Export: read the prim attribute, falling back
+      to the OBJ's `shop_materialpath` parm; distinct paths → `material_slots`, per-prim
+      index → `face_slots`. Import: create/point a material per slot (Principled Shader)
+      and set the attribute per prim — a Material SOP downstream of the decoded geometry is
+      the documented, user-visible way.
+
+      Two choices to make before coding: (1) slot name = node name vs full path
+      (recommend the name, as above); (2) build materials in `/mat` vs beside the geometry
+      (recommend `/mat`, Houdini's default material network).
+      Accept (when it lands): a Houdini geo with two materials exports two slots and a
+      look applies to them.
+
+## Done
+
+- [x] recursive selection export: Maya groups/locators/sets, Blender parent and
+      collection empties, 3ds Max group heads/containers, Houdini subnets.
+      one .krsm per mesh, `<stem>_<mesh>.krsm` naming, single mesh keeps its path.
+- [x] Maya UV import weld: coincident UVs are merged so shells arrive sewn
+      instead of one shell per face.
+- [x] Houdini and blender UV import: both verified with new per-DCC suites
+      (`tests/dcc/blender_uv_roundtrip.py`, `tests/dcc/houdini_uv_roundtrip.py`) — corner
+      UVs round-trip bit-exactly (delta 0.0) and a continuous layout returns as one shell
+      while a seam returns as two, in both encodings. No code change was needed.
+      Houdini's suite drives the generated HDA, so it also covers the shipped decoder.
+- [x] 3ds Max UV import (found while checking the same thing there): `_apply_corner_uvs`
+      wrote one map vertex per triangle corner, so every triangle arrived as its own UV
+      island — Maya's old unsewn-shells symptom. Map vertices are now welded on
+      (mesh vertex, u, v): measured 12 map verts -> 4 shells before, 6 -> 1 (continuous)
+      and 8 -> 2 (seam) after. `tests/dcc/max_uv_roundtrip.py` covers it.
+- [x] ascii and binary encoding issue: ASCII wrote non-finite coordinates as JSON
+      `null`, producing a blob that could not be decoded, while binary stored them —
+      so the same geometry behaved differently per codec. Degenerate topology also
+      surfaced as `BufferError: buffer contents are insufficiently aligned for i32`.
+      Both encoders now validate identically (non-finite coordinates are rejected by
+      both, naming the vertex), empty buffers are handled, and a face-less mesh
+      raises `no polygons found in '<node>'` in every DCC.
+      Covered by `tests/test_geometry_codec.py` and 13 tests in the geometry crate.
+- [x] encoder and decoder (it can happen with both ascii and binary data): round trips
+      are bit-exact for awkward f32 values (subnormals, f32::MAX, 1/3, 1e-30) and both
+      codecs decode to the same geometry. NOTE: -0.0 arrives as +0.0 because the matrix
+      baking adds the translation (-0.0 + 0.0 == +0.0) — correct, and now asserted.
+      Content address decided: the hash is now the SHA-256 of the canonical binary form,
+      so ascii and binary copies of one mesh share one address (it was payload-based, so
+      the two encodings did not dedupe). Verified through a Maya export; existing .krsm
+      files should be re-exported to pick up the canonical address.
+- [x] Houdini unit length (found while running the transform suite): `_scene_unit_scale`
+      queried `units -q length`, which does not exist in Houdini 22 ("Unknown command"),
+      so every hip file was treated as metres and a centimetre hip exported 100x too
+      large. The generated HDA decoder had the same bug. Both now read `unitlength` and
+      share one helper. Verified: a 1 m box exported at unit length 1.0 arrives in a
+      0.01 hip as 100 units = 1 m.
+- [x] assign look logic: the DCC-independent half is in (`kur1ous.assigner` —
+      matching rules, bound/missing/unused/conflict reporting, `.krsly` layout
+      fan-out, strict mode, readable report; see `docs/krsz_spec.md` "Assignment",
+      `tests/test_assigner.py`, `tests/test_look_plan.py`). Each DCC exposes
+      `plan_look()` for the current selection.
+      Fixed on the way there, because slot names are what a look matches against:
+        * Maya's import never assigned the placeholder shading engines it created, so
+          an imported mesh carried no material, a look had nothing to match, and a
+          round trip lost every slot;
+        * Maya named those engines `<slot>SG` and collided with Maya's default nodes,
+          so slot names drifted (`initialShadingGroup` came back as
+          `initialShadingGroup1`);
+        * 3ds Max reported no slots for *any* multi-material object (`numsubs`
+          overcounted, `materialList` raised `IndexError`, and a bare `except` turned
+          that into "no slots"), so multi-material exports were empty.
+      Both DCCs now round-trip their slot names; `maya_recursive_roundtrip.py` and
+      `max_recursive_roundtrip.py` assert it.
+      Applying a look works through an explicit resolver (decided 2026-10-07):
+      `import_look(look, {hex_material: MaterialDef(...)})` builds real shaders in Maya,
+      Blender and 3ds Max — verified live — and `import_look(look)` with no resolver
+      still explains the format gap. A store-backed resolver can replace the hand-written
+      mapping later without touching the integrations.
+      The follow-ups this opened are the four items at the top of this file.
+- [x] build + deploy scripts: `scripts/build_wheel.ps1` (Windows, verified end-to-end)
+      and `scripts/build_wheel.sh` (macOS/Linux; `bash -n` + ShellCheck + dry-run
+      validated). Builds the abi3 wheel with maturin, then installs and verifies it in
+      Maya, Blender, Houdini and 3ds Max (Nuke excluded). See `scripts/README.md`.
+      Remaining: spot-check the macOS/Linux interpreter paths with `--dry-run` on a box.

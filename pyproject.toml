@@ -1,0 +1,48 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "kur1ous"
+version = "0.1.0"
+description = "Look development system: content-addressed, mmap-friendly .krs* formats"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Kayla Man" }]
+keywords = ["vfx", "lookdev", "cg", "pipeline", "3d"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+
+[project.optional-dependencies]
+numpy = ["numpy>=1.23"]
+
+[tool.maturin]
+# The Rust core lives in a workspace crate; the pure-Python package is under python/.
+manifest-path = "crates/kur1ous-py/Cargo.toml"
+module-name = "kur1ous._native"
+python-source = "python"
+bindings = "pyo3"
+
+# Dev-only files that must not ship inside the wheel. Everything under
+# python-source is packaged, so without this the deploy script copies these into
+# every DCC as well:
+#   * import_*.py — manual harnesses that run destructive code at IMPORT time
+#     (import_maya calls cmds.file(new=True), import_max calls resetMaxFile), so
+#     `import kur1ous.dcc.import_maya` in a live session destroys the scene; they
+#     also hard-code D:\kur1ous paths.
+#   * backup/    — HDA history kept for reference.
+#   * todo_list.md — development notes.
+#
+# Patterns are filesystem paths relative to the project root (the python-source
+# form). Matching by wheel-archive path also works today but maturin warns that
+# it is deprecated and will be removed.
+exclude = [
+    "python/kur1ous/dcc/import_*.py",
+    "python/kur1ous/dcc/backup/*",
+    "python/kur1ous/dcc/todo_list.md",
+]

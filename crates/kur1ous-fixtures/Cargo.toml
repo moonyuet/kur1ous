@@ -1,0 +1,17 @@
+[package]
+name = "kur1ous-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kur1ous-model = { workspace = true }
+kur1ous-look = { workspace = true }
+kur1ous-light = { workspace = true }
+kur1ous-camera = { workspace = true }
+kur1ous-layout = { workspace = true }
+
+[[bin]]
+name = "gen-fixtures"
+path = "src/main.rs"

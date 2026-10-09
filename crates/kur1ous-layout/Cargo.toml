@@ -1,0 +1,12 @@
+[package]
+name = "kur1ous-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+kur1ous-index = { workspace = true }
+kur1ous-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

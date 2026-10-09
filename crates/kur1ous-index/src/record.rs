@@ -1,0 +1,129 @@
+//! The 64-byte index record shared by every `.krs*` container.
+
+use bytemuck::{Pod, Zeroable};
+
+/// Magic identifier shared by all kur1ous index records.
+pub const MAGIC: [u8; 4] = *b"KRS1";
+
+/// Size of a serialized record in bytes.
+pub const RECORD_SIZE: usize = 64;
+
+/// Logical kind of the payload a record points at.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RecordKind {
+    /// `.krs` — plain JSON form (debug/diff).
+    Json = 0x01,
+    /// `.krsm` — geometry + material slots.
+    Model = 0x02,
+    /// `.krsz` — textures + material bindings.
+    Look = 0x03,
+    /// `.krsx` — lighting rig / HDRI / render context.
+    Light = 0x04,
+    /// `.krsc` — model + look + light bundle.
+    Combo = 0x05,
+    /// `.krsl` — collection of looks / lights / presets.
+    Library = 0x06,
+    /// `.krsly` — static model placement / scene layout.
+    Layout = 0x07,
+    /// `.krscam` — cameras for a shot / the camera layer.
+    Camera = 0x08,
+    /// Anything else; kept for forward compatibility.
+    Unknown(u8),
+}
+
+impl RecordKind {
+    pub const fn from_byte(b: u8) -> Self {
+        match b {
+            0x01 => Self::Json,
+            0x02 => Self::Model,
+            0x03 => Self::Look,
+            0x04 => Self::Light,
+            0x05 => Self::Combo,
+            0x06 => Self::Library,
+            0x07 => Self::Layout,
+            0x08 => Self::Camera,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub const fn as_byte(self) -> u8 {
+        match self {
+            Self::Json => 0x01,
+            Self::Model => 0x02,
+            Self::Look => 0x03,
+            Self::Light => 0x04,
+            Self::Combo => 0x05,
+            Self::Library => 0x06,
+            Self::Layout => 0x07,
+            Self::Camera => 0x08,
+            Self::Unknown(b) => b,
+        }
+    }
+}
+
+/// A single 64-byte index record.
+///
+/// Layout (all little-endian):
+/// - `magic`    [0..4]   `KRS1`
+/// - `kind`     [4]      payload kind code
+/// - `flags`    [5]      reserved, zero in v0.1
+/// - `version`  [6..8]   member version
+/// - `offset`   [8..16]  payload start within the container
+/// - `size`     [16..24] payload byte length
+/// - `hash`     [24..56] SHA-256 of the payload
+/// - `reserved` [56..64] zero
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct KRSRecord {
+    pub magic: [u8; 4],
+    pub kind: u8,
+    pub flags: u8,
+    pub version: u16,
+    pub offset: u64,
+    pub size: u64,
+    pub hash: [u8; 32],
+    pub reserved: [u8; 8],
+}
+
+impl KRSRecord {
+    /// Build a record pointing at a payload.
+    pub const fn new(kind: u8, version: u16, offset: u64, size: u64, hash: [u8; 32]) -> Self {
+        Self {
+            magic: MAGIC,
+            kind,
+            flags: 0,
+            version,
+            offset,
+            size,
+            hash,
+            reserved: [0; 8],
+        }
+    }
+
+    /// The record's kind as an enum.
+    pub fn kind(&self) -> RecordKind {
+        RecordKind::from_byte(self.kind)
+    }
+
+    /// True if the record carries the expected magic.
+    pub fn validate(&self) -> bool {
+        self.magic == MAGIC
+    }
+
+    /// Serialize to a 64-byte array.
+    pub fn to_bytes(&self) -> [u8; RECORD_SIZE] {
+        let mut out = [0u8; RECORD_SIZE];
+        out.copy_from_slice(bytemuck::bytes_of(self));
+        out
+    }
+
+    /// Deserialize from a slice of at least 64 bytes.
+    ///
+    /// The copy is alignment-independent; safe to call on any slice.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let src = bytes.get(..RECORD_SIZE)?;
+        let record: Self = bytemuck::pod_read_unaligned(src);
+        record.validate().then_some(record)
+    }
+}

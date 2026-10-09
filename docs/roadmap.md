@@ -1,0 +1,201 @@
+# Roadmap — the content layers
+
+This is the *content* architecture: which layers of scene data the `.krs*` family carries,
+what exists today, and what each remaining layer needs. `docs/architecture.md` covers the
+*stack* (DCC plugins → Python API → bindings → Rust core); this covers the payloads.
+
+## Where the family stands
+
+| Layer | Extension | Kind | State |
+|---|---|---|---|
+| Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, verified in 4 DCCs |
+| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs; no *material payload* format yet |
+| Layout | `.krsly` | `0x07` | **half** — import in 4 DCCs; capture (DCC → file) not built |
+| Camera | `.krscam` | `0x08` | **format done** — no DCC integration yet |
+| Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
+| Rig / skeleton | — | — | **not started** |
+| Animation | — | — | **not started** |
+| FX cache | — | — | **not started** |
+| Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
+| Library | `.krsl` | `0x06` | reserved (v0.4) |
+
+## Layer 1 — assets (content of one thing)
+
+### Mesh — done
+Nothing outstanding. Geometry is content-addressed on its canonical binary form, so ASCII and
+binary agree; new data has been added as **append-only sections** twice already (corner UVs,
+face slots), which is the mechanism every later layer should reuse.
+
+### Material — the gap is the store, not Houdini
+Material *application* is finished in all four DCCs, Houdini included: slots come from
+`shop_materialpath`, per-polygon assignment from `face_slots`, import rebuilds a Material SOP
+plus Principled Shaders, and the suite covers it (14 checks). The probe also confirmed every
+texture parm I mapped exists, including the four I had inferred.
+
+What is genuinely missing is that **material definitions have no serialised form**. A `.krsz`
+binds `material_hash` values, but nothing in the family can *produce* one: today the caller
+hands `import_look` a hand-written resolver mapping hash → `MaterialDef`. So a look travels,
+but the materials it points at do not.
+
+To do:
+1. **A material payload member** (proposed: `.krsmt`, `Kind::Material`, `0x0D`) carrying a
+   material definition — the canonical channels plus texture references. `.krsz` bindings
+   then resolve against real files rather than a host-supplied map.
+2. **A store-backed resolver**: address → file on disk (or in a pack), replacing the
+   hand-written mapping without touching any DCC integration, because the resolver seam is
+   already in place.
+3. **Texture payloads**: KTX2, and content-addressed texture files.
+4. **Houdini shader backend**: keep `principledshader::2.0` as the default, make the backend
+   a profile (type name + channel→parm map + texture strategy) so MaterialX
+   (`mtlxstandard_surface`) can be added for Karma/Solaris without a rewrite. It expresses
+   `specular`, which Principled cannot.
+5. **Decisions**: where `specular` goes on Principled (`reflect` recommended over dropping
+   it); whether `import_look` may overwrite an existing material of the same name (it does
+   today, in Maya and Houdini alike).
+
+### Camera — format done, integration next
+`kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
+in place and tested. Outstanding:
+1. **DCC import/export** in the four DCCs: create/read a camera and set focal length, film
+   back, clip range and placement. Real conversion table needed — Maya's film aperture is in
+   **inches**, Blender's sensor in mm, Max drives **FOV**, Houdini uses focal + aperture.
+2. **Field review** before anyone builds on it: sensor height, lens shift, shutter, focus
+   distance, anamorphic squeeze are all cheap now and a version bump later.
+3. **Layout interaction**: a `.krsly` node can currently only reference a `model`. If a layout
+   is to place a camera, either `LayoutNode` gains an optional `camera` field or a shot-level
+   member references both. Adding fields is safe — the Rust decoders ignore unknown fields,
+   so old readers keep working.
+4. **`python/kur1ous/dcc/camera.py`** is the 0-byte placeholder this work fills.
+
+### Rig — not started
+The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
+named joints with transforms**, which is `LayoutNode` again with bind poses.
+
+Proposed split, following glTF (`JOINTS_0`/`WEIGHTS_0` on the mesh, skin separate) and USD
+(`primvars:skel:jointIndices/Weights` on the mesh, `SkelRoot` separate):
+- **`.krsr` (Rig, `0x09`)**: joint hierarchy (name, parent, transform), inverse bind
+  matrices, optional joint orientation/length.
+- **Skin weights stay with the vertices**, as new append-only sections in `.krsgeo`
+  (e.g. joints + weights, four influences per vertex). `.krsm` gains an optional `rig`
+  reference. This keeps old readers working and avoids a "do the counts still match?" class
+  of bug between two files.
+- **Ingest via the DCCs' own FBX/USD import**, then capture into the canonical model — do
+  not write FBX parsers. Target the tractable node types: Maya joints + `skinCluster`,
+  Blender armature + vertex groups, Houdini KineFX skeleton + `jointdeform`, 3ds Max the
+  standard Skin modifier (Biped/CAT are the awkward ones).
+- **Acceptance test**: a rigged mesh handed between two DCCs keeps joint names, hierarchy and
+  order; bind-pose world positions match; **deformed vertex positions match for a handful of
+  poses** within tolerance. That last one is the real test — the analogue of the transform
+  suite.
+
+### Animation — not started
+Two levels, and they are different layers:
+1. **Object/transform animation** — time-varying `.krsly` transforms. The natural first step.
+2. **Rig animation** — joint channels, plus blend-shape weights.
+
+To do:
+- **`.krsa` (Animation, `0x0A`)**: channels keyed by **name** (layout node name or joint name),
+  keyframes of `[time, value, interpolation]`, plus a sampled/baked mode so one format covers
+  artist curves and shot hand-off. Curves are editable; samples are exact. Both are needed.
+- **Canonical time**, exactly as metres are canonical: record seconds plus fps and frame
+  range, and convert at the DCC boundary. Maya, Blender, Max and Houdini all disagree on fps
+  and frame origin, so this is the same class of decision as metres-per-unit and deserves the
+  same treatment.
+- Naming is what makes it composable: keying channels by the names a layout already defines
+  means a clip can drive any rig placed by that layout.
+
+### FX cache — not started
+Where content addressing finally pays off: a cache is geometry over time, and **identical
+frames store once**. A 100-frame cache of a mostly-static object costs one payload, not 100.
+
+To do:
+- **`.krsf` (Cache, `0x0B`)**: a manifest of `frames: [{frame, geometry_hash, size}]` plus
+  the content-addressed `.krsgeo` blobs. Same canonical time rule as animation.
+- **Extra per-vertex attributes** (velocity, seeds) as further append-only sections.
+- **Point clouds are a different payload**, not polygons: a separate member (`0x0C`) rather
+  than bending `.krsgeo`.
+- **Volumes/VDB: reference, don't embed.** VDB is huge and OpenVDB/Houdini own it; carry the
+  path plus a content hash so moves and dedupe are still detectable.
+- **Compression is a prerequisite, and it belongs in the store, not the payload.** The
+  address is the hash of the *canonical uncompressed* form, so compressing the container
+  keeps every hash stable while caches shrink. Decide this before the first cache lands.
+- **Acceptance test**: frame range, vertex counts and per-frame positions match across DCCs,
+  plus a dedupe assertion (bytes for a static object over N frames ≈ one payload).
+
+## Layer 2 — assembly
+
+### Layout — half done
+Import works in four DCCs. Outstanding, and blocked on one decision:
+1. **Capture (DCC → `.krsly`)**: `export_model(..., layout=...)` writing one node per mesh,
+   `parent` from the DAG/collection/container hierarchy, `model` = the `.krsm` stem, and a
+   shared `scene_matrix_to_canonical` inverse of the existing conversion.
+2. **The blocker**: geometry blobs currently bake the **world** transform, so local
+   transforms in a layout would double-transform on import. §3.1 already prescribes the fix —
+   record the local transform *instead of* baking — but it changes what a `.krsm` contains
+   when exported with a layout, so it needs a decision.
+3. **Then**: the two-DCC nested-group round trip (§3.1's own acceptance test) and wiring
+   `assigner.plan_for_layout` so one look can be fanned across a whole set from a DCC session.
+4. Model-less nodes (pure transforms) now import correctly as empties in all four DCCs.
+
+### Combo (`.krsc`) and Library (`.krsl`)
+Reserved. A combo is model + look + light (+ later rig/cache); a library is a collection of
+looks/lights/presets. Both get easier once materials have a payload form.
+
+## Layer 3 — services and tooling
+
+| Concern | State | Note |
+|---|---|---|
+| mmap reader, SHA-256, index record | done | |
+| Store-backed resolver | not started | the material layer's real gap |
+| KTX2 textures | not started | deferred by decision |
+| Payload compression | not started | prerequisite for caches |
+| Canonical time | not started | prerequisite for animation and caches |
+| Nuke parity | stub | excluded from build/deploy by decision |
+| CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
+| `docs/architecture.md` | **stale** | missing Max/Nuke, missing the geometry/layout/camera/fixtures crates, claims KTX2 and zip store-mode, says Python 3.9+ (the wheel is `abi3-py311`) |
+
+## Kind codes and extensions to allocate
+
+| Kind | Extension | Member | Status |
+|---|---|---|---|
+| `0x08` | `.krscam` | Camera | taken |
+| `0x09` | `.krsr` | Rig / skeleton | proposed |
+| `0x0A` | `.krsa` | Animation | proposed |
+| `0x0B` | `.krsf` | FX cache manifest | proposed |
+| `0x0C` | `.krspt` | Point cloud | proposed |
+| `0x0D` | `.krsmt` | Material payload | proposed |
+
+`0x05` (Combo) and `0x06` (Library) stay reserved for their bundles.
+
+## Recommended order
+
+Ordered by dependency, not by size:
+
+1. **Layout capture + round trip** — smallest, finishes a half-built layer, unblocks
+   `plan_for_layout`. Needs the bake decision first.
+2. **Camera DCC integration** — the format already exists, so this is conversion tables and
+   four small integrations.
+3. **Material payload + store-backed resolver** — closes the material layer properly, and
+   KTX2 rides along with it.
+4. **Rig** — the big one; needs the in-geometry-weights decision and a target node type per
+   DCC.
+5. **Animation** — needs canonical time and rig names to target.
+6. **FX cache** — needs canonical time and the compression decision.
+7. **Light rig** — the stub becomes real; natural companion to camera/shot work.
+8. **Tooling** — Nuke parity, CLI, and a refresh of `docs/architecture.md`.
+
+## Decisions that block work
+
+1. **Layout bake semantics** — object space + layout-driven placement (recommended), or
+   world-baked blobs + hierarchy-only layouts.
+2. **Camera fields** — confirm the v0.1 set before integration, since adding later is a
+   version bump.
+3. **Skin weights** — in the geometry blob (recommended, append-only section) or a separate
+   member.
+4. **Animation exchange** — curves, baked samples, or both (recommended: both, one member).
+5. **Cache compression and VDB** — compress in the store, not the payload (recommended);
+   reference VDB rather than embedding it.
+6. **Material store shape** — a material payload member plus on-disk resolution
+   (recommended), or keep host-supplied resolvers indefinitely.
+7. **Houdini shader backend** — third-party timing: Principled now, MaterialX when
+   Karma/Solaris is on the table.

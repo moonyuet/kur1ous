@@ -1,0 +1,894 @@
+"""Maya integration.
+
+Importing this module does not require ``maya.cmds`` — the DCC package is only
+imported inside the functions that need it. It mirrors the Blender integration:
+``export_model`` writes a ``.krsm`` + ``.krsgeo`` pair from the selected mesh,
+and ``import_model`` rebuilds a mesh from such a pair.
+
+Maya is Y-up. Its API works in Maya's internal linear unit — the centimetre —
+whatever the scene's *display* unit is, while canonical ``.krs*`` space is
+right-handed, Y-up, meters; geometry is therefore converted with a fixed 0.01
+factor on both paths (see :data:`_INTERNAL_METERS_PER_UNIT`).
+
+Selection is walked **recursively** on export: selecting a group, an empty
+transform used as a locator, or a set (``objectSet``, display layer, render
+layer) exports every mesh underneath it, one ``.krsm`` per mesh.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from array import array
+
+# Allow this file to be used as a standalone Maya script: expose the sibling
+# package directory so `kur1ous` is importable either way.
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from kur1ous import _ensure_native
+from kur1ous.assigner import AssignmentReport, MatchPolicy
+from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair
+from kur1ous.dcc._look import (
+    COLOR_CHANNELS,
+    DEFAULT_POLICY,
+    LookApplication,
+    as_rgb,
+    as_scalar,
+    cannot_apply,
+    look_report,
+    resolve_material,
+)
+from kur1ous.look import Look
+from kur1ous.model import Model
+
+# Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
+UP_AXIS = "Y"
+UNITS = "meters"
+
+# Meters per Maya linear unit. Maya defaults to centimeters.
+_LINEAR_UNITS = {
+    "mm": 0.001,
+    "cm": 0.01,
+    "m": 1.0,
+    "km": 1000.0,
+    "in": 0.0254,
+    "ft": 0.3048,
+    "yd": 0.9144,
+}
+
+# Maya's API always works in Maya's internal linear unit — the centimetre —
+# regardless of the scene's display unit: ``MFnMesh.getPoints`` and
+# ``MDagPath.inclusiveMatrix`` both return centimetres. Geometry conversion must
+# therefore use *this* constant and never :func:`_scene_unit_scale`, which
+# describes the display unit only. Pairing the display unit with API values
+# makes a metre scene export 100x too large and a millimetre scene 10x too small.
+_INTERNAL_METERS_PER_UNIT = 0.01
+
+# Node types that hold *other* nodes instead of geometry. Selecting one only
+# makes sense if its members are walked recursively.
+_SET_TYPES = ("objectSet", "shadingEngine", "displayLayer", "renderLayer")
+
+# Tolerance (in UV space) used when welding coincident UVs on import.
+_UV_WELD_TOLERANCE = 1e-6
+
+
+def _require_cmds():
+    try:
+        from maya import cmds  # type: ignore
+    except ImportError as exc:  # pragma: no cover - only inside Maya
+        raise RuntimeError("maya.cmds is only available inside Maya") from exc
+    return cmds
+
+
+def _require_api():
+    try:
+        from maya.api import OpenMaya as api  # type: ignore
+    except ImportError as exc:  # pragma: no cover - only inside Maya
+        raise RuntimeError("maya.api.OpenMaya is only available inside Maya") from exc
+    return api
+
+
+def _scene_unit_scale(cmds) -> float:
+    """Meters per Maya *display* linear unit in the current scene (0.01 for cm).
+
+    Informational only: Maya's API does not use display units. Convert geometry
+    with :data:`_INTERNAL_METERS_PER_UNIT` instead.
+    """
+    try:
+        unit = cmds.currentUnit(query=True, linear=True)
+    except (AttributeError, RuntimeError):
+        return 0.01
+    return _LINEAR_UNITS.get(str(unit).lower(), 0.01)
+
+
+def _transform_matrix(scene_up: str, scale: float, world):
+    """Row-major 4x4 mapping object-local space to canonical Y-up meters.
+
+    ``world`` is the mesh's world matrix as a flat, row-major 4x4 in
+    column-vector convention (translation in the 4th column), matching what
+    the Rust core applies to object-space vertices.
+    """
+    scaled = [scale * value for value in world]
+    if scene_up == "Y":
+        return scaled
+    # Z-up source: (x, y, z) -> (x, z, -y), i.e. swap and negate rows 1 and 2.
+    return [
+        scaled[0], scaled[1], scaled[2], scaled[3],
+        scaled[8], scaled[9], scaled[10], scaled[11],
+        -scaled[4], -scaled[5], -scaled[6], -scaled[7],
+        scaled[12], scaled[13], scaled[14], scaled[15],
+    ]
+
+
+def _node_name(name) -> str:
+    """Strip any component suffix: ``|group|pCubeShape1.f[0:5]`` -> the node."""
+    return str(name).split(".")[0]
+
+
+def _object_type_name(cmds, name) -> str:
+    """``cmds.objectType`` that reports "unknown" instead of raising."""
+    try:
+        return str(cmds.objectType(name))
+    except Exception:
+        return "unknown"
+
+
+def _is_intermediate(cmds, shape_path) -> bool:
+    """True for construction-history shapes, which must never be exported."""
+    try:
+        return bool(cmds.getAttr(shape_path + ".intermediateObject"))
+    except Exception:
+        return False
+
+
+def _set_members(cmds, name):
+    """Return the members of a set, display layer or render layer."""
+    node_type = _object_type_name(cmds, name)
+    try:
+        if node_type == "displayLayer":
+            members = cmds.editDisplayLayerMembers(name, query=True)
+        elif node_type == "renderLayer":
+            members = cmds.editRenderLayerMembers(name, query=True)
+        else:
+            members = cmds.sets(name, query=True)
+    except Exception:
+        return []
+    return [str(member) for member in (members or [])]
+
+
+def _descendant_meshes(cmds, name):
+    """Return the mesh shapes below ``name``, intermediates excluded."""
+    try:
+        found = cmds.listRelatives(
+            name,
+            allDescendents=True,
+            fullPath=True,
+            type="mesh",
+            noIntermediate=True,
+        )
+    except Exception:
+        found = []
+    return [str(shape) for shape in (found or [])]
+
+
+def _collect_mesh_paths(cmds, selection=None):
+    """Return every mesh shape reachable from ``selection``, in DAG order.
+
+    Selection entries are walked recursively so that picking a group node, a
+    locator-style empty transform, or a set exports the meshes *inside* it
+    instead of failing with "has no mesh shape". Sets may contain other sets and
+    transforms, so the walk tracks what it has visited and cannot loop.
+    """
+    if selection is None:
+        selection = cmds.ls(selection=True, long=True) or []
+    selection = [entry for entry in (selection or []) if entry]
+    if not selection:
+        raise ValueError("select a mesh, group, locator or set first (or pass mesh=...)")
+
+    ordered = []
+    seen = set()
+    visited = set()
+
+    def add(shape_path):
+        # Normalise to a full DAG path before de-duplicating: the same shape
+        # reached through a group (long names) and through a set (which often
+        # stores short names) must export once, not twice.
+        try:
+            resolved = cmds.ls(shape_path, long=True) or []
+        except Exception:
+            resolved = []
+        canonical = str(resolved[0]) if resolved else shape_path
+        if canonical not in seen and not _is_intermediate(cmds, canonical):
+            seen.add(canonical)
+            ordered.append(canonical)
+
+    def visit(name):
+        name = _node_name(name)
+        if not name or name in visited:
+            return
+        visited.add(name)
+
+        node_type = _object_type_name(cmds, name)
+        if node_type == "mesh":
+            add(name)
+            return
+        if node_type in _SET_TYPES:
+            for member in _set_members(cmds, name):
+                visit(member)
+            return
+        # Any other DAG node — transform, group, joint, locator — contributes
+        # everything below it. A shape with no mesh descendants contributes
+        # nothing, which is the honest answer for a bare locator.
+        for shape_path in _descendant_meshes(cmds, name):
+            add(shape_path)
+
+    for entry in selection:
+        visit(entry)
+
+    if not ordered:
+        described = ", ".join(
+            f"{entry!r} ({_object_type_name(cmds, _node_name(entry))})"
+            for entry in selection[:5]
+        )
+        raise ValueError(f"no meshes found under the selection: {described}")
+    return ordered
+
+
+def _mesh_handles(api, mesh_paths):
+    """Return ``(path, MDagPath, MFnMesh)`` for each mesh path."""
+    handles = []
+    for mesh_path in mesh_paths:
+        selector = api.MSelectionList()
+        selector.add(mesh_path)
+        dag = selector.getDagPath(0)
+        handles.append((mesh_path, dag, api.MFnMesh(dag)))
+    return handles
+
+
+def _selected_mesh(cmds, api, mesh=None):
+    """Return ``(full_path, MDagPath, MFnMesh)`` for the first mesh selected.
+
+    Kept for single-mesh callers; :func:`export_model` uses the recursive
+    :func:`_collect_mesh_paths` directly.
+    """
+    if mesh is None:
+        selection = None
+    elif isinstance(mesh, str):
+        selection = [mesh]
+    else:
+        selection = list(mesh)
+    mesh_paths = _collect_mesh_paths(cmds, selection)
+    return _mesh_handles(api, mesh_paths[:1])[0]
+
+
+def _world_matrix(dag):
+    """Flat, row-major 4x4 world matrix of the mesh in column-vector form.
+
+    Maya stores transforms in row-vector convention (translation in the bottom
+    row); the Rust core expects column-vector convention (translation in the
+    4th column), so this returns the transpose.
+    """
+    matrix = dag.inclusiveMatrix()
+    m = [matrix[k] for k in range(16)]  # flat, row-major: m00, m01, ..., m33
+    # Transpose to column-vector convention (translation in the 4th column).
+    return [
+        m[0], m[4], m[8], m[12],
+        m[1], m[5], m[9], m[13],
+        m[2], m[6], m[10], m[14],
+        m[3], m[7], m[11], m[15],
+    ]
+
+
+def _extract_geometry(api, fn_mesh):
+    """Pull positions, topology and assigned face-vertex UVs via the API."""
+    points = fn_mesh.getPoints(api.MSpace.kObject)
+
+    verts = array("f")
+    for point in points:
+        verts.extend((point.x, point.y, point.z))
+
+    offsets = array("i", [0])
+    indices = array("i")
+    total = 0
+    for i in range(fn_mesh.numPolygons):
+        count = fn_mesh.polygonVertexCount(i)
+        total += count
+        offsets.append(total)
+        poly_verts = fn_mesh.getPolygonVertices(i)
+        for j in range(count):
+            indices.append(int(poly_verts[j]))
+    corner_uvs = None
+    if fn_mesh.numUVSets:
+        u_values, v_values = fn_mesh.getUVs()
+        uv_counts, uv_ids = fn_mesh.getAssignedUVs()
+        if sum(uv_counts) == len(indices):
+            corner_uvs = array("f")
+            for uv_id in uv_ids:
+                corner_uvs.extend((u_values[uv_id], v_values[uv_id]))
+    return verts, offsets, indices, corner_uvs
+
+
+def _weld_uv_corners(indices, corner_uvs, tolerance=_UV_WELD_TOLERANCE):
+    """Collapse per-corner UVs into shared UV indices.
+
+    Giving every polygon corner its own UV index (what the importer used to do)
+    leaves coincident UVs un-welded: the UV editor then shows one shell per
+    face instead of one sewn pack. Welding on ``(mesh vertex, u, v)`` re-sews
+    corners that share a vertex *and* the same UV value, while genuine UV seams
+    — same vertex, different UV — stay split.
+
+    Returns ``(u_values, v_values, uv_indices)``, where ``uv_indices`` is in
+    polygon-corner order and aligns with ``indices``.
+    """
+    if corner_uvs is None:
+        return None, None, None
+
+    scale = 1.0 / tolerance
+    lookup = {}
+    u_values = []
+    v_values = []
+    uv_indices = []
+    for corner, vertex in enumerate(indices):
+        u = corner_uvs[2 * corner]
+        v = corner_uvs[2 * corner + 1]
+        key = (int(vertex), round(u * scale), round(v * scale))
+        uv_id = lookup.get(key)
+        if uv_id is None:
+            uv_id = len(u_values)
+            lookup[key] = uv_id
+            u_values.append(u)
+            v_values.append(v)
+        uv_indices.append(uv_id)
+    return u_values, v_values, uv_indices
+
+
+def _short_name(path: str) -> str:
+    """Strip the leading ``|`` DAG path down to the node name."""
+    return path.rsplit("|", 1)[-1]
+
+
+def _mesh_material_map(cmds, api, fn_mesh):
+    """Return ``(material_names, face_slots)`` for one mesh.
+
+    Both come from a single pass over ``getConnectedShaders``, which is the only
+    reliable source: ``listConnections`` also reports shading groups the shape is
+    still wired to but that own no faces (Maya keeps the shape attached to the
+    default ``initialShadingGroup`` after every face is reassigned), and a slot list
+    containing a phantom material would not match the exported faces.
+
+    A slot is a *material* — the shader driving the group — because that is what
+    Blender and 3ds Max record too. ``face_slots`` is one slot index per polygon, or
+    ``None`` when the mesh has no materials at all.
+    """
+    try:
+        shaders, assignments = fn_mesh.getConnectedShaders(0)
+    except Exception:
+        return [], None
+
+    used = {int(assignment) for assignment in assignments}
+    names = []
+    index_of_position = {}
+    for position, shader in enumerate(shaders):
+        if position not in used:
+            continue  # connected but owns no faces: not a slot
+        try:
+            engine = api.MFnDependencyNode(shader).name()
+        except Exception:  # pragma: no cover - unreadable shader node
+            continue
+        connected = cmds.listConnections(engine + ".surfaceShader") or []
+        if connected:
+            name = connected[0]
+        else:
+            # A group with no shader still names its slot, minus Maya's convention.
+            name = engine[:-3] if engine.endswith("_SG") else engine
+        if name not in names:
+            names.append(name)
+        index_of_position[position] = names.index(name)
+
+    if not names:
+        return [], None
+
+    polygon_count = int(fn_mesh.numPolygons)
+    face_slots = [0] * polygon_count
+    for face, assignment in enumerate(assignments):
+        if 0 <= face < polygon_count:
+            face_slots[face] = index_of_position.get(int(assignment), 0)
+    return names, face_slots
+
+
+def _layout_name(node) -> str:
+    """A layout node name from a Maya node: its last DAG segment, namespaces kept."""
+    return str(node).rsplit("|", 1)[-1]
+
+
+def export_model(path, encoding="ascii", mesh=None, layout=None, bake=None):
+    """Export the selected mesh(es) as ``.krsm`` model(s).
+
+    Writes each descriptor to its own ``.krsm`` file and the content-addressed
+    geometry blob beside it as ``.krsgeo``. The selection is walked recursively,
+    so selecting a group, a locator-style empty transform or a set exports every
+    mesh underneath it.
+
+    ``mesh`` optionally names a mesh, a list of meshes, or any node whose
+    subtree should be exported; the current selection is used when omitted.
+    ``encoding`` is the geometry codec: "ascii" (readable) or "binary"
+    (compact).
+
+    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out —
+    one node per mesh, parented by the DAG, each carrying its *local* transform — and
+    leaves the placement out of the geometry so applying the layout reproduces the scene
+    instead of doubling the transform. ``bake="world"`` keeps the world placement baked
+    (the default when no layout is asked for) and makes the layout hierarchy-only.
+    ``layout`` may be ``True`` for ``<stem>.krsly`` or an explicit path.
+
+    Returns a list of :class:`~kur1ous.model.Model`, one per mesh found, in DAG
+    order. A single mesh writes exactly ``path``; several meshes write
+    ``<stem>_<mesh>.krsm`` next to it, so nothing is silently overwritten. A captured
+    layout references each model by its ``.krsm`` stem, which is what makes it resolvable
+    beside the file it belongs to.
+    """
+    from kur1ous.dcc._layout import capture_layout
+    from kur1ous.dcc._export import layout_path_for
+    from kur1ous.layout import IDENTITY
+
+    cmds = _require_cmds()
+    api = _require_api()
+    native = _ensure_native()
+    if bake not in (None, "world", "object"):
+        raise ValueError("bake must be 'world', 'object' or None")
+    bake_world = (bake == "world") if bake else layout is None
+
+    if mesh is None:
+        selection = None
+    elif isinstance(mesh, str):
+        selection = [mesh]
+    else:
+        selection = list(mesh)
+
+    mesh_paths = _collect_mesh_paths(cmds, selection)
+    output_paths = plan_output_paths(
+        path, [_short_name(mesh_path) for mesh_path in mesh_paths]
+    )
+    unit_scale = _INTERNAL_METERS_PER_UNIT
+    entries = []
+
+    models = []
+    for (mesh_path, dag, fn_mesh), output_path in zip(
+        _mesh_handles(api, mesh_paths), output_paths
+    ):
+        verts, offsets, indices, corner_uvs = _extract_geometry(api, fn_mesh)
+        require_polygons(_short_name(mesh_path), offsets, indices)
+        material_slots, face_slots = _mesh_material_map(cmds, api, fn_mesh)
+        world = _world_matrix(dag)
+        matrix = _transform_matrix("Y", unit_scale, world if bake_world else IDENTITY)
+
+        encoded, digest = native.encode_geometry(
+            verts,
+            matrix,
+            offsets,
+            indices,
+            encoding,
+            corner_uvs,
+            None if face_slots is None else array("i", face_slots),
+        )
+
+        model = Model(
+            name=_short_name(mesh_path),
+            material_slots=material_slots,
+            geometry_hash=bytes(digest),
+            geometry_size=len(encoded),
+        )
+        write_pair(model, output_path, encoded)
+        models.append(model)
+
+        if layout:
+            transform = (cmds.listRelatives(mesh_path, parent=True) or [None])[0]
+            node = _layout_name(transform) if transform else model.name
+            above = cmds.listRelatives(transform, parent=True) if transform else None
+            entries.append(
+                (
+                    node,
+                    # The layout references a *file*, so it records the .krsm stem —
+                    # `Model.name` stays the descriptor's own name.
+                    os.path.splitext(os.path.basename(output_path))[0],
+                    _layout_name(above[0]) if above else None,
+                    world,
+                )
+            )
+
+    if layout:
+        capture_layout(
+            os.path.splitext(os.path.basename(path))[0], entries, "Y", unit_scale
+        ).save(layout_path_for(path, layout))
+
+    return models
+
+
+def import_model(path):
+    """Rebuild a mesh from a ``.krsm`` model + its ``.krsgeo`` blob.
+
+    Creates the mesh geometry, the material for every slot the model names, and a
+    transform, then applies those materials **per face** using the geometry's
+    ``face_slots`` (one material index per polygon) and selects the transform. When
+    no assignment was recorded every face takes slot 0, which is what older sidecars
+    mean. UVs are welded by :func:`_weld_uv_corners`, so the mesh arrives with
+    continuous UV shells instead of one shell per face. Returns the new transform
+    name.
+    """
+    cmds = _require_cmds()
+    api = _require_api()
+    native = _ensure_native()
+
+    model = Model.load(path)
+
+    geometry_path = os.path.splitext(path)[0] + ".krsgeo"
+    with open(geometry_path, "rb") as fh:
+        data = fh.read()
+
+    verts_flat, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
+        data, "Y", _INTERNAL_METERS_PER_UNIT
+    )
+
+    points = api.MPointArray()
+    for i in range(0, len(verts_flat), 3):
+        points.append(api.MPoint(verts_flat[i], verts_flat[i + 1], verts_flat[i + 2]))
+
+    counts = api.MIntArray()
+    for i in range(len(offsets) - 1):
+        counts.append(offsets[i + 1] - offsets[i])
+
+    connects = api.MIntArray()
+    for index in indices:
+        connects.append(index)
+
+    fn_mesh = api.MFnMesh()
+    fn_mesh.create(points, counts, connects)
+    if corner_uvs is not None:
+        u_values, v_values, uv_indices = _weld_uv_corners(indices, corner_uvs)
+        fn_mesh.setUVs(array("f", u_values), array("f", v_values))
+        fn_mesh.assignUVs(counts, array("i", uv_indices))
+
+    shape_path = fn_mesh.name()
+    transform = cmds.listRelatives(shape_path, parent=True, fullPath=True)[0]
+    transform = cmds.rename(transform, model.name)
+
+    engines = [_ensure_material(cmds, slot)[0] for slot in model.material_slots]
+    shapes = cmds.listRelatives(transform, shapes=True, fullPath=True) or []
+    if engines and shapes:
+        shape = shapes[0]
+        groups = {}
+        for face, slot in enumerate(face_slots or []):
+            if 0 <= slot < len(engines):
+                groups.setdefault(slot, []).append(face)
+        if not groups:
+            # No assignment recorded: the whole mesh takes the first slot.
+            groups = {0: list(range(len(offsets) - 1))}
+        for slot, faces in groups.items():
+            cmds.sets(_face_components(shape, faces), edit=True, forceElement=engines[slot])
+
+    cmds.select(transform, replace=True)
+    return transform
+
+
+def _face_components(shape, faces):
+    """Compact Maya face component strings, e.g. ``shape.f[0:3]``."""
+    out = []
+    start = previous = None
+    for face in sorted(faces):
+        if start is None:
+            start = previous = face
+        elif face == previous + 1:
+            previous = face
+        else:
+            out.append(_face_range(shape, start, previous))
+            start = previous = face
+    if start is not None:
+        out.append(_face_range(shape, start, previous))
+    return out
+
+
+def _face_range(shape, start, end):
+    return f"{shape}.f[{start}]" if start == end else f"{shape}.f[{start}:{end}]"
+
+
+def _ensure_shading_group(cmds, slot):
+    """Return the shading group for ``slot`` — ``<slot>_SG`` — creating it if absent.
+
+    The group is Maya's own convention for a material; the *slot name* is the
+    material, which is what an export records and what Blender and 3ds Max record
+    too.
+    """
+    name = slot or "kur1ous_material"
+    engine_name = f"{name}_SG"
+    existing = cmds.ls(engine_name, type="shadingEngine") or []
+    if existing:
+        return existing[0]
+    return cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=engine_name)
+
+
+def _ensure_material(cmds, slot):
+    """Return ``(shading group, shader)`` for ``slot``, creating what is missing.
+
+    An existing shader of that name is reused, so importing the same model twice (or
+    round-tripping it) does not multiply materials and the recorded slot name stays
+    stable.
+    """
+    name = slot or "kur1ous_material"
+
+    shader = None
+    for candidate in cmds.ls(name) or []:
+        try:
+            if cmds.attributeQuery("outColor", node=candidate, exists=True):
+                shader = candidate
+                break
+        except Exception:  # pragma: no cover - unreadable node
+            continue
+    if shader is None:
+        shader = cmds.shadingNode("standardSurface", asShader=True, name=name)
+
+    engine = _ensure_shading_group(cmds, name)
+    cmds.connectAttr(f"{shader}.outColor", f"{engine}.surfaceShader", force=True)
+    return engine, shader
+
+
+def import_layout(path, models=None):
+    """Place a ``.krsly`` layout's models into the scene.
+
+    Each node's model is imported, parented under the node's parent and *then* moved to
+    the node's transform — the transform is local to the parent, so parenting comes first.
+    A node with no model is a pure transform: an empty group for children to hang on.
+    Matrices are converted from canonical Y-up metres into Maya's axes and internal units,
+    in Maya's row-vector convention. ``models`` maps a model name to a ``.krsm`` path and
+    overrides looking for ``<name>.krsm`` beside the layout. Returns
+    ``{node name: transform}``, parents first.
+    """
+    from kur1ous.dcc._layout import (
+        canonical_matrix_to_scene,
+        order_layout_nodes,
+        resolve_layout_models,
+    )
+    from kur1ous.layout import Layout
+
+    cmds = _require_cmds()
+    layout = Layout.load(path)
+    found, missing = resolve_layout_models(
+        layout, os.path.dirname(os.path.abspath(path)), models
+    )
+    if missing:
+        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
+
+    created = {}
+    for entry in order_layout_nodes(layout):
+        if entry.model:
+            child = import_model(found[entry.model])
+        else:
+            # A model-less node is a pure transform — the empty a layout hangs
+            # children on (report §3.1 proposal 2).
+            child = cmds.group(empty=True, name=entry.name)
+        parent = created.get(entry.parent)
+        if parent:
+            moved = cmds.parent(child, parent)
+            if moved:
+                child = moved[0]
+        cmds.xform(
+            child,
+            matrix=canonical_matrix_to_scene(
+                entry.transform, "Y", _INTERNAL_METERS_PER_UNIT, row_vector=True
+            ),
+        )
+        created[entry.name] = child
+    return created
+
+
+def plan_look_for_layout(
+    look: Look, layout, models=None, policy: MatchPolicy = DEFAULT_POLICY
+) -> AssignmentReport:
+    """Plan one look across a whole ``.krsly``, without importing it first.
+
+    Every placement that references a model becomes its own target, keyed by **node
+    name**, so the same model placed twice is planned twice — that is what makes one look
+    fan across a set. ``models`` maps a model name to a ``.krsm`` path and overrides
+    looking beside the layout. Apply the result with :func:`import_layout` followed by
+    :func:`import_look`.
+    """
+    from kur1ous.assigner import plan_for_layout
+    from kur1ous.dcc._layout import load_layout_models
+    from kur1ous.layout import Layout
+
+    if isinstance(layout, str):
+        directory = os.path.dirname(os.path.abspath(layout))
+        layout = Layout.load(layout)
+    else:
+        directory = None
+    models_by_name, missing = load_layout_models(layout, directory, models)
+    if missing:
+        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
+    return plan_for_layout(look, layout, models_by_name, policy)
+
+
+def plan_look(look: Look, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
+    """Report what applying ``look`` to the current selection would assign.
+
+    Reads the material slots of every selected mesh — the same slots an export
+    records — so a look that does not fit the scene is visible before anything is
+    created in it.
+    """
+    try:
+        from maya import cmds  # type: ignore
+    except ImportError as exc:  # pragma: no cover - only inside Maya
+        raise RuntimeError("maya.cmds is only available inside Maya") from exc
+
+    api = _require_api()
+    targets = [
+        (_short_name(mesh_path), _mesh_material_map(cmds, api, fn_mesh)[0])
+        for mesh_path, _dag, fn_mesh in _mesh_handles(api, _collect_mesh_paths(cmds))
+    ]
+    return look_report(look, targets, policy)
+
+
+# Shader presets a resolver may name, and the attribute each canonical channel maps
+# to on them. A preset that lacks an attribute simply reports the channel as a note.
+_MAYA_SHADERS = {
+    "": "standardSurface",
+    "standard_surface": "standardSurface",
+    "standardSurface": "standardSurface",
+    "lambert": "lambert",
+    "blinn": "blinn",
+    "phong": "phong",
+}
+
+_MAYA_CHANNELS = {
+    "color": "baseColor",
+    "roughness": "specularRoughness",
+    "metallic": "metalness",
+    "specular": "specular",
+    "emission": "emissionColor",
+    "opacity": "opacity",
+}
+
+
+def _set_channel(cmds, node, attribute, value):
+    """Set ``node.attribute`` from a canonical channel value; False when it cannot.
+
+    Driven by the attribute's own type: a colour attribute takes an RGB triple (a
+    plain number becomes grey), a scalar attribute takes a float. A channel a texture
+    already drives is disconnected first, so applying a look twice replaces that
+    texture instead of failing on a connected attribute.
+    """
+    if not cmds.attributeQuery(attribute, node=node, exists=True):
+        return False
+    try:
+        kind = cmds.getAttr(f"{node}.{attribute}", type=True)
+    except Exception:  # pragma: no cover - unreadable attribute
+        return False
+
+    if kind.endswith("3"):  # double3, float3, ...: a colour or vector attribute
+        rgb = as_rgb(value)
+        if rgb is None:
+            return False
+        # No `type` hint: Maya infers the compound type from the attribute, and
+        # naming it wrongly (double3 on standardSurface's float3 baseColor) is
+        # rejected outright.
+        arguments = (rgb[0], rgb[1], rgb[2])
+    else:
+        scalar = as_scalar(value)
+        if scalar is None:
+            return False
+        arguments = (scalar,)
+
+    plug = f"{node}.{attribute}"
+    try:
+        cmds.setAttr(plug, *arguments)
+        return True
+    except RuntimeError:
+        pass
+
+    for source in cmds.listConnections(plug, source=True, destination=False, plugs=True) or []:
+        try:
+            cmds.disconnectAttr(source, plug)
+        except RuntimeError:  # pragma: no cover - already gone
+            pass
+    try:
+        cmds.setAttr(plug, *arguments)
+        return True
+    except RuntimeError:
+        return False
+
+
+def _apply_material_def(cmds, slot, definition):
+    """Build ``definition`` as the material for ``slot``.
+
+    Reuses the slot's existing shader when it is already the requested type, and
+    otherwise moves that node aside — renamed, never deleted — so the new shader can
+    take the slot's name, which is what an export records. Returns
+    ``(shader, notes)``: the shader now driving the slot, and the canonical channels
+    it has no attribute for.
+    """
+    requested = definition.shader.strip()
+    shader_type = _MAYA_SHADERS.get(requested, requested or "standardSurface")
+    base = definition.name or slot or "kur1ous_material"
+
+    engine, current = _ensure_material(cmds, slot)
+    if current is not None and cmds.nodeType(current) != shader_type:
+        cmds.rename(current, f"{base}_replaced")
+        current = None
+    shader = current if current is not None else cmds.shadingNode(
+        shader_type, asShader=True, name=base
+    )
+
+    notes = []
+    for channel, value in definition.values.items():
+        attribute = _MAYA_CHANNELS.get(channel)
+        if attribute is None or not _set_channel(cmds, shader, attribute, value):
+            notes.append(f"{shader_type} has no channel for {channel!r}")
+
+    cmds.connectAttr(f"{shader}.outColor", f"{engine}.surfaceShader", force=True)
+
+    for channel, path in definition.textures.items():
+        attribute = _MAYA_CHANNELS.get(channel)
+        if attribute is None or not cmds.attributeQuery(attribute, node=shader, exists=True):
+            notes.append(f"{shader_type} has no channel for {channel!r}")
+            continue
+        file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
+        cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+        # A colour channel takes the texture's colour, a scalar channel its alpha.
+        source = "outColor" if channel in COLOR_CHANNELS else "outAlpha"
+        cmds.connectAttr(f"{file_node}.{source}", f"{shader}.{attribute}", force=True)
+
+    return shader, notes
+
+
+def import_look(
+    look: Look,
+    resolver=None,
+    policy: MatchPolicy = DEFAULT_POLICY,
+    strict: bool = False,
+) -> LookApplication:
+    """Apply ``look`` to the selected meshes using ``resolver``.
+
+    ``resolver`` maps a binding's hex material address to a
+    ``kur1ous.dcc._look.MaterialDef`` (a mapping or a callable). Passing none raises
+    the format-gap error, because a binding holds only content addresses.
+
+    Each planned slot gets a shader built from its definition and connected to the
+    slot's shading engine, replacing the placeholder material. ``strict`` raises when
+    any planned slot could not be built. Note that a ``.krsm`` records slot names
+    without a face-to-slot mapping, so only the slots actually assigned to a mesh
+    (its first) show the material across the geometry.
+    """
+    if resolver is None:
+        raise cannot_apply("Maya")
+    cmds = _require_cmds()
+
+    report = plan_look(look, policy)
+    applied = []
+    skipped = []
+    notes = []
+    # Creating nodes moves Maya's selection, so put it back: the caller selected the
+    # meshes they wanted looked, not the file nodes this builds.
+    previous = cmds.ls(selection=True, long=True) or []
+    try:
+        for target in report.targets:
+            for entry in target.slots:
+                definition = resolve_material(resolver, entry.material, entry.slot)
+                if definition is None:
+                    skipped.append((target.model, entry.slot, f"no material for {entry.material}"))
+                    continue
+                shader, channel_notes = _apply_material_def(cmds, entry.slot, definition)
+                applied.append((target.model, entry.slot, entry.material))
+                notes.extend((target.model, entry.slot, note) for note in channel_notes)
+                del shader
+    finally:
+        remaining = [node for node in previous if cmds.objExists(node)]
+        if remaining:
+            cmds.select(remaining, replace=True)
+
+    result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
+    if strict and not result.complete:
+        raise ValueError(
+            "Maya: look could not be fully applied:\n  "
+            + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
+        )
+    return result

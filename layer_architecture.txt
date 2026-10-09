@@ -1,0 +1,7 @@
+Layer 1: Camera Layer 
+         Layout Layer
+
+Layer 2: Model Layer / Light Layer / Cache Layer
+
+Layer 3: Model → Texture Layer
+         Model → Rig & Animation Layer

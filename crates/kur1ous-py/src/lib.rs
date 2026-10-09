@@ -1,0 +1,388 @@
+//! PyO3 bindings exposing the Rust core to Python.
+//!
+//! Compiled by maturin as `kur1ous._native` (see `pyproject.toml`). The
+//! pure-Python package in `python/kur1ous/` imports it and provides the
+//! ergonomic API surface on top.
+//!
+//! Encode/decode functions exchange the member payload as a JSON string: the
+//! Python dataclasses serialize to the same schema the Rust structs use.
+
+use pyo3::buffer::PyBuffer;
+use pyo3::exceptions::{PyIOError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+use kur1ous_camera::CameraRig;
+use kur1ous_geometry::Geometry;
+use kur1ous_layout::Layout;
+use kur1ous_light::LightRig;
+use kur1ous_look::Look;
+use kur1ous_model::Model;
+
+/// Hash arbitrary bytes and return the lowercase hex SHA-256.
+#[pyfunction]
+fn sha256_hex(data: &[u8]) -> String {
+    kur1ous_hash::sha256_hex(data)
+}
+
+/// Open a `.krs*` container and list its index records.
+///
+/// Returns a list of `(kind, offset, size, hex_hash)` tuples.
+#[pyfunction]
+fn read_records(path: &str) -> PyResult<Vec<(u8, u64, u64, String)>> {
+    let mapped = kur1ous_index::MappedFile::open(path).map_err(PyIOError::new_err)?;
+    let index = mapped.index();
+
+    let mut out = Vec::new();
+    if let Some(records) = index.records() {
+        for record in records {
+            out.push((
+                record.kind,
+                record.offset,
+                record.size,
+                kur1ous_hash::hex(&record.hash),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Encode a model from its JSON form into a `.krsm` container.
+#[pyfunction]
+fn encode_model(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+    let model: Model = serde_json::from_str(payload_json).map_err(value_err)?;
+    let bytes = model.encode().map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Decode a `.krsm` container into its JSON model form.
+#[pyfunction]
+fn decode_model(data: &[u8]) -> PyResult<String> {
+    let model = Model::decode(data).map_err(value_err)?;
+    serde_json::to_string(&model).map_err(value_err)
+}
+
+/// Encode a look from its JSON form into a `.krsz` container.
+#[pyfunction]
+fn encode_look(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+    let look: Look = serde_json::from_str(payload_json).map_err(value_err)?;
+    let bytes = look.encode().map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Decode a `.krsz` container into its JSON look form.
+#[pyfunction]
+fn decode_look(data: &[u8]) -> PyResult<String> {
+    let look = Look::decode(data).map_err(value_err)?;
+    serde_json::to_string(&look).map_err(value_err)
+}
+
+/// Encode a light rig from its JSON form into a `.krsx` container.
+#[pyfunction]
+fn encode_light(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+    let rig: LightRig = serde_json::from_str(payload_json).map_err(value_err)?;
+    let bytes = rig.encode().map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Decode a `.krsx` container into its JSON rig form.
+#[pyfunction]
+fn decode_light(data: &[u8]) -> PyResult<String> {
+    let rig = LightRig::decode(data).map_err(value_err)?;
+    serde_json::to_string(&rig).map_err(value_err)
+}
+
+/// Encode a camera rig from its JSON form into a `.krscam` container.
+#[pyfunction]
+fn encode_camera(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+    let rig: CameraRig = serde_json::from_str(payload_json).map_err(value_err)?;
+    let bytes = rig.encode().map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Decode a `.krscam` container into its JSON rig form.
+#[pyfunction]
+fn decode_camera(data: &[u8]) -> PyResult<String> {
+    let rig = CameraRig::decode(data).map_err(value_err)?;
+    serde_json::to_string(&rig).map_err(value_err)
+}
+
+/// Encode a layout from its JSON form into a `.krsly` container.
+#[pyfunction]
+fn encode_layout(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+    let layout: Layout = serde_json::from_str(payload_json).map_err(value_err)?;
+    let bytes = layout.encode().map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Decode a `.krsly` container into its JSON layout form.
+#[pyfunction]
+fn decode_layout(data: &[u8]) -> PyResult<String> {
+    let layout = Layout::decode(data).map_err(value_err)?;
+    serde_json::to_string(&layout).map_err(value_err)
+}
+
+/// Read a flat `f32` buffer, treating a zero-length input as an empty buffer.
+///
+/// PyO3's `PyBuffer` extraction rejects zero-length buffers ("buffer contents are
+/// insufficiently aligned for f32"), which turned a degenerate mesh into an
+/// opaque buffer error. An empty buffer is simply empty.
+fn read_f32_buffer(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<f32>> {
+    let length = obj.len().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(format!(
+            "{what} must be an f32 buffer or sequence (for example array('f'))"
+        ))
+    })?;
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let buffer = PyBuffer::<f32>::get_bound(obj).map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(format!(
+            "{what} must be an f32 buffer (for example array('f'))"
+        ))
+    })?;
+    let mut out = vec![0.0f32; buffer.item_count()];
+    buffer.copy_to_slice(obj.py(), &mut out)?;
+    Ok(out)
+}
+
+/// Read a flat `i32` buffer; see [`read_f32_buffer`] for the empty case.
+fn read_i32_buffer(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<i32>> {
+    let length = obj.len().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(format!(
+            "{what} must be an i32 buffer or sequence (for example array('i'))"
+        ))
+    })?;
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let buffer = PyBuffer::<i32>::get_bound(obj).map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(format!(
+            "{what} must be an i32 buffer (for example array('i'))"
+        ))
+    })?;
+    let mut out = vec![0i32; buffer.item_count()];
+    buffer.copy_to_slice(obj.py(), &mut out)?;
+    Ok(out)
+}
+
+/// Encode geometry buffers into a `.krsgeo` blob plus its SHA-256.
+///
+/// `verts` is a flat `f32` buffer of `N*3` positions (copied out of the buffer
+/// protocol); `matrix` is a row-major 4x4 mapping object-local space to
+/// canonical Y-up meters; `poly_offsets` has one prefix offset per polygon plus
+/// a final end offset; `indices` is the flattened vertex-index buffer.
+/// `corner_uvs`, when present, is a flat f32 buffer of U/V pairs in index order.
+/// `face_slots`, when present, is a flat i32 buffer with one material-slot index
+/// per polygon (parallel to `polys`); an all-zero buffer is the same as omitting
+/// it, so both produce the same content address.
+/// `encoding` is `"ascii"` or `"binary"`. Returns `(blob, hash32)`.
+#[pyfunction(signature = (verts, matrix, poly_offsets, indices, encoding, corner_uvs=None, face_slots=None))]
+fn encode_geometry(
+    py: Python<'_>,
+    verts: &Bound<'_, PyAny>,
+    matrix: [f32; 16],
+    poly_offsets: &Bound<'_, PyAny>,
+    indices: &Bound<'_, PyAny>,
+    encoding: &str,
+    corner_uvs: Option<&Bound<'_, PyAny>>,
+    face_slots: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(Py<PyBytes>, Py<PyBytes>)> {
+    let verts_vec = read_f32_buffer(verts, "verts")?;
+    let offsets_vec = read_i32_buffer(poly_offsets, "poly_offsets")?;
+    let indices_vec = read_i32_buffer(indices, "indices")?;
+
+    let mut geometry = build_geometry(&verts_vec, &matrix, &offsets_vec, &indices_vec)?;
+    if let Some(corner_uvs) = corner_uvs {
+        let uv_vec = read_f32_buffer(corner_uvs, "corner_uvs")?;
+        if uv_vec.len() != indices_vec.len() * 2 {
+            return Err(PyValueError::new_err(
+                "corner UV buffer must contain one U/V pair per polygon index",
+            ));
+        }
+        geometry.corner_uvs = Some(uv_vec.chunks_exact(2).map(|uv| [uv[0], uv[1]]).collect());
+    }
+    if let Some(face_slots) = face_slots {
+        let slots = read_i32_buffer(face_slots, "face_slots")?;
+        let poly_count = offsets_vec.len().saturating_sub(1);
+        if slots.len() != poly_count {
+            return Err(PyValueError::new_err(
+                "face slot buffer must contain one material slot index per polygon",
+            ));
+        }
+        let mut converted = Vec::with_capacity(slots.len());
+        for (polygon, &slot) in slots.iter().enumerate() {
+            if !(0..=u16::MAX as i32).contains(&slot) {
+                return Err(PyValueError::new_err(format!(
+                    "face {polygon} has out-of-range material slot {slot}"
+                )));
+            }
+            converted.push(slot as u16);
+        }
+        geometry.face_slots = Some(converted);
+    }
+    // "Every face uses slot 0" says nothing, so drop it: a caller passing a zeros
+    // buffer then gets the same address as one passing nothing at all.
+    let geometry = geometry.normalized();
+    let encoded = geometry.encode(encoding).map_err(value_err)?;
+    // The content address covers the *canonical* (binary) form rather than the
+    // payload we happen to write, so one geometry has one address no matter which
+    // encoding the caller chose. Hashing the written payload instead would make
+    // ascii and binary copies of the same mesh distinct addresses, breaking
+    // dedupe and invalidating any cache keyed on geometry_hash whenever the
+    // encoding setting changed. For a binary payload this is the blob's own hash.
+    let canonical = if encoding == "binary" {
+        encoded.clone()
+    } else {
+        geometry.encode_binary().map_err(value_err)?
+    };
+    let hash = kur1ous_hash::sha256(&canonical);
+    Ok((
+        PyBytes::new_bound(py, &encoded).unbind(),
+        PyBytes::new_bound(py, &hash).unbind(),
+    ))
+}
+
+/// Decode a `.krsgeo` blob into flat buffers, converted to scene space.
+///
+/// Returns `(verts_flat, poly_offsets, indices)`; `verts_flat` is `N*3`
+/// floats in the target scene's up axis and units.
+#[pyfunction]
+fn decode_geometry(
+    data: &[u8],
+    scene_up: &str,
+    scale: f32,
+) -> PyResult<(Vec<f32>, Vec<u32>, Vec<u32>)> {
+    let geometry = Geometry::decode(data).map_err(value_err)?;
+    let inv = if scale != 0.0 { 1.0 / scale } else { 1.0 };
+
+    let mut out_verts = Vec::with_capacity(geometry.verts.len() * 3);
+    for v in &geometry.verts {
+        let (x, y, z) = canonical_to_scene(v[0], v[1], v[2], scene_up);
+        out_verts.push(x * inv);
+        out_verts.push(y * inv);
+        out_verts.push(z * inv);
+    }
+
+    let mut offsets = Vec::with_capacity(geometry.polys.len() + 1);
+    offsets.push(0u32);
+    let mut indices = Vec::new();
+    for poly in &geometry.polys {
+        indices.extend_from_slice(poly);
+        offsets.push(indices.len() as u32);
+    }
+    Ok((out_verts, offsets, indices))
+}
+
+/// Decode geometry and return optional flat per-corner U/V coordinates.
+#[pyfunction]
+fn decode_geometry_uv(
+    data: &[u8],
+    scene_up: &str,
+    scale: f32,
+) -> PyResult<(Vec<f32>, Vec<u32>, Vec<u32>, Option<Vec<f32>>)> {
+    let (verts, offsets, indices) = decode_geometry(data, scene_up, scale)?;
+    let geometry = Geometry::decode(data).map_err(value_err)?;
+    let corner_uvs = geometry.corner_uvs.map(|uvs| uvs.into_iter().flatten().collect());
+    Ok((verts, offsets, indices, corner_uvs))
+}
+
+/// Decode geometry including the optional per-face material slot indices.
+///
+/// Returns `(verts_flat, poly_offsets, indices, corner_uvs, face_slots)`. The
+/// extra value over [`decode_geometry_uv`] is why this is a separate function:
+/// existing callers keep their arity. `face_slots` is one index per polygon, or
+/// `None` when the assignment was never recorded (all faces use slot 0).
+#[pyfunction]
+fn decode_geometry_full(
+    data: &[u8],
+    scene_up: &str,
+    scale: f32,
+) -> PyResult<(
+    Vec<f32>,
+    Vec<u32>,
+    Vec<u32>,
+    Option<Vec<f32>>,
+    Option<Vec<u16>>,
+)> {
+    let (verts, offsets, indices) = decode_geometry(data, scene_up, scale)?;
+    let geometry = Geometry::decode(data).map_err(value_err)?;
+    let corner_uvs = geometry.corner_uvs.map(|uvs| uvs.into_iter().flatten().collect());
+    Ok((verts, offsets, indices, corner_uvs, geometry.face_slots))
+}
+
+fn build_geometry(
+    verts: &[f32],
+    matrix: &[f32; 16],
+    poly_offsets: &[i32],
+    indices: &[i32],
+) -> Result<Geometry, PyErr> {
+    if verts.len() % 3 != 0 {
+        return Err(PyValueError::new_err(
+            "vertex buffer length must be a multiple of 3",
+        ));
+    }
+    let vert_count = verts.len() / 3;
+    let mut out_verts = Vec::with_capacity(vert_count);
+    for i in 0..vert_count {
+        let (x, y, z) = (verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
+        let xw = matrix[0] * x + matrix[1] * y + matrix[2] * z + matrix[3];
+        let yw = matrix[4] * x + matrix[5] * y + matrix[6] * z + matrix[7];
+        let zw = matrix[8] * x + matrix[9] * y + matrix[10] * z + matrix[11];
+        out_verts.push([xw, yw, zw]);
+    }
+
+    let poly_count = poly_offsets.len().saturating_sub(1);
+    let mut polys = Vec::with_capacity(poly_count);
+    for i in 0..poly_count {
+        let start = poly_offsets[i] as usize;
+        let end = poly_offsets[i + 1] as usize;
+        if start > end || end > indices.len() {
+            return Err(PyValueError::new_err("invalid polygon offsets"));
+        }
+        let mut poly = Vec::with_capacity(end - start);
+        for &idx in &indices[start..end] {
+            if idx < 0 {
+                return Err(PyValueError::new_err("negative vertex index"));
+            }
+            poly.push(idx as u32);
+        }
+        polys.push(poly);
+    }
+    Ok(Geometry::new(out_verts, polys))
+}
+
+fn canonical_to_scene(x: f32, y: f32, z: f32, scene_up: &str) -> (f32, f32, f32) {
+    if scene_up == "Y" {
+        (x, y, z)
+    } else {
+        (x, -z, y)
+    }
+}
+
+fn value_err(err: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(err.to_string())
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(sha256_hex, m)?)?;
+    m.add_function(wrap_pyfunction!(read_records, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_model, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_model, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_look, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_look, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_light, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_light, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_camera, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_camera, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_full, m)?)?;
+    m.add("RECORD_SIZE", kur1ous_index::RECORD_SIZE)?;
+    m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
+    Ok(())
+}

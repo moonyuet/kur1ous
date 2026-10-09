@@ -1,0 +1,627 @@
+//! Geometry codec for the `.krsgeo` sidecar.
+//!
+//! Two encodings of the same canonical geometry (right-handed, Y-up, meters):
+//! - **ASCII** — compact JSON, human-readable and diffable.
+//! - **binary** — a `KRSG`-magic blob of little-endian `f32`/`u32` data.
+//!
+//! [`Geometry::decode`] auto-detects the encoding from the leading bytes.
+
+use serde::{Deserialize, Serialize};
+
+/// Magic prefix for the binary encoding.
+pub const BINARY_MAGIC: [u8; 4] = *b"KRSG";
+/// Binary format version.
+pub const BINARY_VERSION: u8 = 1;
+
+/// Canonical geometry: right-handed, Y-up, meters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Geometry {
+    pub up_axis: String,
+    pub units: String,
+    pub verts: Vec<[f32; 3]>,
+    pub polys: Vec<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_uvs: Option<Vec<[f32; 2]>>,
+    /// One material-slot index per polygon, parallel to [`Self::polys`].
+    ///
+    /// This is what makes a multi-slot model round-trip: the `.krsm` lists the
+    /// slot *names*, and this says which faces use which. `None` means the
+    /// assignment was never recorded, which every reader treats as "all faces use
+    /// slot 0".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_slots: Option<Vec<u16>>,
+}
+
+impl Geometry {
+    pub fn new(verts: Vec<[f32; 3]>, polys: Vec<Vec<u32>>) -> Self {
+        Self {
+            up_axis: "Y".into(),
+            units: "meters".into(),
+            verts,
+            polys,
+            corner_uvs: None,
+            face_slots: None,
+        }
+    }
+
+    /// Check the invariants both encodings rely on.
+    ///
+    /// Both encoders call this, so the same geometry is either accepted by both
+    /// or rejected by both: the choice of encoding must not decide whether data
+    /// is storable. Rejecting non-finite coordinates matters most for ASCII —
+    /// `serde_json` writes NaN/Infinity as `null`, producing a blob that cannot
+    /// be decoded at all.
+    pub fn validate(&self) -> Result<(), EncodeError> {
+        for (index, vertex) in self.verts.iter().enumerate() {
+            if !(vertex[0].is_finite() && vertex[1].is_finite() && vertex[2].is_finite()) {
+                return Err(EncodeError::NonFinite {
+                    what: "vertex",
+                    index,
+                });
+            }
+        }
+        let corner_count: usize = self.polys.iter().map(Vec::len).sum();
+        if let Some(uvs) = &self.corner_uvs {
+            if uvs.len() != corner_count {
+                return Err(EncodeError::CornerUvCount {
+                    expected: corner_count,
+                    found: uvs.len(),
+                });
+            }
+            for (index, uv) in uvs.iter().enumerate() {
+                if !(uv[0].is_finite() && uv[1].is_finite()) {
+                    return Err(EncodeError::NonFinite {
+                        what: "corner uv",
+                        index,
+                    });
+                }
+            }
+        }
+        if let Some(slots) = &self.face_slots {
+            if slots.len() != self.polys.len() {
+                return Err(EncodeError::FaceSlotCount {
+                    expected: self.polys.len(),
+                    found: slots.len(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop metadata that says nothing.
+    ///
+    /// An all-zero `face_slots` states exactly what an absent one does, so it is
+    /// removed: two callers describing the same assignment then produce the same
+    /// content address rather than two.
+    pub fn normalized(mut self) -> Self {
+        let redundant = match &self.face_slots {
+            Some(slots) => slots.iter().all(|slot| *slot == 0),
+            None => false,
+        };
+        if redundant {
+            self.face_slots = None;
+        }
+        self
+    }
+
+    /// ASCII (JSON) encoding — deterministic, readable.
+    ///
+    /// Fallible: it refuses geometry JSON cannot represent instead of writing a
+    /// blob that fails to decode later.
+    pub fn encode_ascii(&self) -> Result<Vec<u8>, EncodeError> {
+        self.validate()?;
+        Ok(serde_json::to_vec(self).expect("geometry serialization cannot fail"))
+    }
+
+    /// Binary encoding — compact little-endian `f32`/`u32` blobs.
+    ///
+    /// Sections are append-only: `face_slots` follows the corner-UV section and is
+    /// announced by flag bit 1, so a reader that predates it sees the flags it
+    /// knows and ignores the trailing bytes.
+    pub fn encode_binary(&self) -> Result<Vec<u8>, EncodeError> {
+        self.validate()?;
+        let index_count: usize = self.polys.iter().map(Vec::len).sum();
+        let mut out = Vec::with_capacity(
+            12 + self.verts.len() * 12
+                + (self.polys.len() + 1) * 4
+                + index_count * 4
+                + self.face_slots.as_ref().map_or(0, |slots| slots.len() * 2),
+        );
+        out.extend_from_slice(&BINARY_MAGIC);
+        out.push(BINARY_VERSION);
+        out.push(u8::from(self.corner_uvs.is_some()) | (u8::from(self.face_slots.is_some()) << 1));
+        put_str(&mut out, &self.up_axis);
+        put_str(&mut out, &self.units);
+        put_u32(&mut out, self.verts.len() as u32);
+        put_u32(&mut out, self.polys.len() as u32);
+        put_u32(&mut out, index_count as u32);
+
+        for v in &self.verts {
+            put_f32(&mut out, v[0]);
+            put_f32(&mut out, v[1]);
+            put_f32(&mut out, v[2]);
+        }
+        let mut offset = 0u32;
+        put_u32(&mut out, 0);
+        for poly in &self.polys {
+            offset += poly.len() as u32;
+            put_u32(&mut out, offset);
+        }
+        for poly in &self.polys {
+            for &idx in poly {
+                put_u32(&mut out, idx);
+            }
+        }
+        if let Some(corner_uvs) = &self.corner_uvs {
+            for uv in corner_uvs {
+                put_f32(&mut out, uv[0]);
+                put_f32(&mut out, uv[1]);
+            }
+        }
+        if let Some(face_slots) = &self.face_slots {
+            for slot in face_slots {
+                put_u16(&mut out, *slot);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Encode with the given encoding (`"ascii"` or `"binary"`).
+    pub fn encode(&self, encoding: &str) -> Result<Vec<u8>, EncodeError> {
+        match encoding {
+            "ascii" => self.encode_ascii(),
+            "binary" => self.encode_binary(),
+            other => Err(EncodeError::UnknownEncoding(other.to_string())),
+        }
+    }
+
+    /// Decode either encoding, auto-detected from the leading bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        if bytes.len() >= 4 && bytes[..4] == BINARY_MAGIC {
+            Self::decode_binary(bytes)
+        } else {
+            Ok(serde_json::from_slice(bytes)?)
+        }
+    }
+
+    fn decode_binary(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut p = 0usize;
+        if bytes.get(p..p + 4) != Some(&BINARY_MAGIC[..]) {
+            return Err(DecodeError::BadMagic);
+        }
+        p += 4;
+        let version = *bytes.get(p).ok_or(DecodeError::Truncated)?;
+        p += 1;
+        if version != BINARY_VERSION {
+            return Err(DecodeError::UnsupportedVersion(version));
+        }
+        let flags = *bytes.get(p).ok_or(DecodeError::Truncated)?;
+        p += 1;
+        if flags & !0b11 != 0 {
+            return Err(DecodeError::BadFlags);
+        }
+
+        let up_axis = read_str(bytes, &mut p)?;
+        let units = read_str(bytes, &mut p)?;
+        let vert_count = read_u32(bytes, &mut p)? as usize;
+        let poly_count = read_u32(bytes, &mut p)? as usize;
+        let index_count = read_u32(bytes, &mut p)? as usize;
+
+        let mut verts = Vec::with_capacity(vert_count);
+        for _ in 0..vert_count {
+            verts.push([
+                read_f32(bytes, &mut p)?,
+                read_f32(bytes, &mut p)?,
+                read_f32(bytes, &mut p)?,
+            ]);
+        }
+        let mut offsets = Vec::with_capacity(poly_count + 1);
+        for _ in 0..=poly_count {
+            offsets.push(read_u32(bytes, &mut p)? as usize);
+        }
+        let mut indices = Vec::with_capacity(index_count);
+        for _ in 0..index_count {
+            indices.push(read_u32(bytes, &mut p)?);
+        }
+
+        let mut polys = Vec::with_capacity(poly_count);
+        for i in 0..poly_count {
+            let start = offsets[i];
+            let end = *offsets.get(i + 1).ok_or(DecodeError::Truncated)?;
+            if start > end || end > indices.len() {
+                return Err(DecodeError::BadOffsets);
+            }
+            polys.push(indices[start..end].to_vec());
+        }
+        let corner_uvs = if flags & 1 != 0 {
+            let mut uvs = Vec::with_capacity(index_count);
+            for _ in 0..index_count {
+                uvs.push([read_f32(bytes, &mut p)?, read_f32(bytes, &mut p)?]);
+            }
+            Some(uvs)
+        } else {
+            None
+        };
+        let face_slots = if flags & 0b10 != 0 {
+            let mut slots = Vec::with_capacity(poly_count);
+            for _ in 0..poly_count {
+                slots.push(read_u16(bytes, &mut p)?);
+            }
+            Some(slots)
+        } else {
+            None
+        };
+        Ok(Self {
+            up_axis,
+            units,
+            verts,
+            polys,
+            corner_uvs,
+            face_slots,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum EncodeError {
+    UnknownEncoding(String),
+    /// A coordinate JSON cannot represent (NaN or Infinity).
+    NonFinite { what: &'static str, index: usize },
+    /// `corner_uvs` must hold exactly one U/V pair per polygon index.
+    CornerUvCount { expected: usize, found: usize },
+    /// `face_slots` must hold exactly one slot index per polygon.
+    FaceSlotCount { expected: usize, found: usize },
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownEncoding(e) => write!(f, "unknown geometry encoding: {e}"),
+            Self::NonFinite { what, index } => write!(
+                f,
+                "{what} {index} is not finite (NaN or Infinity); geometry must be finite to encode"
+            ),
+            Self::CornerUvCount { expected, found } => write!(
+                f,
+                "corner UV count mismatch: expected one U/V pair per polygon index \
+                 ({expected}), found {found}"
+            ),
+            Self::FaceSlotCount { expected, found } => write!(
+                f,
+                "face slot count mismatch: expected one material slot index per polygon \
+                 ({expected}), found {found}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+#[derive(Debug)]
+pub enum DecodeError {
+    BadMagic,
+    Truncated,
+    UnsupportedVersion(u8),
+    BadFlags,
+    BadOffsets,
+    BadUtf8,
+    Json(serde_json::Error),
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadMagic => write!(f, "not a geometry blob (bad magic)"),
+            Self::Truncated => write!(f, "truncated geometry blob"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported geometry version {v}"),
+            Self::BadFlags => write!(f, "unsupported geometry flags"),
+            Self::BadOffsets => write!(f, "invalid polygon offsets"),
+            Self::BadUtf8 => write!(f, "invalid UTF-8 in geometry metadata"),
+            Self::Json(e) => write!(f, "invalid geometry JSON: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+impl From<serde_json::Error> for DecodeError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
+}
+
+fn put_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_f32(out: &mut Vec<u8>, v: f32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    out.push(bytes.len() as u8);
+    out.extend_from_slice(bytes);
+}
+
+fn read_u16(bytes: &[u8], p: &mut usize) -> Result<u16, DecodeError> {
+    let s = bytes.get(*p..*p + 2).ok_or(DecodeError::Truncated)?;
+    *p += 2;
+    Ok(u16::from_le_bytes(s.try_into().expect("2 bytes")))
+}
+
+fn read_u32(bytes: &[u8], p: &mut usize) -> Result<u32, DecodeError> {
+    let s = bytes.get(*p..*p + 4).ok_or(DecodeError::Truncated)?;
+    *p += 4;
+    Ok(u32::from_le_bytes(s.try_into().expect("4 bytes")))
+}
+
+fn read_f32(bytes: &[u8], p: &mut usize) -> Result<f32, DecodeError> {
+    let s = bytes.get(*p..*p + 4).ok_or(DecodeError::Truncated)?;
+    *p += 4;
+    Ok(f32::from_le_bytes(s.try_into().expect("4 bytes")))
+}
+
+fn read_str(bytes: &[u8], p: &mut usize) -> Result<String, DecodeError> {
+    let len = *bytes.get(*p).ok_or(DecodeError::Truncated)? as usize;
+    *p += 1;
+    let s = bytes.get(*p..*p + len).ok_or(DecodeError::Truncated)?;
+    *p += len;
+    String::from_utf8(s.to_vec()).map_err(|_| DecodeError::BadUtf8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Geometry {
+        Geometry::new(
+            vec![
+                [0.0f32, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            vec![vec![0, 1, 2, 3]],
+        )
+    }
+
+    fn ascii(g: &Geometry) -> Vec<u8> {
+        g.encode_ascii().expect("ascii encodes")
+    }
+
+    fn binary(g: &Geometry) -> Vec<u8> {
+        g.encode_binary().expect("binary encodes")
+    }
+
+    #[test]
+    fn ascii_round_trips() {
+        let g = sample();
+        assert_eq!(Geometry::decode(&ascii(&g)).unwrap(), g);
+    }
+
+    #[test]
+    fn binary_round_trips() {
+        let g = sample();
+        let bytes = binary(&g);
+        assert!(bytes.starts_with(&BINARY_MAGIC));
+        assert_eq!(Geometry::decode(&bytes).unwrap(), g);
+    }
+
+    #[test]
+    fn both_encodings_decode_to_the_same_geometry() {
+        let mut g = sample();
+        g.corner_uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        assert_eq!(
+            Geometry::decode(&ascii(&g)).unwrap(),
+            Geometry::decode(&binary(&g)).unwrap()
+        );
+    }
+
+    #[test]
+    fn corner_uvs_round_trip_in_both_encodings() {
+        let mut g = sample();
+        g.corner_uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        assert_eq!(Geometry::decode(&ascii(&g)).unwrap(), g);
+        assert_eq!(Geometry::decode(&binary(&g)).unwrap(), g);
+    }
+
+    #[test]
+    fn awkward_floats_survive_both_round_trips_exactly() {
+        // JSON must not lose f32 precision: shortest-round-trip formatting only.
+        let values = [
+            0.1f32,
+            1.0 / 3.0,
+            f32::MIN_POSITIVE,
+            f32::from_bits(1), // smallest subnormal
+            f32::MAX,
+            f32::MIN,
+            -0.0,
+            1.0e-30,
+        ];
+        let verts: Vec<[f32; 3]> = values.iter().map(|&v| [v, -v, v]).collect();
+        let g = Geometry::new(verts, vec![vec![0, 1, 2]]);
+
+        let from_ascii = Geometry::decode(&ascii(&g)).unwrap();
+        let from_binary = Geometry::decode(&binary(&g)).unwrap();
+        assert_eq!(from_ascii.verts, g.verts, "ascii changed the values");
+        for (a, b) in from_ascii.verts.iter().zip(from_binary.verts.iter()) {
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert_eq!(x.to_bits(), y.to_bits(), "codecs disagree");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_coordinates_in_both_encodings() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut verts = sample().verts;
+            verts.push([bad, 0.0, 0.0]);
+            let g = Geometry::new(verts, vec![vec![0, 1, 2]]);
+            // ASCII used to write `null` here, producing an undecodable blob.
+            assert!(matches!(
+                g.encode_ascii(),
+                Err(EncodeError::NonFinite { what: "vertex", index: 4 })
+            ));
+            assert!(matches!(
+                g.encode_binary(),
+                Err(EncodeError::NonFinite { what: "vertex", index: 4 })
+            ));
+            assert!(g.encode("ascii").is_err());
+            assert!(g.encode("binary").is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_corner_uvs() {
+        let mut g = sample();
+        g.corner_uvs = Some(vec![[0.0, f32::NAN], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        assert!(matches!(
+            g.encode_ascii(),
+            Err(EncodeError::NonFinite {
+                what: "corner uv",
+                index: 0
+            })
+        ));
+        assert!(g.encode_binary().is_err());
+    }
+
+    #[test]
+    fn rejects_corner_uv_count_mismatch() {
+        let mut g = sample(); // one quad => four corners
+        g.corner_uvs = Some(vec![[0.0, 0.0]; 3]);
+        assert!(matches!(
+            g.encode_ascii(),
+            Err(EncodeError::CornerUvCount {
+                expected: 4,
+                found: 3
+            })
+        ));
+        g.corner_uvs = Some(vec![[0.0, 0.0]; 5]);
+        assert!(matches!(
+            g.encode_binary(),
+            Err(EncodeError::CornerUvCount {
+                expected: 4,
+                found: 5
+            })
+        ));
+    }
+
+    #[test]
+    fn empty_geometry_encodes_and_decodes() {
+        let g = Geometry::new(Vec::new(), Vec::new());
+        assert_eq!(Geometry::decode(&ascii(&g)).unwrap(), g);
+        assert_eq!(Geometry::decode(&binary(&g)).unwrap(), g);
+    }
+
+    #[test]
+    fn old_json_without_uvs_and_old_binary_still_decode() {
+        let g = sample();
+        let json = String::from_utf8(ascii(&g)).unwrap();
+        assert!(!json.contains("corner_uvs"));
+        assert!(!json.contains("face_slots"));
+        let from_json = Geometry::decode(json.as_bytes()).unwrap();
+        assert_eq!(from_json.corner_uvs, None);
+        assert_eq!(from_json.face_slots, None);
+        let from_binary = Geometry::decode(&binary(&g)).unwrap();
+        assert_eq!(from_binary.corner_uvs, None);
+        assert_eq!(from_binary.face_slots, None);
+    }
+
+    #[test]
+    fn rejects_truncated_uvs() {
+        let mut g = sample();
+        g.corner_uvs = Some(vec![[0.0, 0.0]; 4]);
+        let mut bytes = binary(&g);
+        bytes.truncate(bytes.len() - 4);
+        assert!(matches!(Geometry::decode(&bytes), Err(DecodeError::Truncated)));
+    }
+
+    #[test]
+    fn auto_detect() {
+        let g = sample();
+        assert_eq!(Geometry::decode(&ascii(&g)).unwrap(), g);
+        assert_eq!(Geometry::decode(&binary(&g)).unwrap(), g);
+    }
+
+    #[test]
+    fn rejects_junk() {
+        assert!(matches!(
+            Geometry::decode(b"not geometry"),
+            Err(DecodeError::Json(_))
+        ));
+        let truncated = [b'K', b'R', b'S', b'G', 1, 0];
+        assert!(Geometry::decode(&truncated).is_err());
+    }
+
+    #[test]
+    fn face_slots_round_trip_in_both_encodings() {
+        let mut g = sample();
+        g.polys = vec![vec![0, 1, 2], vec![0, 2, 3]];
+        g.face_slots = Some(vec![0, 1]);
+        let from_ascii = Geometry::decode(&ascii(&g)).unwrap();
+        let from_binary = Geometry::decode(&binary(&g)).unwrap();
+        assert_eq!(from_ascii, g);
+        assert_eq!(from_binary, g);
+        assert_eq!(from_ascii.face_slots.as_deref(), Some(&[0u16, 1u16][..]));
+    }
+
+    #[test]
+    fn face_slots_are_the_last_section_so_older_readers_ignore_them() {
+        let mut g = sample();
+        g.corner_uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        g.face_slots = Some(vec![3]);
+        let with_slots = binary(&g);
+        let without = binary(&Geometry {
+            face_slots: None,
+            ..g.clone()
+        });
+        assert_eq!(with_slots.len(), without.len() + 2, "two bytes per polygon");
+
+        // Take the view a reader from before face slots had: flags bit 1 cleared
+        // and the trailing section removed. Everything it knows about must still
+        // decode, which is what keeps this change append-only.
+        let mut legacy = with_slots.clone();
+        assert_eq!(legacy[5] & 0b11, 0b11, "uvs and face slots announced");
+        legacy[5] &= 0b01;
+        legacy.truncate(legacy.len() - 2);
+        let decoded = Geometry::decode(&legacy).expect("legacy view still decodes");
+        assert_eq!(decoded.face_slots, None);
+        assert_eq!(decoded.corner_uvs, g.corner_uvs);
+        assert_eq!(decoded.polys, g.polys);
+    }
+
+    #[test]
+    fn rejects_face_slot_count_mismatch() {
+        let mut g = sample(); // one quad => exactly one slot index
+        g.face_slots = Some(vec![0, 1]);
+        assert!(matches!(
+            g.encode_ascii(),
+            Err(EncodeError::FaceSlotCount {
+                expected: 1,
+                found: 2
+            })
+        ));
+        assert!(g.encode_binary().is_err());
+    }
+
+    #[test]
+    fn all_zero_face_slots_normalise_away() {
+        let mut g = sample();
+        g.face_slots = Some(vec![0]);
+        let normalised = g.clone().normalized();
+        assert_eq!(normalised.face_slots, None);
+        // Recording "every face uses slot 0" must hash like not recording it.
+        assert_eq!(
+            binary(&normalised),
+            binary(&Geometry::new(sample().verts, sample().polys))
+        );
+
+        g.face_slots = Some(vec![1]);
+        assert_eq!(g.clone().normalized().face_slots, Some(vec![1]));
+    }
+}

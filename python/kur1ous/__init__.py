@@ -1,0 +1,30 @@
+"""Kur1ous — look development system.
+
+A family of content-addressed, mmap-friendly binary formats for models
+(``.krsm``), looks (``.krsz``), lights (``.krsx``), cameras (``.krscam``) and
+layouts (``.krsly``). The heavy lifting lives in the Rust core; this package
+provides the Python API and DCC integrations.
+"""
+
+from __future__ import annotations
+
+__version__ = "0.1.0"
+__all__ = ["model", "look", "light", "camera", "layout", "assigner", "__version__"]
+
+try:
+    from . import _native  # compiled by maturin
+except ImportError:  # pragma: no cover - native module not built yet
+    _native = None  # type: ignore[assignment]
+
+
+def _ensure_native():
+    """Return the compiled Rust extension, raising if it is not importable."""
+    if _native is None:
+        raise ImportError(
+            "kur1ous._native is not built; run `maturin develop` (or `pip install -e .`) first"
+        )
+    return _native
+
+
+# Import submodules last: they import `_ensure_native` from this package.
+from . import assigner, camera, layout, light, look, model  # noqa: E402

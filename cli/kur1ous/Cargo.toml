@@ -1,0 +1,15 @@
+[package]
+name = "kur1ous-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "kur1ous"
+path = "src/main.rs"
+
+[dependencies]
+kur1ous-index = { workspace = true }
+kur1ous-hash = { workspace = true }
+kur1ous-diff = { workspace = true }

@@ -1,0 +1,24 @@
+# Rust
+/target
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.venv/
+venv/
+
+# Build / packaging
+dist/
+build/
+*.egg-info/
+.maturin/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local test scratch output (never committed)
+tmp/
