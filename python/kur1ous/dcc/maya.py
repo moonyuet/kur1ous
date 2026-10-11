@@ -819,6 +819,15 @@ class MayaPlugin(DccPlugin):
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
 
+    def animation_targets(self, selection=None):
+        """`{joint name: node}` - in Maya a joint is a node, so it animates itself."""
+        targets = {}
+        for node in self.iter_skeletons(selection):
+            read = self.read_skeleton([node], name="probe")
+            if read.joints:
+                targets[read.joints[0].name] = node
+        return targets
+
     def read_animation(self, selection=None):
         """Read this scene's joint animation as canonical scalar channels.
 

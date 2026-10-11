@@ -165,6 +165,15 @@ class DccPlugin(ABC):
         """
         raise NotImplementedError(f"animation is not implemented for {self.name} yet")
 
+    def animation_targets(self, selection=None):
+        """`{joint name: handle}` - what this host animates, which is not always a node.
+
+        Blender's joints are bones inside an armature and Houdini's are a SOP's code, so a host
+        needs to say what an animatable joint *is* there. Maya's and 3ds Max's joints are nodes and
+        return themselves; a host whose joints cannot be animated individually says so.
+        """
+        raise NotImplementedError(f"animation is not implemented for {self.name} yet")
+
     def read_animation(self, selection=None):
         """Read this scene's joint animation as `(fps, {(target, channel): [(seconds, value)]})`.
 
@@ -508,13 +517,8 @@ class DccPlugin(ABC):
         # unfiltered one by index: read_skeleton drops what it cannot read, so a zip misaligns the
         # moment a scene holds anything that is not a joint. The whole-rig read is still what gives
         # the format's order and the parent names.
-        nodes = list(self.iter_skeletons(selection))
-        by_name = {}
-        for node in nodes:
-            read = self.read_skeleton([node], name="probe")
-            if read.joints:
-                by_name[read.joints[0].name] = node
-        rig = self.read_skeleton(nodes)
+        by_name = self.animation_targets(selection)
+        rig = self.read_skeleton(list(self.iter_skeletons(selection)))
         parents = {joint.name: by_name.get(joint.parent) for joint in rig.joints}
 
         start = clip.start if clip.start is not None else 0.0
