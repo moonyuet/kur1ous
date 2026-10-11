@@ -211,7 +211,7 @@ in place and tested. Outstanding:
    host agrees on — focal/FOV for 3ds Max, inches for a film back, and the per-host table — as
    pure functions with tests, instead of four copies of the same arithmetic.
 
-### Rig — format landed 2026-10-11
+### Rig — done 2026-10-11
 
 `kur1ous-rig` is the third member that is *structure* rather than payload, and deliberately the
 same shape as the two before it: a joint is a name, an optional parent and a **local** transform
