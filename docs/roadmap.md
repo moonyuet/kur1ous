@@ -9,12 +9,12 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Layer | Extension | Kind | State |
 |---|---|---|---|
 | Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, verified in 4 DCCs |
-| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs; no *material payload* format yet |
-| Layout | `.krsly` | `0x07` | **half** — import in 4 DCCs; capture (DCC → file) not built |
-| Camera | `.krscam` | `0x08` | **format done** — no DCC integration yet |
+| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four |
+| Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
+| Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
-| Rig / skeleton | — | — | **not started** |
-| Animation | — | — | **not started** |
+| Rig / skeleton | `.krsr` | `0x09` | **format done** — member, binding, Python API, fixture; **host integration in progress** (contract + Maya written, not landed) |
+| Animation | `.krsa` | `0x0A` | **format done** — member, binding, Python API, sampling, one format for joints and shape keys; no DCC capture yet |
 | FX cache | — | — | **not started** |
 | Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
@@ -26,7 +26,10 @@ Nothing outstanding. Geometry is content-addressed on its canonical binary form,
 binary agree; new data has been added as **append-only sections** twice already (corner UVs,
 face slots), which is the mechanism every later layer should reuse.
 
-### Material — store landed, five things left
+### Material — done
+Everything on this list landed: `.krsmt` payloads, the store-backed resolver, textures by
+content address, the `shader` hint selecting a host profile, and the overwrite flag in the host
+that was owed it. The five items below are kept as the record.
 
 Material *application* is finished in all four DCCs, Houdini included: slots come from
 `shop_materialpath`, per-polygon assignment from `face_slots`, import rebuilds a Material SOP
@@ -147,9 +150,20 @@ A `hero_rig` fixture ships beside the others, `python/kur1ous/rig.py` is the Pyt
 (including `order()`, the parents-first walk the DCC side will need), and `tests/test_rig.py`
 covers the round trip, the address, the parent rule and the fixture.
 
+**Host integration is in progress.** The contract is written — `create_joint`, `read_skeleton` and
+`iter_skeletons` as primitives, `import_rig`/`export_rig` shared, driven by `Rig.order()` so a
+host never sorts or guesses — and Maya's three exist. Its first run created every joint in the
+right hierarchy and then placed all three at the origin, which turned out to be a **data** bug
+rather than a code one: the fixture and the rig's own tests put translations in the last row of
+the matrix while the family convention is the fourth column (`[3]`/`[7]`/`[11]`, as the layout and
+camera fixtures both show). Nothing caught it because the format tests compare bytes and content
+addresses — both sides were consistently wrong. Fixed in `4bf8dd3`; **open:** my probe passed
+`canonical_matrix_to_scene`'s fourth argument positionally where every call site uses
+`row_vector=True` by keyword, which may explain the zeros it still reported. Check that first.
+
 What is *not* here yet: bind poses as a separate concept (a rest transform is a transform like any
-other, so nothing needed one), skin weights (they belong to the mesh, not the skeleton), and any
-host integration — no DCC creates or reads a skeleton yet, which is where the rig work goes next.
+other, so nothing needed one), skin weights (they belong to the mesh, not the skeleton), and the
+Blender, Houdini and 3ds Max halves of the host integration.
 The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
 named joints with transforms**, which is `LayoutNode` again with bind poses.
 
@@ -170,21 +184,28 @@ Proposed split, following glTF (`JOINTS_0`/`WEIGHTS_0` on the mesh, skin separat
   poses** within tolerance. That last one is the real test — the analogue of the transform
   suite.
 
-### Animation — not started
-Two levels, and they are different layers:
-1. **Object/transform animation** — time-varying `.krsly` transforms. The natural first step.
-2. **Rig animation** — joint channels, plus blend-shape weights.
+### Animation — format done 2026-10-11
+
+**`.krsa` landed** (`0x0A`): a clip is tracks, a track is a channel of one **target that is a
+string** — so one member carries skeleton animation (`("hip", "tx")`) and shape-key animation
+(`("jaw_open", "weight")`) instead of two formats differing only in what the target names. Time is
+canonical **seconds**, values are scalars, so the format never takes a position on quaternion
+order or Euler convention. Sampling holds before the first key and after the last, a `constant`
+key holds until the next, and `bezier` is carried as a name but sampled linearly — it needs
+tangents this version does not store, and saying so beats a name a reader treats as something
+else. Binding, Python API (`duration`, `targets`, `track`, `pose`) and seven Rust + seven Python
+tests are in.
 
 To do:
-- **`.krsa` (Animation, `0x0A`)**: channels keyed by **name** (layout node name or joint name),
-  keyframes of `[time, value, interpolation]`, plus a sampled/baked mode so one format covers
-  artist curves and shot hand-off. Curves are editable; samples are exact. Both are needed.
-- **Canonical time**, exactly as metres are canonical: record seconds plus fps and frame
-  range, and convert at the DCC boundary. Maya, Blender, Max and Houdini all disagree on fps
-  and frame origin, so this is the same class of decision as metres-per-unit and deserves the
-  same treatment.
-- Naming is what makes it composable: keying channels by the names a layout already defines
-  means a clip can drive any rig placed by that layout.
+- **DCC capture**: reading a clip out of a host, and applying one back. The format is ready; this
+  is per-host work like every integration before it.
+- **Canonical time is only half-decided**: the format stores seconds, but nothing yet records fps
+  or a frame range, so a baked clip cannot say what its samples were taken at. That is the next
+  decision here, and it matters most for caches.
+- **Blend shapes** need their deltas before their animation means anything: `.krsb` (proposed
+  `0x0E`) for a named set of per-vertex deltas. The clip format already has somewhere to point.
+- **Object/transform animation** — time-varying `.krsly` transforms. The same member covers it,
+  since a layout node's name is as good a target as a joint's.
 
 ### FX cache — not started
 Where content addressing finally pays off: a cache is geometry over time, and **identical
@@ -242,12 +263,13 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | Concern | State | Note |
 |---|---|---|
 | mmap reader, SHA-256, index record | done | |
-| Store-backed resolver | not started | the material layer's real gap |
-| KTX2 textures | not started | deferred by decision |
+| Store-backed resolver | **done** | the material layer's real gap, closed |
+| Texture addressing | **done** | files addressed by SHA-256 of their bytes; a KTX2 payload member can still land later |
 | Payload compression | not started | prerequisite for caches |
 | Canonical time | not started | prerequisite for animation and caches |
 | Nuke parity | stub | excluded from build/deploy by decision |
-| Plugin architecture | 4 near-copies + 1 stub, no base class | refactor to a base class + registry — itemised in `python/kur1ous/dcc/todo_list.md` |
+| Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
+| Pre-push gate | **done** | `.githooks/pre-push` runs the workspace tests and the DCC-free suites; four red pushes in this project motivated it |
 | CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
 | `docs/architecture.md` | **stale** | missing Max/Nuke, missing the geometry/layout/camera/fixtures crates, claims KTX2 and zip store-mode, says Python 3.9+ (the wheel is `abi3-py311`) |
 
@@ -256,11 +278,12 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | Kind | Extension | Member | Status |
 |---|---|---|---|
 | `0x08` | `.krscam` | Camera | taken |
-| `0x09` | `.krsr` | Rig / skeleton | proposed |
-| `0x0A` | `.krsa` | Animation | proposed |
+| `0x09` | `.krsr` | Rig / skeleton | **taken** |
+| `0x0A` | `.krsa` | Animation | **taken** |
 | `0x0B` | `.krsf` | FX cache manifest | proposed |
 | `0x0C` | `.krspt` | Point cloud | proposed |
-| `0x0D` | `.krsmt` | Material payload | proposed |
+| `0x0D` | `.krsmt` | Material payload | **taken** |
+| `0x0E` | `.krsb` | Blend shapes | proposed — a named set of per-vertex deltas |
 
 `0x05` (Combo) and `0x06` (Library) stay reserved for their bundles.
 
@@ -268,18 +291,18 @@ looks/lights/presets. Both get easier once materials have a payload form.
 
 Ordered by dependency, not by size:
 
-1. **Layout capture + round trip** — smallest, finishes a half-built layer, unblocks
-   `plan_for_layout`. Needs the bake decision first.
-2. **Camera DCC integration** — the format already exists, so this is conversion tables and
-   four small integrations.
-3. **Material payload + store-backed resolver** — closes the material layer properly, and
-   KTX2 rides along with it.
-4. **Rig** — the big one; needs the in-geometry-weights decision and a target node type per
-   DCC.
-5. **Animation** — needs canonical time and rig names to target.
-6. **FX cache** — needs canonical time and the compression decision.
-7. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-8. **Tooling** — Nuke parity, CLI, and a refresh of `docs/architecture.md`.
+1. **Skeleton host integration** — the contract and Maya exist; finish Maya, then Blender
+   (armature edit mode), Houdini (KineFX) and 3ds Max (Skin modifier), each probed before its
+   primitives are written. `tests/dcc/rig_roundtrip.py` is the gate, and it reports a skip for a
+   host that has not landed.
+2. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
+   decision the format is waiting on.
+3. **Blend shapes** (`.krsb`) and **skin weights** — weights as an append-only section of
+   `.krsgeo` beside the vertices, blend shapes as their own member. The acceptance test for both
+   is deformed vertex positions matching across hosts for a few poses.
+4. **FX cache** (`.krsf`) — needs canonical time and the compression decision.
+5. **Light rig** — the stub becomes real; natural companion to camera/shot work.
+6. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 
 ## Decisions that block work
 
