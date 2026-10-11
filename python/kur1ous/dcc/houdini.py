@@ -998,6 +998,71 @@ class HoudiniPlugin(DccPlugin):
     def parent_name(self, mesh):
         return _layout_parent_name(mesh[1])
 
+    def scene_materials(self, selection=None):
+        """Read `/mat` back into payload form: `(slot, Material)` pairs.
+
+        The reverse of `_apply_material_def`. A slot *is* a `/mat` node's name, so the scene's
+        materials are the children of `/mat`; a profile maps its channels back to their parms, and
+        a texture is either the texture parm (Principled) or the wired image node's `filename`
+        (MaterialX). Any parm a profile names but the node lacks is skipped rather than guessed
+        at, so a reused node of another type does not invent channels it never had.
+        """
+        hou = _require_hou()
+        from kur1ous.material import Material
+
+        folder = hou.node("/mat")
+        if folder is None:
+            return []
+
+        captured = []
+        for node in sorted(folder.children(), key=lambda child: child.name()):
+            type_name = node.type().name()
+            profile_name = next(
+                (name for name, profile in PROFILES.items() if profile.type_name == type_name),
+                None,
+            )
+            profile = PROFILES.get(profile_name) if profile_name else None
+            if profile is None:
+                continue
+
+            values = {}
+            for channel, parms in profile.channels.items():
+                found = [node.parm(name) for name in parms]
+                if any(parm is None for parm in found):
+                    continue
+                values[channel] = (
+                    [parm.eval() for parm in found] if len(found) == 3 else found[0].eval()
+                )
+
+            textures = {}
+            for channel, parm_name in profile.texture_parms.items():
+                parm = node.parm(parm_name)
+                flag = node.parm(parm_name.replace("_texture", "_useTexture"))
+                if parm is None or (flag is not None and not flag.eval()):
+                    continue
+                if str(parm.eval()):
+                    textures[channel] = str(parm.eval())
+            for channel, input_name in profile.texture_inputs.items():
+                for connection in node.inputConnections():
+                    if connection.inputName() != input_name:
+                        continue
+                    filename = connection.inputNode().parm("filename")
+                    if filename is not None and str(filename.eval()):
+                        textures[channel] = str(filename.eval())
+
+            captured.append(
+                (
+                    node.name(),
+                    Material(
+                        name=node.name(),
+                        shader=profile_name or "",
+                        values=values,
+                        textures=textures,
+                    ),
+                )
+            )
+        return captured
+
     def material_slots(self, mesh):
         return _material_slot_map(_material_paths(_require_hou(), mesh[2], mesh[1]))
 
@@ -1089,6 +1154,11 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def export_look(path, selection=None, name=None, texture_directory=None):
+    """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
+    return _PLUGIN.export_look(path, selection, name, texture_directory)
 
 
 #: The plugin the module-level functions delegate to.

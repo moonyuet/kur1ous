@@ -327,6 +327,31 @@ class DccPlugin(ABC):
         """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
         raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
 
+    def scene_materials(self, selection=None):
+        """Read this scene's materials back out as `(slot, Material)` pairs.
+
+        The reverse of applying a look, and the one thing that cannot be shared: a host decides
+        where a channel value lives. Whatever it returns is what `export_look` writes.
+        """
+        raise NotImplementedError(f"material capture is not implemented for {self.name} yet")
+
+    def export_look(self, path, selection=None, name=None, texture_directory=None):
+        """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
+
+        The export-side counterpart of `import_look`: what `scene_materials` reads becomes a look
+        whose bindings carry the materials' content addresses, so another host can apply it with
+        no hand-written map. Payloads are written to `<look>_materials/` beside the look. Given a
+        `texture_directory`, captured texture paths become content addresses, so the images travel
+        too. Returns the `MaterialStore` holding everything.
+        """
+        from kur1ous.store import MaterialStore
+
+        stem = os.path.splitext(os.path.basename(path))[0]
+        directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
+        store = MaterialStore(directory, textures=texture_directory)
+        store.write_look(path, self.scene_materials(selection), name=name, textures=store.textures)
+        return store
+
     def import_camera(self, path):
         """Create every camera a `.krscam` describes; returns ``{camera name: node}``."""
         from kur1ous.camera import CameraRig
