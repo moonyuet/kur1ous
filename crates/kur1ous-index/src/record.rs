@@ -32,10 +32,16 @@ pub enum RecordKind {
     Rig = 0x09,
     /// `.krsa` — an animation clip: keyed channels, on a joint or a shape key.
     Animation = 0x0A,
+    /// `.krsb` — blend shapes: a named set of per-vertex offsets.
+    Blend = 0x0E,
     /// `.krsmt` — a material definition: the payload a `.krsz` binding points at.
     Material = 0x0D,
     /// Anything else; kept for forward compatibility.
-    Unknown(u8),
+    ///
+    /// The discriminant is explicit and high because it is never written: `as_byte` returns the
+    /// payload this variant carries. Without one it would take the next code after `Material`,
+    /// which is `.krsb`.
+    Unknown(u8) = 0xFF,
 }
 
 impl RecordKind {
@@ -51,6 +57,7 @@ impl RecordKind {
             0x08 => Self::Camera,
             0x09 => Self::Rig,
             0x0A => Self::Animation,
+            0x0E => Self::Blend,
             0x0D => Self::Material,
             other => Self::Unknown(other),
         }
@@ -68,6 +75,7 @@ impl RecordKind {
             Self::Camera => 0x08,
             Self::Rig => 0x09,
             Self::Animation => 0x0A,
+            Self::Blend => 0x0E,
             Self::Material => 0x0D,
             Self::Unknown(b) => b,
         }
@@ -90,6 +98,7 @@ impl RecordKind {
             Self::Camera => ".krscam",
             Self::Rig => ".krsr",
             Self::Animation => ".krsa",
+            Self::Blend => ".krsb",
             Self::Material => ".krsmt",
             Self::Unknown(_) => ".krs",
         }

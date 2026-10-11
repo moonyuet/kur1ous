@@ -120,6 +120,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kur1ous-blend"
+version = "0.1.0"
+dependencies = [
+ "kur1ous-hash",
+ "kur1ous-index",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kur1ous-camera"
 version = "0.1.0"
 dependencies = [
