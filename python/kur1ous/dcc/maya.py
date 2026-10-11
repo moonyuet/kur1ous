@@ -739,6 +739,58 @@ class MayaPlugin(DccPlugin):
         # `xform -matrix` is the object's own matrix, i.e. local to the parent it now has.
         _require_cmds().xform(node, matrix=matrix)
 
+    def iter_cameras(self, selection=None):
+        cmds = _require_cmds()
+        nodes = list(selection) if selection else (cmds.ls(selection=True) or [])
+        shapes = []
+        for node in nodes:
+            found = cmds.listRelatives(node, shapes=True, type="camera") or []
+            if not found and cmds.objectType(node) == "camera":
+                found = [node]
+            shapes.extend(found)
+        return shapes
+
+    def create_camera(self, camera, name=None):
+        from kur1ous.dcc._layout import canonical_matrix_to_scene
+        from kur1ous.dcc.camera import mm_to_inches
+
+        cmds = _require_cmds()
+        unit = _INTERNAL_METERS_PER_UNIT
+        transform, shape = cmds.camera(name=name or camera.name or "kur1ous_camera")[:2]
+        cmds.setAttr(shape + ".focalLength", float(camera.focal_length))
+        # Maya states a film back in inches and clips in its internal centimetres.
+        cmds.setAttr(shape + ".horizontalFilmAperture", mm_to_inches(float(camera.sensor_width)))
+        cmds.setAttr(shape + ".nearClipPlane", float(camera.near_clip) / unit)
+        cmds.setAttr(shape + ".farClipPlane", float(camera.far_clip) / unit)
+        if str(camera.kind).lower().startswith("ortho"):
+            cmds.setAttr(shape + ".orthographic", 1)
+        cmds.xform(
+            transform,
+            matrix=canonical_matrix_to_scene(camera.transform, "Y", unit, row_vector=True),
+        )
+        return transform
+
+    def read_camera(self, node):
+        from kur1ous.camera import Camera
+        from kur1ous.dcc._layout import scene_matrix_to_canonical
+        from kur1ous.dcc.camera import inches_to_mm
+
+        cmds = _require_cmds()
+        unit = _INTERNAL_METERS_PER_UNIT
+        transform = (cmds.listRelatives(node, parent=True) or [node])[0]
+        camera = Camera(
+            name=_layout_name(transform),
+            kind="orthographic" if cmds.getAttr(node + ".orthographic") else "perspective",
+            focal_length=float(cmds.getAttr(node + ".focalLength")),
+            sensor_width=inches_to_mm(float(cmds.getAttr(node + ".horizontalFilmAperture"))),
+            near_clip=float(cmds.getAttr(node + ".nearClipPlane")) * unit,
+            far_clip=float(cmds.getAttr(node + ".farClipPlane")) * unit,
+        )
+        camera.transform = scene_matrix_to_canonical(
+            cmds.xform(transform, query=True, matrix=True), "Y", unit, row_vector=True
+        )
+        return camera
+
     def scene_targets(self, selection=None):
         cmds = _require_cmds()
         api = _require_api()
@@ -749,6 +801,16 @@ class MayaPlugin(DccPlugin):
             names, _face_slots = _mesh_material_map(cmds, api, fn_mesh)
             targets.append((_short_name(mesh_path), names))
         return targets
+
+
+def import_camera(path):
+    """Create every camera a `.krsam`-style `.krscam` describes — see `DccPlugin.import_camera`."""
+    return _PLUGIN.import_camera(path)
+
+
+def export_camera(path, selection=None, name=None):
+    """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
+    return _PLUGIN.export_camera(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.

@@ -31,6 +31,7 @@ from kur1ous.dcc._layout import (
     order_layout_nodes,
     plan_look_for_layout,
     resolve_layout_models,
+    scene_matrix_to_canonical,
 )
 from kur1ous.layout import IDENTITY, Layout
 from kur1ous.model import Model
@@ -295,6 +296,46 @@ class DccPlugin(ABC):
         return look_report(
             look, self.scene_targets(selection), DEFAULT_POLICY if policy is None else policy
         )
+
+
+    # ------------------------------------------------------------------ cameras
+
+    def iter_cameras(self, selection=None):
+        """Every camera under ``selection`` (or the current selection), in walk order."""
+        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
+
+    def create_camera(self, camera, name=None):
+        """Create a host camera carrying a `.krscam` :class:`~kur1ous.camera.Camera`."""
+        raise NotImplementedError(f"camera import is not implemented for {self.name} yet")
+
+    def read_camera(self, node):
+        """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
+        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
+
+    def import_camera(self, path):
+        """Create every camera a `.krscam` describes; returns ``{camera name: node}``."""
+        from kur1ous.camera import CameraRig
+
+        rig = CameraRig.load(path)
+        return {camera.name: self.create_camera(camera, camera.name) for camera in rig.cameras}
+
+    def export_camera(self, path, selection=None, name=None):
+        """Write the selected cameras as a `.krscam`; returns the :class:`CameraRig`.
+
+        Reading is the host's job, because every host states a focal length, a film back and a
+        clip range differently. What they share is in :mod:`kur1ous.dcc.camera`, and a camera's
+        placement needs nothing new: it is the same canonical convention as a layout, converted
+        with ``scene_matrix_to_canonical``.
+        """
+        from kur1ous.camera import CameraRig
+
+        nodes = list(self.iter_cameras(selection))
+        rig = CameraRig(
+            name=name or os.path.splitext(os.path.basename(path))[0],
+            cameras=[self.read_camera(node) for node in nodes],
+        )
+        rig.save(path)
+        return rig
 
 
 #: Registered plugins, by host name.
