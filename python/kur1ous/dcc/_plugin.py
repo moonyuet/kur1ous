@@ -433,6 +433,19 @@ class DccPlugin(ABC):
         rig.save(path)
         return rig
 
+    def read_weights(self, mesh):
+        """Read a mesh's skin weights as the `.krsgeo` section's payload shape.
+
+        Returns `{"joints": [...], "indices": [...], "weights": [...], "influences": n}` — joint
+        **names**, in vertex order, `influences` entries per vertex. A host that cannot bind
+        meshes to skeletons says so rather than returning something empty.
+        """
+        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
+
+    def write_weights(self, mesh, weights):
+        """Apply a payload of that shape to a mesh. Returns the mesh."""
+        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
+
     def scene_materials(self, selection=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 

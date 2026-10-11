@@ -741,6 +741,87 @@ class BlenderPlugin(DccPlugin):
                 )
         return Rig(name or "rig", joints)
 
+    def read_weights(self, mesh):
+        """Read this mesh's skin weights.
+
+        Probed: Blender binds through vertex groups whose names are the bone names, so a group's
+        name is what travels - the same thing Maya's `skinCluster` reports. Weights come back one
+        vertex at a time as `(group, weight)` elements, and the payload wants a rectangular
+        `influences` x vertices layout, so the widest vertex decides the width and the rest are
+        padded with zero weight.
+        """
+        names = {group.index: group.name for group in mesh.vertex_groups}
+
+        per_vertex = []
+        joints = []
+        influences = 0
+        for vertex in mesh.data.vertices:
+            entries = sorted(
+                (
+                    (names[element.group], float(element.weight))
+                    for element in vertex.groups
+                    if element.weight > 0.0
+                ),
+                key=lambda pair: pair[1],
+                reverse=True,
+            )
+            for name, _weight in entries:
+                if name not in joints:
+                    joints.append(name)
+            per_vertex.append(entries)
+            influences = max(influences, len(entries))
+
+        if influences == 0:
+            return {"joints": [], "indices": [], "weights": [], "influences": 0}
+
+        indices = []
+        weights = []
+        for entries in per_vertex:
+            for slot in range(influences):
+                if slot < len(entries):
+                    indices.append(joints.index(entries[slot][0]))
+                    weights.append(entries[slot][1])
+                else:
+                    # Padded to the rectangle. Index 0 with weight 0 is a real, in-range entry.
+                    indices.append(0)
+                    weights.append(0.0)
+        return {
+            "joints": joints,
+            "indices": indices,
+            "weights": weights,
+            "influences": influences,
+        }
+
+    def write_weights(self, mesh, weights):
+        """Apply skin weights to a mesh.
+
+        This sets the weights; *binding* is the armature modifier, which is the caller's step
+        because it is the one that needs the armature.
+        """
+        joints = list(weights.get("joints") or [])
+        for name in joints:
+            if name not in mesh.vertex_groups:
+                mesh.vertex_groups.new(name=name)
+
+        influences = int(weights.get("influences") or 0)
+        indices = list(weights.get("indices") or [])
+        values = list(weights.get("weights") or [])
+        if influences <= 0:
+            return mesh
+
+        for vertex_index in range(len(mesh.data.vertices)):
+            for slot in range(influences):
+                offset = vertex_index * influences + slot
+                if offset >= len(indices):
+                    break
+                weight = values[offset] if offset < len(values) else 0.0
+                if weight <= 0.0:
+                    continue
+                mesh.vertex_groups[joints[indices[offset]]].add(
+                    [vertex_index], float(weight), "REPLACE"
+                )
+        return mesh
+
     def scene_materials(self, selection=None):
         """Read this file's materials back out: `(slot, Material)` pairs.
 
