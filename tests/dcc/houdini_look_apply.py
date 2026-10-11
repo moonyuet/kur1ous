@@ -41,8 +41,22 @@ from kur1ous.dcc.houdini import (  # noqa: E402
 from kur1ous.look import Look  # noqa: E402
 
 FIXTURES = os.path.join(_ROOT, "tests", "fixtures")
-SKIN = "22" * 32
-EYES = "55" * 32
+SKIN = ""  # both filled from the fixture look in main()
+EYES = ""
+
+def _slot_hash(look, slot):
+    """The address the fixture look binds for `slot`, so nothing here hard-codes one."""
+    for binding in look.bindings:
+        if binding.slot == slot:
+            return binding.material_hash.hex()
+    raise SystemExit(f"the fixture look has no {slot!r} binding")
+
+
+def _bind_fixture_hashes(look):
+    """Fill the module-level SKIN/EYES from the fixture look once it is loaded."""
+    global SKIN, EYES
+    SKIN = _slot_hash(look, "skin")
+    EYES = _slot_hash(look, "eyes")
 
 _FAILURES = []
 
@@ -81,6 +95,7 @@ def prim_paths(sop):
 
 def main():
     look = Look.load(os.path.join(FIXTURES, "hero_day.krsz"))
+    _bind_fixture_hashes(look)
     root = tempfile.mkdtemp(prefix="kur1ous_houdini_look_")
     model_path = os.path.join(root, "mats.krsm")
     geometry_path = os.path.join(root, "mats.krsgeo")

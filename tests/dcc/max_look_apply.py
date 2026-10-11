@@ -33,8 +33,22 @@ from kur1ous.dcc.max import import_look, plan_look  # noqa: E402
 from kur1ous.look import Look  # noqa: E402
 
 FIXTURES = os.path.join(_ROOT, "tests", "fixtures")
-SKIN = "22" * 32
-EYES = "55" * 32
+SKIN = ""  # both filled from the fixture look in main()
+EYES = ""
+
+def _slot_hash(look, slot):
+    """The address the fixture look binds for `slot`, so nothing here hard-codes one."""
+    for binding in look.bindings:
+        if binding.slot == slot:
+            return binding.material_hash.hex()
+    raise SystemExit(f"the fixture look has no {slot!r} binding")
+
+
+def _bind_fixture_hashes(look):
+    """Fill the module-level SKIN/EYES from the fixture look once it is loaded."""
+    global SKIN, EYES
+    SKIN = _slot_hash(look, "skin")
+    EYES = _slot_hash(look, "eyes")
 
 _FAILURES = []
 
@@ -93,6 +107,7 @@ def components(value):
 
 def main():
     look = Look.load(os.path.join(FIXTURES, "hero_day.krsz"))
+    _bind_fixture_hashes(look)
     resolver = {
         SKIN: MaterialDef(
             values={"color": (0.8, 0.2, 0.2), "roughness": 0.35, "metallic": 1.0},

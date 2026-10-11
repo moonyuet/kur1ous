@@ -99,12 +99,6 @@ def test_plan_look_needs_its_host_application():
             raise AssertionError(f"{module.__name__}.plan_look ran outside its DCC")
 
 
-if __name__ == "__main__":
-    test_report_over_scene_slots()
-    test_case_insensitive_matching_covers_dcc_naming()
-    test_many_objects_are_planned_independently()
-    test_cannot_apply_explains_the_gap()
-    test_every_dcc_import_look_is_actionable()
 def test_material_def_and_resolvers():
     hex_skin = "22" * 32
     direct = _look.MaterialDef(shader="lambert", values={"color": 1.0})
