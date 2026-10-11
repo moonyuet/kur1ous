@@ -174,11 +174,19 @@ def blender_host():
             bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.objects.active = armature
         bpy.ops.object.mode_set(mode="POSE")
+        from mathutils import Matrix
+
         bone = armature.pose.bones["spine"]
-        bone.rotation_mode = "XYZ"
-        # A bone's own long axis is Y in Blender, so rotating about local Y twists it; the
-        # canonical Y rotation is about the world axis, which is what this asks for.
-        bone.rotation_euler = (0.0, 0.4363, 0.0)  # 25 degrees
+        # The same canonical rotation Maya and Max apply, through the convention the plugin's own
+        # set_local_transform uses: the flat list's rows become the Matrix rows with no transpose,
+        # composed with the parent's armature-space matrix. A pose bone's `matrix` is armature-space
+        # where `matrix_basis` is relative to the rest pose, so this is the absolute transform.
+        joint = Rig.load(FIXTURE).joint("spine")
+        posed = Joint(name=joint.name, parent=joint.parent, transform=pose_local(joint.transform))
+        local = module._PLUGIN.rig_scene_transform(posed)
+        bone.matrix = armature.pose.bones["hip"].matrix @ Matrix(
+            [local[0:4], local[4:8], local[8:12], local[12:16]]
+        )
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
 

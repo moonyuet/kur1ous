@@ -983,11 +983,22 @@ class MaxPlugin(DccPlugin):
         nodes = list(selection) if selection else self.selection()
         # `rt.classOf` prints as "Bone" but is a `<helper<Bone>>` wrapper, so comparing it to a
         # string is never true - which is how a correct selection matched nothing.
-        return [node for node in nodes if rt.isKindOf(node, rt.Bone)]
+        # Both: create_joint makes a BoneGeometry now, because rt.Bone() binds nothing and a
+        # skeleton from here has to be one a Skin accepts. A BoneGeometry is not an rt.Bone, so
+        # matching only the latter found nothing after that change.
+        return [
+            node
+            for node in nodes
+            if rt.isKindOf(node, rt.Bone) or rt.isKindOf(node, rt.BoneGeometry)
+        ]
 
     def create_joint(self, joint, parent=None, skeleton=None):
         rt = _require_pymxs()
-        node = rt.Bone()
+        # Probed: rt.Bone() produces an object that addBone reports success for and binds nothing -
+        # getNumberBones stays 0 - so a skeleton created here could never be bound by
+        # write_weights. BoneSys.createBone returns a BoneGeometry, which binds first try. The
+        # start and end are placeholders: the transform below is what positions the bone.
+        node = rt.BoneSys.createBone(rt.Point3(0, 0, 0), rt.Point3(0, 0, 1), rt.Point3(1, 0, 0))
         node.name = joint.name
         if parent is not None:
             node.parent = parent
