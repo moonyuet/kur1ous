@@ -1058,9 +1058,16 @@ class MaxPlugin(DccPlugin):
         indices = []
         weights = []
         for vertex in range(1, int(rt.getNumVerts(mesh)) + 1):
+            # The vertex's own count, not the modifier's bone count: a vertex can carry fewer
+            # entries, and asking for a bone past that raises "Exceeded the vertex weight list
+            # count". The payload is rectangular, so the gaps are a zero-weight entry at index 0.
+            used = int(rt.skinOps.getVertexWeightCount(modifier, vertex))
             for bone in range(1, influences + 1):
                 indices.append(bone - 1)
-                weights.append(float(rt.skinOps.getVertexWeight(modifier, vertex, bone)))
+                if bone <= used:
+                    weights.append(float(rt.skinOps.getVertexWeight(modifier, vertex, bone)))
+                else:
+                    weights.append(0.0)
         return {"joints": joints, "indices": indices, "weights": weights, "influences": influences}
 
     def write_weights(self, mesh, weights, skeleton=None):

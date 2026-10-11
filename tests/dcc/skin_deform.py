@@ -20,8 +20,11 @@ test should carry. It reports a skip for the pose step and still checks the weig
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import sys
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(os.path.dirname(_HERE))
@@ -35,7 +38,26 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(os.path.join
     raise SystemExit(f"loading kur1ous from {kur1ous.__file__}, not the checkout")
 
 FIXTURE = os.path.join(_ROOT, "tests", "fixtures", "hero_rig.krsr")
+
+#: The pose every host must apply: 25 degrees about canonical Y, row-major with the translation in
+#: the fourth column. Written out here so the pose is one thing, not a per-host angle.
+_ANGLE = math.radians(25.0)
+ROTATION = [
+    math.cos(_ANGLE), 0.0, -math.sin(_ANGLE), 0.0,
+    0.0, 1.0, 0.0, 0.0,
+    math.sin(_ANGLE), 0.0, math.cos(_ANGLE), 0.0,
+    0.0, 0.0, 0.0, 1.0,
+]
+
+
+def pose_local(rest):
+    # A joint's canonical local transform with the pose applied in the joint's own space.
+    from kur1ous.dcc._layout import _matmul_4x4
+
+    return _matmul_4x4(ROTATION, list(rest))
 TOLERANCE = 1e-3
+
+from kur1ous.rig import Joint  # noqa: E402
 _FAILURES: list = []
 
 #: One vertex per corner of a box. Half are weighted to **hip alone**, and hip is the spine's
@@ -95,14 +117,16 @@ def maya_host():
         return created
 
     def pose(created):
-        spine = created["spine"]
-        print(f"  diag maya: rest rotate = {cmds.getAttr(f'{spine}.rotate')}")
-        print(f"  diag maya: rest translate = {cmds.getAttr(f'{spine}.translate')}")
-        print(f"  diag maya: bind influences = "
-              f"{cmds.skinCluster(cmds.listHistory(mesh)[0], query=True, influence=True) if False else ''}")
-        # An increment from the joint's own rest rotation, not an absolute value: assigning an
-        # absolute angle overwrites whatever the fixture's transform produced.
-        cmds.setAttr(f"{spine}.rotateY", cmds.getAttr(f"{spine}.rotateY") + 25)
+        plugin = module._PLUGIN
+        # The same route create_joint uses, with the same canonical rotation Max applies - so both
+        # hosts pose the same world rotation and their numbers describe the same thing.
+        # rig_scene_transform takes a Joint, not a bare matrix: it reads the joint's canonical
+        # transform itself.
+        rest = plugin.read_skeleton([created["hip"], created["spine"]], name="spine").joint("spine")
+        posed = Joint(name=rest.name, parent=rest.parent, transform=pose_local(rest.transform))
+        plugin.set_local_transform(
+            created["spine"], plugin.rig_scene_transform(posed), created["hip"]
+        )
         cmds.dgdirty(allPlugs=True)
 
     def positions(mesh):
@@ -132,8 +156,12 @@ def blender_host():
 
     def pose(created):
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
-        print(f"  diag blender: rest pose rotation = "
-              f"{tuple(round(v, 4) for v in armature.pose.bones['spine'].rotation_euler)}")
+        # The joints are edit bones until the armature leaves edit mode, and `pose.bones` does not
+        # exist before that - the reason this raised KeyError: 'spine' after three checks had
+        # already passed.
+        bpy.context.view_layer.objects.active = armature
+        if armature.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.objects.active = armature
         bpy.ops.object.mode_set(mode="POSE")
         bone = armature.pose.bones["spine"]
@@ -178,11 +206,14 @@ def max_host():
         return {name: rt.getNodeByName(name) for name in WEIGHTS["joints"]}
 
     def pose(created):
+        plugin = module._PLUGIN
         bone = created["spine"]
-        print(f"  diag max: rest rotation = {bone.rotation} | scale = {bone.scale}")
-        # Z-up: rotate about Max Z, which is canonical Y. `rotate` takes **radians**, so asking
-        # for 25 sent a unit box to coordinates around -10: it was 1432 degrees.
-        rt.rotate(bone, 0.4363, rt.Point3(0, 0, 1))
+        # The route create_joint uses to place a joint, with the canonical rotation composed in.
+        # rt.rotate is not it: its angle is in radians, so asking for 25 sent a box to -10, and the
+        # malformed second attempt raised about the skin's weight list rather than about the pose.
+        rest = plugin.read_skeleton([created["hip"], bone], name="spine").joint("spine")
+        posed = Joint(name=rest.name, parent=rest.parent, transform=pose_local(rest.transform))
+        plugin.set_local_transform(bone, plugin.rig_scene_transform(posed), created["hip"])
 
     def positions(mesh):
         live = mesh if rt.isKindOf(mesh, rt.Editable_mesh) else rt.convertToMesh(mesh)
@@ -241,7 +272,14 @@ def main():
 
             # The number the cross-host comparison needs: every vertex's posed position, in
             # canonical space, as one rounded tuple.
-            print(f"  posed: {[tuple(round(v, 4) for v in point) for point in posed]}")
+            rounded = [tuple(round(v, 4) for v in point) for point in posed]
+            print(f"  posed: {rounded}")
+            # Written out so the cross-host comparison is a diff of files, not a reading of four
+            # separate transcripts.
+            emitted = os.path.join(tempfile.gettempdir(), f"kur1ous_skin_{name}.json")
+            with open(emitted, "w", encoding="utf-8") as handle:
+                json.dump({"host": name, "posed": rounded, "moved": moved}, handle)
+            print(f"  emitted: {emitted}")
         except NotImplementedError as exc:
             print(f"  {name} reports skinning as not implemented ({exc}) - skipped")
         print()
@@ -254,7 +292,20 @@ def main():
         print(f"FAILED ({len(_FAILURES)}): " + "; ".join(_FAILURES))
         sys.exit(1)
     print("skin deform: all checks passed")
+    # A sentinel, because a host can swallow an exception and return success: Blender printed a
+    # traceback, exited 0, and never reached this line. A runner that only reads the exit code
+    # would call that a pass.
+    print("SKIN-DEFORM-OK")
     sys.exit(0)
 
 
-main()
+try:
+    main()
+except SystemExit:
+    raise
+except Exception:
+    import traceback
+
+    traceback.print_exc()
+    print("\nskin deform: FAILED with an exception, and did not reach SKIN-DEFORM-OK")
+    sys.exit(1)
