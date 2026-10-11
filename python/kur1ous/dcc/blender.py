@@ -33,6 +33,7 @@ from kur1ous.dcc._look import (  # noqa: E402
 )
 from kur1ous.look import Look  # noqa: E402
 from kur1ous.model import Model  # noqa: E402
+from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 bl_info = {
     "name": "Kur1ous",
@@ -232,101 +233,16 @@ def _extract_geometry(obj):
 def export_model(obj, path: str, encoding: str = "ascii", layout=None, bake=None):
     """Export one mesh, or every mesh under ``obj``, as ``.krsm`` model(s).
 
-    ``obj`` may be a mesh object, a parent empty, a collection empty, a
-    collection, a list of those, or ``None`` to export the current selection.
-    Each mesh writes its own ``.krsm`` descriptor plus the content-addressed
-    ``.krsgeo`` blob beside it. ``encoding`` is the geometry codec: "ascii"
-    (readable) or "binary" (compact).
+    ``obj`` may be a mesh, a parent empty, a collection, a list of those, or ``None`` for the
+    current selection. One mesh writes exactly ``path``; several write ``<stem>_<mesh>.krsm``
+    beside it.
 
-    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out — one
-    node per mesh, parented by the object hierarchy, each carrying its *local* transform —
-    and leaves the placement out of the geometry, so applying the layout reproduces the
-    scene instead of doubling the transform. ``bake="world"`` keeps the world placement
-    baked in (the default when no layout is asked for). ``layout`` may be ``True`` for
-    ``<stem>.krsly`` or an explicit path.
-
-    Returns a list of :class:`~kur1ous.model.Model`, one per mesh found. A
-    single mesh writes exactly ``path``; several meshes write
-    ``<stem>_<mesh>.krsm`` next to it, so nothing is silently overwritten.
+    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out and leaves
+    the placement in the layout instead of baking it into the geometry; ``bake="world"`` keeps
+    the world placement, which is the default with no layout. The work itself is shared — see
+    :class:`kur1ous.dcc._plugin.DccPlugin`.
     """
-    from kur1ous.dcc._export import layout_path_for
-    from kur1ous.dcc._layout import capture_layout
-    from kur1ous.layout import IDENTITY
-
-    bpy = _require_bpy()
-    native = _ensure_native()
-    if bake not in (None, "world", "object"):
-        raise ValueError("bake must be 'world', 'object' or None")
-    bake_world = (bake == "world") if bake else layout is None
-
-    # ``matrix_world`` is only recomputed by a depsgraph evaluation, so an
-    # object moved or parented through the API (or freshly created) would
-    # otherwise export with a stale — usually identity — transform.
-    view_layer = getattr(bpy.context, "view_layer", None)
-    if view_layer is not None:
-        try:
-            view_layer.update()
-        except Exception:
-            pass
-
-    meshes = _gather_meshes(bpy, obj)
-    output_paths = plan_output_paths(path, [mesh_obj.name for mesh_obj in meshes])
-    unit_scale = _scene_unit_scale(bpy)
-    entries = []
-
-    models = []
-    np = _numpy()
-    for mesh_obj, output_path in zip(meshes, output_paths):
-        verts, offsets, loop_verts, corner_uvs = _extract_geometry(mesh_obj)
-        require_polygons(mesh_obj.name, offsets, loop_verts)
-        # Per-face materials: Blender's material index per polygon is already an
-        # index into the slots recorded below, so it maps straight through.
-        face_slots = np.asarray(
-            [int(polygon.material_index) for polygon in mesh_obj.data.polygons],
-            dtype=np.int32,
-        )
-        # Use Y-up for Blender export as it is the convention for Blender's
-        # coordinate system.
-        matrix = _transform_matrix(mesh_obj, unit_scale, None if bake_world else IDENTITY)
-
-        encoded, digest = native.encode_geometry(
-            verts,
-            matrix.flatten().tolist(),
-            offsets,
-            loop_verts,
-            encoding,
-            corner_uvs,
-            face_slots,
-        )
-
-        model = Model(
-            name=mesh_obj.name,
-            material_slots=[slot.name for slot in mesh_obj.material_slots],
-            geometry_hash=bytes(digest),
-            geometry_size=len(encoded),
-        )
-        write_pair(model, output_path, encoded)
-        models.append(model)
-
-        if layout:
-            world = [
-                float(mesh_obj.matrix_world[i][j]) for i in range(4) for j in range(4)
-            ]
-            entries.append(
-                (
-                    mesh_obj.name,
-                    os.path.splitext(os.path.basename(output_path))[0],
-                    mesh_obj.parent.name if mesh_obj.parent else None,
-                    world,
-                )
-            )
-
-    if layout:
-        capture_layout(
-            os.path.splitext(os.path.basename(path))[0], entries, "Z", unit_scale
-        ).save(layout_path_for(path, layout))
-
-    return models
+    return _PLUGIN.export_model(path, encoding, obj, layout, bake)
 
 
 def import_model(path: str, up_axis: str = "Z"):
@@ -386,99 +302,24 @@ def import_model(path: str, up_axis: str = "Z"):
 
 
 def import_layout(path, models=None):
-    """Place a ``.krsly`` layout's models into the scene.
+    """Place a ``.krsly`` layout's models into the scene, parents first.
 
-    Each node's model is imported, parented under the node's parent and then placed at the
-    node's transform — the transform is local to the parent, so parenting comes first. A
-    node with no model is a pure transform: an Empty for children to hang on. Matrices are
-    converted from canonical Y-up metres into Blender's Z-up axes and scene units, with
-    translation in the fourth column as Blender expects; the child's world matrix is the
-    parent's world times that local matrix. ``models`` maps a model name to a ``.krsm`` path
-    and overrides looking beside the layout. Returns ``{node name: object}``, parents first.
+    A node with no model becomes an Empty for its children. Returns ``{node name: object}``.
+    Shared with every other host.
     """
-    from mathutils import Matrix
-
-    from kur1ous.dcc._layout import (
-        canonical_matrix_to_scene,
-        order_layout_nodes,
-        resolve_layout_models,
-    )
-    from kur1ous.layout import Layout
-
-    bpy = _require_bpy()
-    layout = Layout.load(path)
-    found, missing = resolve_layout_models(
-        layout, os.path.dirname(os.path.abspath(path)), models
-    )
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-
-    created = {}
-    for entry in order_layout_nodes(layout):
-        if entry.model:
-            child = import_model(found[entry.model])
-        else:
-            # A model-less node is a pure transform: an Empty for children to hang on.
-            child = bpy.data.objects.new(entry.name, None)
-            bpy.context.scene.collection.objects.link(child)
-        flat = canonical_matrix_to_scene(entry.transform, "Z", _scene_unit_scale(bpy))
-        translation, rotation, scale = Matrix(
-            [flat[0:4], flat[4:8], flat[8:12], flat[12:16]]
-        ).decompose()
-        parent = created.get(entry.parent)
-        if parent is not None:
-            child.parent = parent
-            child.matrix_parent_inverse = Matrix.Identity(4)
-        # Set location/rotation/scale rather than a matrix: those are unambiguously
-        # local to the parent, whereas matrix_world is derived and needs a depsgraph
-        # evaluation to read back.
-        child.location = translation
-        child.rotation_mode = "QUATERNION"
-        child.rotation_quaternion = rotation
-        child.scale = scale
-        created[entry.name] = child
-    return created
+    return _PLUGIN.import_layout(path, models)
 
 
 def plan_look_for_layout(
     look: Look, layout, models=None, policy: MatchPolicy = DEFAULT_POLICY
 ) -> AssignmentReport:
-    """Plan one look across a whole ``.krsly``, without importing it first.
-
-    Every placement that references a model becomes its own target, keyed by **node
-    name**, so the same model placed twice is planned twice — that is what makes one look
-    fan across a set. ``models`` maps a model name to a ``.krsm`` path and overrides
-    looking beside the layout. Apply the result with :func:`import_layout` followed by
-    :func:`import_look`.
-    """
-    from kur1ous.assigner import plan_for_layout
-    from kur1ous.dcc._layout import load_layout_models
-    from kur1ous.layout import Layout
-
-    if isinstance(layout, str):
-        directory = os.path.dirname(os.path.abspath(layout))
-        layout = Layout.load(layout)
-    else:
-        directory = None
-    models_by_name, missing = load_layout_models(layout, directory, models)
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-    return plan_for_layout(look, layout, models_by_name, policy)
+    """Plan one look across a whole ``.krsly``, without importing it first."""
+    return _PLUGIN.plan_look_for_layout(look, layout, models, policy)
 
 
 def plan_look(look: Look, obj=None, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
-    """Report what applying ``look`` to the current selection would assign.
-
-    Reads each mesh's material slot names — the same slots an export records.
-    ``obj`` follows :func:`export_model`: a mesh, a parent or collection empty, a
-    collection, or ``None`` for the current selection.
-    """
-    bpy = _require_bpy()
-    targets = [
-        (mesh_obj.name, [slot.name or "" for slot in mesh_obj.material_slots])
-        for mesh_obj in _gather_meshes(bpy, obj)
-    ]
-    return look_report(look, targets, policy)
+    """Report what applying ``look`` to ``obj``, or to the selection, would assign."""
+    return _PLUGIN.plan_look(look, policy, obj)
 
 
 # Canonical channel -> Principled BSDF socket names. Blender renames these between
@@ -739,3 +580,89 @@ def unregister():
     for cls in reversed(_registered_classes):
         bpy.utils.unregister_class(cls)
     _registered_classes.clear()
+
+
+@register_plugin
+class BlenderPlugin(DccPlugin):
+    """Blender: metres, Z-up, column-vector transforms, collections and Empties."""
+
+    name = "blender"
+    up_axis = "Z"
+    row_vector = False
+
+    def metres_per_unit(self):
+        return _scene_unit_scale(_require_bpy())
+
+    def selection(self):
+        return list(_require_bpy().context.selected_objects)
+
+    def iter_meshes(self, selection=None):
+        bpy = _require_bpy()
+        # `matrix_world` is only recomputed by a depsgraph evaluation, so an object moved or
+        # parented through the API would otherwise export a stale transform.
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            try:
+                view_layer.update()
+            except Exception:
+                pass
+        return _gather_meshes(bpy, selection)
+
+    def mesh_name(self, mesh):
+        return mesh.name
+
+    def extract_geometry(self, mesh):
+        return _extract_geometry(mesh)
+
+    def world_matrix(self, mesh):
+        # Row-major and already column-vector: Blender's own convention.
+        return [float(mesh.matrix_world[i][j]) for i in range(4) for j in range(4)]
+
+    def parent_name(self, mesh):
+        return mesh.parent.name if mesh.parent else None
+
+    def material_slots(self, mesh):
+        # Blender's per-polygon material index already indexes the recorded slots.
+        return (
+            [slot.name for slot in mesh.material_slots],
+            [int(polygon.material_index) for polygon in mesh.data.polygons],
+        )
+
+    def create_empty(self, name):
+        bpy = _require_bpy()
+        empty = bpy.data.objects.new(name, None)
+        bpy.context.scene.collection.objects.link(empty)
+        return empty
+
+    def import_model(self, path, name=None):
+        return import_model(path)
+
+    def set_parent(self, child, parent):
+        from mathutils import Matrix
+
+        child.parent = parent
+        child.matrix_parent_inverse = Matrix.Identity(4)
+        return child
+
+    def set_local_transform(self, node, matrix, parent=None):
+        from mathutils import Matrix
+
+        translation, rotation, scale = Matrix(
+            [matrix[0:4], matrix[4:8], matrix[8:12], matrix[12:16]]
+        ).decompose()
+        # Location/rotation/scale rather than a matrix: those are unambiguously local to the
+        # parent, whereas matrix_world is derived and lags until a depsgraph evaluation.
+        node.location = translation
+        node.rotation_mode = "QUATERNION"
+        node.rotation_quaternion = rotation
+        node.scale = scale
+
+    def scene_targets(self, selection=None):
+        return [
+            (mesh.name, [slot.name for slot in mesh.material_slots])
+            for mesh in self.iter_meshes(selection)
+        ]
+
+
+#: The plugin the module-level functions delegate to.
+_PLUGIN = BlenderPlugin()

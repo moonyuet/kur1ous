@@ -40,6 +40,7 @@ from kur1ous.dcc._look import (
 )
 from kur1ous.look import Look
 from kur1ous.model import Model
+from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
 UP_AXIS = "Y"
@@ -644,86 +645,15 @@ def _layout_parent_name(obj):
 def export_model(path, encoding="ascii", node=None, layout=None, bake=None):
     """Export the selected SOP geometry — and everything under it — as ``.krsm``.
 
-    Writes each descriptor to its own ``.krsm`` file and the content-addressed
-    geometry blob beside it as ``.krsgeo``. The selection is walked recursively,
-    so selecting a subnet or a geo object exports the SOPs inside it instead of
-    failing because the container itself has no geometry of its own.
+    The selection is walked recursively, so a subnet or a geo object exports the SOPs inside
+    it. One node writes exactly ``path``; several write ``<stem>_<node>.krsm`` beside it.
 
-    ``node`` optionally names a SOP, subnet or network (or a list of them, or
-    node objects); the current selection is used when omitted. ``encoding`` is
-    the geometry codec: "ascii" (readable) or "binary" (compact).
-
-    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out — one
-    node per geometry object, parented by the OBJ hierarchy, each carrying its *local*
-    transform — and leaves the placement out of the geometry, so applying the layout
-    reproduces the scene instead of doubling the transform. ``bake="world"`` keeps the
-    world placement baked in (the default when no layout is asked for). ``layout`` may be
-    ``True`` for ``<stem>.krsly`` or an explicit path.
-
-    Returns a list of :class:`~kur1ous.model.Model`, one per geometry node, in
-    walk order. A single node writes exactly ``path``; several write
-    ``<stem>_<node>.krsm`` next to it, so nothing is silently overwritten.
+    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out, naming
+    each node after its OBJ, and leaves the placement in the layout rather than baking it;
+    ``bake="world"`` keeps the world placement, the default with no layout. The work itself is
+    shared — see :class:`kur1ous.dcc._plugin.DccPlugin`.
     """
-    from kur1ous.dcc._export import layout_path_for
-    from kur1ous.dcc._layout import capture_layout
-    from kur1ous.layout import IDENTITY
-
-    hou = _require_hou()
-    native = _ensure_native()
-    if bake not in (None, "world", "object"):
-        raise ValueError("bake must be 'world', 'object' or None")
-    bake_world = (bake == "world") if bake else layout is None
-
-    targets = _collect_geometries(hou, node)
-    output_paths = plan_output_paths(path, [sop.name() for sop, _obj, _geo in targets])
-    unit_scale = _scene_unit_scale(hou)
-    entries = []
-
-    models = []
-    for (sop, obj, geo), output_path in zip(targets, output_paths):
-        verts, offsets, indices, corner_uvs = _extract_geometry(hou, geo)
-        require_polygons(sop.name(), offsets, indices)
-        # A slot is a material node name, and which polygon uses which slot is the
-        # per-primitive shop_materialpath attribute (see _material_paths).
-        material_slots, face_slots = _material_slot_map(_material_paths(hou, geo, obj))
-        world = _world_matrix(obj)
-        matrix = _transform_matrix("Y", unit_scale, world if bake_world else IDENTITY)
-
-        encoded, digest = native.encode_geometry(
-            verts,
-            matrix,
-            offsets,
-            indices,
-            encoding,
-            corner_uvs,
-            None if face_slots is None else array("i", face_slots),
-        )
-
-        model = Model(
-            name=sop.name(),
-            material_slots=material_slots,
-            geometry_hash=bytes(digest),
-            geometry_size=len(encoded),
-        )
-        write_pair(model, output_path, encoded)
-        models.append(model)
-
-        if layout:
-            entries.append(
-                (
-                    obj.name() if obj is not None else sop.name(),
-                    os.path.splitext(os.path.basename(output_path))[0],
-                    _layout_parent_name(obj),
-                    world,
-                )
-            )
-
-    if layout:
-        capture_layout(
-            os.path.splitext(os.path.basename(path))[0], entries, "Y", unit_scale
-        ).save(layout_path_for(path, layout))
-
-    return models
+    return _PLUGIN.export_model(path, encoding, node, layout, bake)
 
 
 _DECODE_CODE = (
@@ -945,93 +875,25 @@ def import_model(path, node=None, cache=False):
 
 
 def import_layout(path, models=None):
-    """Place a ``.krsly`` layout's models into the scene.
+    """Place a ``.krsly`` layout's models into the scene, parents first.
 
-    Each layout node gets its own geometry object (named after the node) so it can carry
-    the node's transform, and is parented under the node's parent — Houdini parents OBJ
-    nodes through their input, so parents are built first. Matrices are converted from
-    canonical Y-up metres into the hip's unit length, in Houdini's row-vector convention
-    (translation in the fourth row). ``models`` maps a model name to a ``.krsm`` path and
-    overrides looking beside the layout. Returns ``{node name: object}``, parents first.
+    Each placement gets its own geometry object, named after the layout node, and a node with
+    no model becomes an OBJ Null. Returns ``{node name: object}``. Shared with every other
+    host.
     """
-    from kur1ous.dcc._layout import (
-        canonical_matrix_to_scene,
-        order_layout_nodes,
-        resolve_layout_models,
-    )
-    from kur1ous.layout import Layout
-
-    hou = _require_hou()
-    layout = Layout.load(path)
-    found, missing = resolve_layout_models(
-        layout, os.path.dirname(os.path.abspath(path)), models
-    )
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-
-    created = {}
-    for entry in order_layout_nodes(layout):
-        if entry.model:
-            container = hou.node("/obj").createNode("geo", entry.name)
-            import_model(found[entry.model], node=container)
-        else:
-            # A model-less node is a pure transform: an OBJ Null to hang children on.
-            container = hou.node("/obj").createNode("null", entry.name)
-        container.setParmTransform(
-            hou.Matrix4(
-                canonical_matrix_to_scene(
-                    entry.transform, "Y", _scene_unit_scale(hou), row_vector=True
-                )
-            )
-        )
-        parent = created.get(entry.parent)
-        if parent is not None:
-            container.setInput(0, parent)
-        created[entry.name] = container
-    return created
+    return _PLUGIN.import_layout(path, models)
 
 
 def plan_look_for_layout(
     look: Look, layout, models=None, policy: MatchPolicy = DEFAULT_POLICY
 ) -> AssignmentReport:
-    """Plan one look across a whole ``.krsly``, without importing it first.
-
-    Every placement that references a model becomes its own target, keyed by **node
-    name**, so the same model placed twice is planned twice — that is what makes one look
-    fan across a set. ``models`` maps a model name to a ``.krsm`` path and overrides
-    looking beside the layout. Apply the result with :func:`import_layout` followed by
-    :func:`import_look`.
-    """
-    from kur1ous.assigner import plan_for_layout
-    from kur1ous.dcc._layout import load_layout_models
-    from kur1ous.layout import Layout
-
-    if isinstance(layout, str):
-        directory = os.path.dirname(os.path.abspath(layout))
-        layout = Layout.load(layout)
-    else:
-        directory = None
-    models_by_name, missing = load_layout_models(layout, directory, models)
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-    return plan_for_layout(look, layout, models_by_name, policy)
+    """Plan one look across a whole ``.krsly``, without importing it first."""
+    return _PLUGIN.plan_look_for_layout(look, layout, models, policy)
 
 
-def plan_look(
-    look: Look, node=None, policy: MatchPolicy = DEFAULT_POLICY
-) -> AssignmentReport:
-    """Report what applying ``look`` to the selection would assign.
-
-    Reads each geometry's material assignment — the same slots an export records — from
-    the per-primitive ``shop_materialpath`` attribute, falling back to the OBJ's own
-    parm for object-level assignment.
-    """
-    hou = _require_hou()
-    targets = []
-    for sop, obj, geo in _collect_geometries(hou, node):
-        names, _slots = _material_slot_map(_material_paths(hou, geo, obj))
-        targets.append((sop.name(), names))
-    return look_report(look, targets, policy)
+def plan_look(look: Look, node=None, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
+    """Report what applying ``look`` to the selection would assign."""
+    return _PLUGIN.plan_look(look, policy, node)
 
 
 def import_look(
@@ -1099,3 +961,74 @@ def import_look(
             + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
         )
     return result
+
+
+@register_plugin
+class HoudiniPlugin(DccPlugin):
+    """Houdini: the hip's unit length, Y-up, row-vector transforms, one OBJ per placement.
+
+    The mesh descriptor is the ``(sop, obj, geo)`` triple :func:`_collect_geometries` yields,
+    so a placement is named after its OBJ while its model is named after the SOP inside it.
+    """
+
+    name = "houdini"
+    up_axis = "Y"
+    row_vector = True
+
+    def metres_per_unit(self):
+        return _scene_unit_scale(_require_hou())
+
+    def selection(self):
+        return _require_hou().selectedNodes()
+
+    def iter_meshes(self, selection=None):
+        return _collect_geometries(_require_hou(), selection)
+
+    def mesh_name(self, mesh):
+        return mesh[0].name()
+
+    def node_name(self, mesh):
+        return mesh[1].name() if mesh[1] is not None else mesh[0].name()
+
+    def extract_geometry(self, mesh):
+        return _extract_geometry(_require_hou(), mesh[2])
+
+    def world_matrix(self, mesh):
+        return _world_matrix(mesh[1])
+
+    def parent_name(self, mesh):
+        return _layout_parent_name(mesh[1])
+
+    def material_slots(self, mesh):
+        return _material_slot_map(_material_paths(_require_hou(), mesh[2], mesh[1]))
+
+    def create_empty(self, name):
+        # An OBJ Null is a transform with nothing in it.
+        return _require_hou().node("/obj").createNode("null", name)
+
+    def import_model(self, path, name=None):
+        hou = _require_hou()
+        stem = name or os.path.splitext(os.path.basename(path))[0]
+        container = hou.node("/obj").createNode("geo", stem)
+        import_model(path, node=container)
+        return container
+
+    def set_parent(self, child, parent):
+        # Houdini parents OBJ nodes through their input, which is what import_layout writes.
+        child.setInput(0, parent)
+        return child
+
+    def set_local_transform(self, node, matrix, parent=None):
+        node.setParmTransform(_require_hou().Matrix4(matrix))
+
+    def scene_targets(self, selection=None):
+        hou = _require_hou()
+        targets = []
+        for sop, obj, geo in _collect_geometries(hou, selection):
+            names, _slots = _material_slot_map(_material_paths(hou, geo, obj))
+            targets.append((sop.name(), names))
+        return targets
+
+
+#: The plugin the module-level functions delegate to.
+_PLUGIN = HoudiniPlugin()

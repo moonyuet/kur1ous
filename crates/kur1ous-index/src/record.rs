@@ -60,6 +60,25 @@ impl RecordKind {
             Self::Unknown(b) => b,
         }
     }
+
+    /// The canonical file extension this kind is stored under.
+    ///
+    /// Used to name the format in diagnostics. An unknown kind has no extension
+    /// of its own, so it falls back to the plain `.krs` JSON form: that is what
+    /// the record kind means to a reader that does not recognise the code.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Json => ".krs",
+            Self::Model => ".krsm",
+            Self::Look => ".krsz",
+            Self::Light => ".krsx",
+            Self::Combo => ".krsc",
+            Self::Library => ".krsl",
+            Self::Layout => ".krsly",
+            Self::Camera => ".krscam",
+            Self::Unknown(_) => ".krs",
+        }
+    }
 }
 
 /// A single 64-byte index record.

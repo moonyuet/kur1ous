@@ -1,0 +1,350 @@
+"""The plugin contract every DCC integration implements.
+
+Each host — Maya, Blender, 3ds Max, Houdini, Nuke — gets one child class holding only the
+operations that genuinely need that host's API. Everything else lives here as concrete
+template methods: the recursive export fan-out and its layout capture, applying a layout,
+planning a look, and the axis/unit conversion. Four integrations had drifted into four
+copies of that orchestration (about 1,300 duplicated lines), which is what this exists to
+stop happening again.
+
+The shared work needs to know *how* to talk to a scene, not *what* a scene is, so a class
+with abstract primitives plus template methods is the smallest shape that expresses "same
+steps, different host". The module-level functions in ``kur1ous.dcc.<host>`` stay as thin
+wrappers over a singleton, so existing callers and tests are unaffected.
+
+To add a host: subclass :class:`DccPlugin`, implement the primitives, decorate the class
+with :func:`register`, and run the conformance suite.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+from abc import ABC, abstractmethod
+from array import array
+from typing import Dict, List, Optional, Sequence, Tuple, Type
+
+from kur1ous.dcc._export import layout_path_for, plan_output_paths, require_polygons, write_pair
+from kur1ous.dcc._layout import (
+    canonical_matrix_to_scene,
+    capture_layout,
+    order_layout_nodes,
+    plan_look_for_layout,
+    resolve_layout_models,
+)
+from kur1ous.layout import IDENTITY, Layout
+from kur1ous.model import Model
+
+__all__ = ["DccPlugin", "load", "plugin_for", "plugins", "register"]
+
+
+class DccPlugin(ABC):
+    """The primitives a host provides, plus the orchestration they are driven by."""
+
+    #: Host name, used by the registry and in error messages: "maya", "blender", "max",
+    #: "houdini", "nuke".
+    name = "dcc"
+
+    #: The host's up axis: "Y" for Maya and Houdini, "Z" for Blender, 3ds Max and Nuke.
+    up_axis = "Y"
+
+    #: Whether the host *stores* transforms with the translation in the fourth row — Maya,
+    #: 3ds Max and Houdini do; Blender does not. Only :meth:`set_local_transform` cares:
+    #: :meth:`world_matrix` normalises to column-vector for everything internal.
+    row_vector = True
+
+    # ------------------------------------------------------------------ primitives
+
+    @abstractmethod
+    def metres_per_unit(self) -> float:
+        """Metres in one host internal unit: Maya is ``0.01``, a metre-based scene ``1.0``."""
+
+    @abstractmethod
+    def selection(self):
+        """Whatever the host currently has selected — passed back to the other primitives."""
+
+    @abstractmethod
+    def iter_meshes(self, selection=None):
+        """Every mesh under ``selection`` (or the current selection), in walk order."""
+
+    @abstractmethod
+    def mesh_name(self, mesh) -> str:
+        """A node name for a mesh: used for the model name and as a layout node name."""
+
+    def node_name(self, mesh) -> str:
+        """The name a captured layout should use for this mesh.
+
+        Usually the same as :meth:`mesh_name`, but not always: Maya and Houdini both record
+        a *container* — the transform or the OBJ — as the thing a layout places, while the
+        model is named after the geometry inside it. :meth:`parent_name` must answer in the
+        same namespace, because a layout resolves parents by name.
+        """
+        return self.mesh_name(mesh)
+
+    @abstractmethod
+    def extract_geometry(self, mesh):
+        """``(verts, poly_offsets, indices, corner_uvs)`` for one mesh, in host space."""
+
+    @abstractmethod
+    def world_matrix(self, mesh) -> Sequence[float]:
+        """The mesh's world matrix: flat, row-major, **column-vector** (translation 4th column)."""
+
+    @abstractmethod
+    def parent_name(self, mesh) -> Optional[str]:
+        """The parent node's name, or ``None`` at the root — used by the layout capture."""
+
+    @abstractmethod
+    def material_slots(self, mesh):
+        """``(slot names, per-face slot indices or None)`` for one mesh."""
+
+    @abstractmethod
+    def create_empty(self, name):
+        """Create a transform-only node: a group, Empty, Dummy or Null."""
+
+    @abstractmethod
+    def import_model(self, path, name=None):
+        """Import a ``.krsm`` + ``.krsgeo`` pair and return the node it created.
+
+        ``name`` is the layout node's name and is a hint a host may use for the container
+        it creates — Houdini puts each placement in its own object, so it does.
+        """
+
+    @abstractmethod
+    def set_parent(self, child, parent):
+        """Parent ``child`` under ``parent`` and return the child (its name may change)."""
+
+    @abstractmethod
+    def set_local_transform(self, node, matrix, parent=None):
+        """Place ``node`` at a canonical matrix already converted for this host.
+
+        ``parent`` is the node it was just parented to, which hosts whose transform is
+        stored in world space need in order to compose the parent's world in.
+        """
+
+    @abstractmethod
+    def scene_targets(self, selection=None):
+        """``[(target name, slot names)]`` for the nodes a look would apply to."""
+
+    # ------------------------------------------------------------------ shared work
+
+    def mesh_geometry(self, mesh):
+        """``(verts, offsets, indices, corner_uvs, slot names, face slots)`` for one mesh.
+
+        The default is the two primitives composed. A host that can only answer both
+        questions in one pass — 3ds Max has to *snapshot* the object, which is the expensive
+        part — overrides this instead, and pays for the snapshot once.
+        """
+        verts, offsets, indices, corner_uvs = self.extract_geometry(mesh)
+        slot_names, face_slots = self.material_slots(mesh)
+        return verts, offsets, indices, corner_uvs, slot_names, face_slots
+
+    def transform_matrix(self, world: Sequence[float]) -> List[float]:
+        """The canonical bake for object-space vertices: axis and unit conversion.
+
+        ``world`` is in this host's convention. Passing :data:`kur1ous.layout.IDENTITY`
+        returns just the conversion, which leaves geometry in object space — what a captured
+        layout wants, because the placement then lives in the layout instead of being baked
+        into the blob twice.
+        """
+        scaled = [self.metres_per_unit() * value for value in world]
+        if self.up_axis == "Y":
+            return scaled
+        # Z-up source: (x, y, z) -> (x, z, -y), so rows 1 and 2 swap and the new row 2 flips.
+        return [
+            scaled[0], scaled[1], scaled[2], scaled[3],
+            scaled[8], scaled[9], scaled[10], scaled[11],
+            -scaled[4], -scaled[5], -scaled[6], -scaled[7],
+            scaled[12], scaled[13], scaled[14], scaled[15],
+        ]
+
+    def bake_matrix(self, mesh, world: Sequence[float], bake_world: bool) -> List[float]:
+        """The matrix baked into the geometry blob for one mesh.
+
+        The default composes the host's world matrix — or the identity, leaving geometry in
+        object space — through the axis and unit conversion. A host whose extraction is
+        *already* in world space overrides this, because for it "bake the world" means "do
+        not apply the transform a second time" (3ds Max snapshots in world space).
+        """
+        return self.transform_matrix(world if bake_world else IDENTITY)
+
+    def export_model(self, path, encoding="ascii", selection=None, layout=None, bake=None):
+        """Export every mesh under ``selection`` as a ``.krsm`` model (plus its ``.krsgeo``).
+
+        One mesh writes exactly ``path``; several write ``<stem>_<mesh>.krsm`` beside it, so
+        nothing is silently overwritten. ``encoding`` is the geometry codec, "ascii" or
+        "binary".
+
+        ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out — one
+        node per mesh, ``model`` the ``.krsm`` stem so it resolves beside the file, ``parent``
+        the parent's node name when that parent is also in the set, and the **local**
+        transform in canonical space — and leaves placement out of the geometry.
+        ``bake="world"`` keeps the world placement baked in, which is the default when no
+        layout is asked for. ``layout`` may be ``True`` for ``<stem>.krsly`` or a path.
+
+        Returns one :class:`~kur1ous.model.Model` per mesh, in walk order.
+        """
+        from kur1ous import _ensure_native
+
+        if bake not in (None, "world", "object"):
+            raise ValueError("bake must be 'world', 'object' or None")
+        bake_world = (bake == "world") if bake else layout is None
+        native = _ensure_native()
+
+        meshes = list(self.iter_meshes(selection))
+        output_paths = plan_output_paths(path, [self.mesh_name(mesh) for mesh in meshes])
+        entries = []
+
+        models = []
+        for mesh, output_path in zip(meshes, output_paths):
+            verts, offsets, indices, corner_uvs, slot_names, face_slots = self.mesh_geometry(mesh)
+            require_polygons(self.mesh_name(mesh), offsets, indices)
+            world = list(self.world_matrix(mesh))
+
+            encoded, digest = native.encode_geometry(
+                verts,
+                self.bake_matrix(mesh, world, bake_world),
+                offsets,
+                indices,
+                encoding,
+                corner_uvs,
+                None if face_slots is None else array("i", face_slots),
+            )
+
+            model = Model(
+                name=self.mesh_name(mesh),
+                material_slots=slot_names,
+                geometry_hash=bytes(digest),
+                geometry_size=len(encoded),
+            )
+            write_pair(model, output_path, encoded)
+            models.append(model)
+
+            if layout:
+                entries.append(
+                    (
+                        self.node_name(mesh),
+                        os.path.splitext(os.path.basename(output_path))[0],
+                        self.parent_name(mesh),
+                        world,
+                    )
+                )
+
+        if layout:
+            capture_layout(
+                os.path.splitext(os.path.basename(path))[0],
+                entries,
+                self.up_axis,
+                self.metres_per_unit(),
+            ).save(layout_path_for(path, layout))
+
+        return models
+
+    def import_layout(self, path, models=None):
+        """Place a ``.krsly`` layout's models into the scene, parents first.
+
+        Each node's model is imported, parented, and then placed — the transform is local to
+        the parent, so parenting comes first. A node with no model becomes an empty for its
+        children to hang on. ``models`` maps a model name to a ``.krsm`` path and overrides
+        looking beside the layout. Returns ``{node name: node}``.
+        """
+        layout = Layout.load(path) if isinstance(path, str) else path
+        directory = os.path.dirname(os.path.abspath(path)) if isinstance(path, str) else None
+        found, missing = resolve_layout_models(layout, directory, models)
+        if missing:
+            raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
+
+        created: Dict[str, object] = {}
+        for entry in order_layout_nodes(layout):
+            node = (
+                self.import_model(found[entry.model], entry.name)
+                if entry.model
+                else self.create_empty(entry.name)
+            )
+            parent = created.get(entry.parent)
+            if parent is not None:
+                node = self.set_parent(node, parent)
+            self.set_local_transform(
+                node,
+                canonical_matrix_to_scene(
+                    entry.transform, self.up_axis, self.metres_per_unit(), self.row_vector
+                ),
+                parent,
+            )
+            created[entry.name] = node
+        return created
+
+    def plan_look_for_layout(self, look, layout, models=None, policy=None):
+        """Plan one look across a whole ``.krsly``, without importing it first."""
+        return plan_look_for_layout(look, layout, models, policy)
+
+    def plan_look(self, look, policy=None, selection=None):
+        """Report what applying ``look`` to this host's scene would assign."""
+        from kur1ous.dcc._look import DEFAULT_POLICY, look_report
+
+        return look_report(
+            look, self.scene_targets(selection), DEFAULT_POLICY if policy is None else policy
+        )
+
+
+#: Registered plugins, by host name.
+_PLUGINS: Dict[str, Type[DccPlugin]] = {}
+
+
+def register(plugin: Type[DccPlugin]) -> Type[DccPlugin]:
+    """Register a plugin class under its ``name``; usable as a class decorator."""
+    if not plugin.name or plugin.name == DccPlugin.name:
+        raise ValueError("a plugin must set its own `name`")
+    _PLUGINS[plugin.name] = plugin
+    return plugin
+
+
+def plugins() -> Dict[str, Type[DccPlugin]]:
+    """Every registered plugin class, by host name."""
+    return dict(_PLUGINS)
+
+
+def plugin_for(host: str) -> DccPlugin:
+    """Instantiate the plugin registered for ``host``.
+
+    Imports ``kur1ous.dcc.<host>`` first if it has not been imported yet, because that
+    module is what registers itself — so a caller only has to know the host's name.
+    """
+    if host not in _PLUGINS:
+        try:
+            importlib.import_module(f"kur1ous.dcc.{host}")
+        except ImportError as exc:
+            raise ValueError(
+                f"no kur1ous plugin for {host!r}: {exc}; known: "
+                + ", ".join(sorted(_PLUGINS))
+            ) from exc
+    if host not in _PLUGINS:
+        raise ValueError(
+            "kur1ous.dcc.%s did not register a plugin; known: %s"
+            % (host, ", ".join(sorted(_PLUGINS)))
+        )
+    return _PLUGINS[host]()
+
+
+def load(host: Optional[str] = None) -> DccPlugin:
+    """The plugin for the running host, detecting the host when it is not given.
+
+    Detection is by which host module is importable, which is the same question the
+    integrations already ask themselves when they reach for ``maya.cmds`` or ``bpy``. Pass
+    ``host`` when the caller already knows and detection would be wasteful or ambiguous.
+    """
+    if host:
+        return plugin_for(host)
+    for module, name in (
+        ("maya", "maya"),
+        ("bpy", "blender"),
+        ("pymxs", "max"),
+        ("hou", "houdini"),
+    ):
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            continue
+        return plugin_for(name)
+    raise ValueError(
+        "not running inside a supported host; pass host= one of " + ", ".join(sorted(_PLUGINS))
+    )

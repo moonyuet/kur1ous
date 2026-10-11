@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{build_container, first_payload, RecordKind};
+use kur1ous_index::{decode_member, encode_member, Member, RecordKind};
 
 /// Member version for `.krsx`.
 ///
@@ -29,48 +29,25 @@ pub struct Light {
     pub kind: String,
 }
 
-impl LightRig {
-    /// Serialize the rig payload (JSON, provisional).
-    pub fn to_payload(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
-    }
+impl Member for LightRig {
+    const KIND: RecordKind = RecordKind::Light;
+    const VERSION: u16 = VERSION;
+}
 
+impl LightRig {
     /// Build a complete `.krsx` container (provisional schema).
-    pub fn encode(&self) -> Result<Vec<u8>, serde_json::Error> {
-        let payload = self.to_payload()?;
-        let hash = kur1ous_hash::sha256(&payload);
-        Ok(build_container(RecordKind::Light.as_byte(), VERSION, &payload, hash))
+    pub fn encode(&self) -> Result<Vec<u8>, DecodeError> {
+        encode_member(self)
     }
 
     /// Decode a `.krsx` container (provisional schema).
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload = first_payload(bytes, RecordKind::Light).ok_or(DecodeError::BadContainer)?;
-        Ok(serde_json::from_slice(payload)?)
+        decode_member(bytes)
     }
 }
 
-#[derive(Debug)]
-pub enum DecodeError {
-    BadContainer,
-    Json(serde_json::Error),
-}
-
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadContainer => write!(f, "not a valid .krsx container"),
-            Self::Json(e) => write!(f, "invalid .krsx payload: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {}
-
-impl From<serde_json::Error> for DecodeError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Json(e)
-    }
-}
+/// Kept as the crate's own name for the shared member error.
+pub use kur1ous_index::MemberError as DecodeError;
 
 #[cfg(test)]
 mod tests {

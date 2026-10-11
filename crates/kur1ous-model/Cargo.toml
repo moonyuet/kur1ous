@@ -7,6 +7,8 @@ authors.workspace = true
 
 [dependencies]
 kur1ous-index = { workspace = true }
-kur1ous-hash = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+
+[dev-dependencies]
+# The wrong-kind test builds a container by hand and hashes its payload.
+kur1ous-hash = { workspace = true }

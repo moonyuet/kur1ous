@@ -1,0 +1,151 @@
+//! The payload plumbing every JSON member of the family shares.
+//!
+//! `.krsm`, `.krsz`, `.krsx`, `.krsly` and `.krscam` carry a JSON payload that
+//! happens to travel inside the same container. Each one used to spell out its
+//! own `to_payload`/`encode`/`decode` trio and its own error enum, so a change to
+//! any of those three — or to the wording of an error — had to be repeated for
+//! every member and could silently drift between them.
+//!
+//! [`Member`] states only what actually differs between them: which record kind
+//! the payload belongs to, and which member version it was written at.
+
+use crate::{build_container, first_payload, RecordKind};
+
+/// A JSON payload that occupies one kind of `.krs*` container.
+pub trait Member: serde::Serialize + serde::de::DeserializeOwned {
+    /// The record kind this member's payload is stored under.
+    const KIND: RecordKind;
+    /// The member version written into the index record.
+    ///
+    /// Old containers are never rewritten: a reader accepts the versions it
+    /// knows and the constant here is what new containers claim.
+    const VERSION: u16;
+}
+
+/// The one error type for reading and writing a member payload.
+#[derive(Debug)]
+pub enum MemberError {
+    /// The bytes are not a container of the expected kind.
+    BadContainer(RecordKind),
+    /// The payload was not JSON, or did not match the member's schema.
+    Json(serde_json::Error),
+}
+
+impl std::fmt::Display for MemberError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadContainer(kind) => {
+                write!(f, "not a valid {} container", kind.extension())
+            }
+            Self::Json(e) => match self.kind() {
+                Some(kind) => write!(f, "invalid {} payload: {e}", kind.extension()),
+                // Only reachable through the `From` conversion, which has no kind
+                // to name; encoding a member always reports the kind above.
+                None => write!(f, "invalid member payload: {e}"),
+            },
+        }
+    }
+}
+
+impl std::error::Error for MemberError {}
+
+impl From<serde_json::Error> for MemberError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
+}
+
+impl MemberError {
+    /// The record kind the error is about, when it is known.
+    pub fn kind(&self) -> Option<RecordKind> {
+        match self {
+            Self::BadContainer(kind) => Some(*kind),
+            Self::Json(_) => None,
+        }
+    }
+}
+
+/// Serialize a member into a complete container, hash and index record included.
+pub fn encode_member<T: Member>(value: &T) -> Result<Vec<u8>, MemberError> {
+    let kind = T::KIND;
+    let version = T::VERSION;
+    let payload = serde_json::to_vec(value)?;
+    let hash = kur1ous_hash::sha256(&payload);
+    Ok(build_container(kind.as_byte(), version, &payload, hash))
+}
+
+/// Read a member out of a container of its own kind.
+///
+/// A container of another kind is rejected rather than reinterpreted: the record
+/// kind is the only thing that says whether these bytes are a model or a look.
+pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
+    let payload = first_payload(bytes, T::KIND).ok_or(MemberError::BadContainer(T::KIND))?;
+    Ok(serde_json::from_slice(payload)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Demo {
+        name: String,
+    }
+
+    impl Member for Demo {
+        const KIND: RecordKind = RecordKind::Json;
+        const VERSION: u16 = 3;
+    }
+
+    #[test]
+    fn round_trips_through_the_generic_path() {
+        let demo = Demo {
+            name: "widget".into(),
+        };
+        let bytes = encode_member(&demo).expect("encode");
+        assert_eq!(decode_member::<Demo>(&bytes).expect("decode"), demo);
+    }
+
+    #[test]
+    fn a_wrong_kind_container_is_rejected() {
+        let other = build_container(RecordKind::Model.as_byte(), 1, b"{}", [0u8; 32]);
+        match decode_member::<Demo>(&other) {
+            Err(MemberError::BadContainer(RecordKind::Json)) => {}
+            other => panic!("expected a container error for the json kind, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_non_payload_is_reported_as_json() {
+        match decode_member::<Demo>(b"not a container") {
+            Err(MemberError::BadContainer(RecordKind::Json)) => {}
+            other => panic!("expected a container error, got {other:?}"),
+        }
+        let container = build_container(RecordKind::Json.as_byte(), 3, b"{", [0u8; 32]);
+        assert!(matches!(
+            decode_member::<Demo>(&container),
+            Err(MemberError::Json(_))
+        ));
+    }
+
+    #[test]
+    fn errors_name_their_extension_and_stay_errors() {
+        let err = MemberError::BadContainer(RecordKind::Light);
+        assert_eq!(err.to_string(), "not a valid .krsx container");
+        let boxed: Box<dyn std::error::Error> = Box::new(err);
+        assert!(boxed.to_string().contains(".krsx"));
+        let bad_json =
+            MemberError::from(serde_json::from_str::<Demo>("{").expect_err("invalid json"));
+        assert!(bad_json.to_string().starts_with("invalid member payload"));
+    }
+
+    #[test]
+    fn the_written_record_carries_the_member_version() {
+        let demo = Demo { name: "v3".into() };
+        let bytes = encode_member(&demo).expect("encode");
+        let index = crate::Index::from_bytes(&bytes);
+        let record = &index.records().expect("records")[0];
+        assert_eq!(record.kind, RecordKind::Json.as_byte());
+        assert_eq!(record.version, Demo::VERSION);
+    }
+}

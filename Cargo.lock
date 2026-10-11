@@ -163,7 +163,10 @@ name = "kur1ous-index"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "kur1ous-hash",
  "memmap2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -180,20 +183,16 @@ dependencies = [
 name = "kur1ous-light"
 version = "0.1.0"
 dependencies = [
- "kur1ous-hash",
  "kur1ous-index",
  "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "kur1ous-look"
 version = "0.1.0"
 dependencies = [
- "kur1ous-hash",
  "kur1ous-index",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -203,7 +202,6 @@ dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
  "serde",
- "serde_json",
 ]
 
 [[package]]

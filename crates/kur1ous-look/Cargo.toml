@@ -7,6 +7,4 @@ authors.workspace = true
 
 [dependencies]
 kur1ous-index = { workspace = true }
-kur1ous-hash = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }

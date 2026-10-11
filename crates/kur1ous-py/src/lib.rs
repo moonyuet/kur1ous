@@ -47,80 +47,36 @@ fn read_records(path: &str) -> PyResult<Vec<(u8, u64, u64, String)>> {
     Ok(out)
 }
 
-/// Encode a model from its JSON form into a `.krsm` container.
-#[pyfunction]
-fn encode_model(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
-    let model: Model = serde_json::from_str(payload_json).map_err(value_err)?;
-    let bytes = model.encode().map_err(value_err)?;
-    Ok(PyBytes::new_bound(py, &bytes).unbind())
+/// Declare the `encode_*`/`decode_*` pair for one JSON member.
+///
+/// Every member crosses the boundary the same way — a JSON string in, a
+/// container out, and back — so the only things that vary are the Rust type, the
+/// Python-visible names and the extension in the doc comment. The geometry
+/// functions below exchange buffers instead and are deliberately not built here.
+macro_rules! member_functions {
+    ($type:ty, $encode:ident, $decode:ident, $ext:literal) => {
+        #[doc = concat!("Encode a ", stringify!($type), " from its JSON form into a `", $ext, "` container.")]
+        #[pyfunction]
+        fn $encode(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
+            let value: $type = serde_json::from_str(payload_json).map_err(value_err)?;
+            let bytes = value.encode().map_err(value_err)?;
+            Ok(PyBytes::new_bound(py, &bytes).unbind())
+        }
+
+        #[doc = concat!("Decode a `", $ext, "` container into its JSON member form.")]
+        #[pyfunction]
+        fn $decode(data: &[u8]) -> PyResult<String> {
+            let value = <$type>::decode(data).map_err(value_err)?;
+            serde_json::to_string(&value).map_err(value_err)
+        }
+    };
 }
 
-/// Decode a `.krsm` container into its JSON model form.
-#[pyfunction]
-fn decode_model(data: &[u8]) -> PyResult<String> {
-    let model = Model::decode(data).map_err(value_err)?;
-    serde_json::to_string(&model).map_err(value_err)
-}
-
-/// Encode a look from its JSON form into a `.krsz` container.
-#[pyfunction]
-fn encode_look(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
-    let look: Look = serde_json::from_str(payload_json).map_err(value_err)?;
-    let bytes = look.encode().map_err(value_err)?;
-    Ok(PyBytes::new_bound(py, &bytes).unbind())
-}
-
-/// Decode a `.krsz` container into its JSON look form.
-#[pyfunction]
-fn decode_look(data: &[u8]) -> PyResult<String> {
-    let look = Look::decode(data).map_err(value_err)?;
-    serde_json::to_string(&look).map_err(value_err)
-}
-
-/// Encode a light rig from its JSON form into a `.krsx` container.
-#[pyfunction]
-fn encode_light(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
-    let rig: LightRig = serde_json::from_str(payload_json).map_err(value_err)?;
-    let bytes = rig.encode().map_err(value_err)?;
-    Ok(PyBytes::new_bound(py, &bytes).unbind())
-}
-
-/// Decode a `.krsx` container into its JSON rig form.
-#[pyfunction]
-fn decode_light(data: &[u8]) -> PyResult<String> {
-    let rig = LightRig::decode(data).map_err(value_err)?;
-    serde_json::to_string(&rig).map_err(value_err)
-}
-
-/// Encode a camera rig from its JSON form into a `.krscam` container.
-#[pyfunction]
-fn encode_camera(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
-    let rig: CameraRig = serde_json::from_str(payload_json).map_err(value_err)?;
-    let bytes = rig.encode().map_err(value_err)?;
-    Ok(PyBytes::new_bound(py, &bytes).unbind())
-}
-
-/// Decode a `.krscam` container into its JSON rig form.
-#[pyfunction]
-fn decode_camera(data: &[u8]) -> PyResult<String> {
-    let rig = CameraRig::decode(data).map_err(value_err)?;
-    serde_json::to_string(&rig).map_err(value_err)
-}
-
-/// Encode a layout from its JSON form into a `.krsly` container.
-#[pyfunction]
-fn encode_layout(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyBytes>> {
-    let layout: Layout = serde_json::from_str(payload_json).map_err(value_err)?;
-    let bytes = layout.encode().map_err(value_err)?;
-    Ok(PyBytes::new_bound(py, &bytes).unbind())
-}
-
-/// Decode a `.krsly` container into its JSON layout form.
-#[pyfunction]
-fn decode_layout(data: &[u8]) -> PyResult<String> {
-    let layout = Layout::decode(data).map_err(value_err)?;
-    serde_json::to_string(&layout).map_err(value_err)
-}
+member_functions!(Model, encode_model, decode_model, ".krsm");
+member_functions!(Look, encode_look, decode_look, ".krsz");
+member_functions!(LightRig, encode_light, decode_light, ".krsx");
+member_functions!(CameraRig, encode_camera, decode_camera, ".krscam");
+member_functions!(Layout, encode_layout, decode_layout, ".krsly");
 
 /// Read a flat `f32` buffer, treating a zero-length input as an empty buffer.
 ///

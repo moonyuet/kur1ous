@@ -7,6 +7,9 @@ authors.workspace = true
 
 [dependencies]
 kur1ous-index = { workspace = true }
-kur1ous-hash = { workspace = true }
 serde = { workspace = true }
+
+[dev-dependencies]
+# The tests serialize nodes directly and build a wrong-kind container by hand.
+kur1ous-hash = { workspace = true }
 serde_json = { workspace = true }

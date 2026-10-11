@@ -65,9 +65,47 @@
       (5) Document the contract as a plugin guide and update `docs/architecture.md`, whose
       stack diagram has no plugin layer at all today.
 
-      **Optimisation — measure, don't feel.** A micro-benchmark harness first (export/import
-      of a 100k-polygon mesh, a multi-material mesh, a 100-node layout), then the wins the
-      refactor makes visible:
+      **Progress (2026-10-11).** Landed: `kur1ous/dcc/_plugin.py` — the `DccPlugin` ABC, a
+      registry (`register`/`plugin_for`/`load`), and the shared template methods: the export
+      fan-out *with* the layout capture, `import_layout`, `plan_look_for_layout`, `plan_look`,
+      `transform_matrix`, and a `bake_matrix` hook for hosts whose extraction is already in
+      world space (3ds Max snapshots that way). Each of `maya.py`, `blender.py`, `max.py` and
+      `houdini.py` now has one plugin class holding only its primitives, and the four
+      `plan_look_for_layout` copies collapsed into one function in `_layout.py`. Every DCC suite
+      passes (recursive, layout, look-apply, UV) and the wheel is rebuilt and deployed.
+
+      The effect, measured with the same AST comparison that produced the numbers above:
+      `export_model` went from 34–111 lines per host to 12–15 (stubs), `import_layout` from
+      45–64 to 7–8, `plan_look` from 13–18 to 3–7, and `plan_look_for_layout` from four
+      byte-identical copies to one shared function plus five-line stubs.
+
+      Still open:
+      * **The material-application layer is where the remaining duplication lives** —
+        `import_look` (50–65 lines ×4), `import_model` (54–97 ×4) and `_apply_material_def`
+        (27–54 ×4) are genuinely host-specific today and need the same treatment: a
+        `create_mesh`/`apply_material` primitive pair with the plan-then-apply flow in the base.
+        This is why the DCC package only fell from 3,914 to 3,655 lines: the plugin classes add
+        back explicit primitives while the stubs removed only the orchestration.
+      * **Nuke is unported** (216 lines, still its own shape).
+      * **Dead `_transform_matrix` copies** in `maya.py`, `houdini.py` and `nuke.py` — the base
+        owns `transform_matrix` now, so these want removing (Max still needs its own for
+        `bake_matrix`).
+      * **`tests/dcc/plugin_conformance.py`** is not written: a DCC-free suite that imports each
+        plugin, asserts it has no abstract methods left, declares a name/axis/unit scale, and
+        exposes the six public entry points. Cheap, and it is what makes a new host
+        self-verifying.
+      * **The acceptance wording above is wrong** and worth correcting: a stub per host is the
+        *point* of the design — the public API stays per-host by name — so the target is
+        duplicated *logic* at zero, not duplicate function names.
+
+      **Rust side — landed 2026-10-11 by a delegated agent, verified independently.**
+      `crates/kur1ous-index/src/member.rs` adds a `Member` trait (`KIND`, `VERSION`) with one
+      `encode_member`/`decode_member` pair and one shared `MemberError`, replacing the eight
+      near-identical error enums; the ten PyO3 functions became one `member_functions!` macro
+      invoked five times. `cargo test --workspace` is 49 passing (was 44), the release extension
+      builds, and a new fixtures test proves all five committed fixtures are reproduced byte for
+      byte — so container bytes and content addresses are unchanged. `kur1ous-geometry`'s real
+      validation and its binary layout were deliberately left alone.
       * the PyO3 payload path serialises twice (Python `json.dumps`, then a Rust re-encode)
         where the geometry path already uses the buffer protocol — give the JSON members the
         same treatment;

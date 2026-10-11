@@ -7,7 +7,9 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-kur1ous-hash = { workspace = true }
 kur1ous-index = { workspace = true }
 serde = { workspace = true }
+
+[dev-dependencies]
+kur1ous-hash = { workspace = true }
 serde_json = { workspace = true }

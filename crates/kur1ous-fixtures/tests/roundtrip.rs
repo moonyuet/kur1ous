@@ -23,3 +23,43 @@ fn light_fixture_round_trips() {
     let bytes = rig.encode().expect("encode");
     assert_eq!(LightRig::decode(&bytes).expect("decode"), rig);
 }
+
+/// The committed fixtures are the contract every language binding shares, so the
+/// writers must still reproduce them byte for byte: an encoded member and the
+/// file checked into `tests/fixtures/` cannot drift.
+#[test]
+fn the_canonical_fixtures_are_still_written_byte_for_byte() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("tests")
+        .join("fixtures");
+
+    for (name, encoded) in [
+        ("hero.krsm", hero_model().encode().expect("encode model")),
+        (
+            "hero_day.krsz",
+            hero_day_look().encode().expect("encode look"),
+        ),
+        (
+            "studio_soft.krsx",
+            studio_soft_rig().encode().expect("encode rig"),
+        ),
+        (
+            "hero_set.krsly",
+            kur1ous_fixtures::hero_set_layout()
+                .encode()
+                .expect("encode layout"),
+        ),
+        (
+            "hero_cams.krscam",
+            kur1ous_fixtures::hero_cams_rig()
+                .encode()
+                .expect("encode cameras"),
+        ),
+    ] {
+        let committed =
+            std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
+        assert_eq!(committed, encoded, "{name} no longer matches its encoding");
+    }
+}

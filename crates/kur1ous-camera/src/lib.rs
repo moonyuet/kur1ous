@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{build_container, first_payload, RecordKind};
+use kur1ous_index::{decode_member, encode_member, Member, RecordKind};
 
 /// Member version for `.krscam`.
 pub const VERSION: u16 = 1;
@@ -89,6 +89,11 @@ impl Camera {
     }
 }
 
+impl Member for CameraRig {
+    const KIND: RecordKind = RecordKind::Camera;
+    const VERSION: u16 = VERSION;
+}
+
 impl CameraRig {
     pub fn new(name: impl Into<String>, cameras: Vec<Camera>) -> Self {
         Self {
@@ -97,39 +102,36 @@ impl CameraRig {
         }
     }
 
-    /// Serialize the rig payload (JSON).
-    pub fn to_payload(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
-    }
-
     /// Build a complete `.krscam` container.
+    ///
+    /// The cameras are validated first, so a rig that cannot be used is refused
+    /// before any bytes are written.
     pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
         for camera in &self.cameras {
             camera.validate()?;
         }
-        let payload = self.to_payload()?;
-        let hash = kur1ous_hash::sha256(&payload);
-        Ok(build_container(
-            RecordKind::Camera.as_byte(),
-            VERSION,
-            &payload,
-            hash,
-        ))
+        encode_member(self).map_err(EncodeError::from)
     }
 
     /// Decode a `.krscam` container.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload =
-            first_payload(bytes, RecordKind::Camera).ok_or(DecodeError::BadContainer)?;
-        Ok(serde_json::from_slice(payload)?)
+        decode_member(bytes)
     }
 }
 
+/// Kept as the crate's own name for the shared member error.
+pub use kur1ous_index::MemberError as DecodeError;
+
+/// Why a rig could not be written.
+///
+/// `Json` wraps the shared member error: serialisation is the one failure this
+/// crate shares with every other member, while the camera invariants below are
+/// its own.
 #[derive(Debug)]
 pub enum EncodeError {
     NonFinite(&'static str),
     NotPositive(&'static str, f32),
-    Json(serde_json::Error),
+    Json(kur1ous_index::MemberError),
 }
 
 impl std::fmt::Display for EncodeError {
@@ -139,38 +141,15 @@ impl std::fmt::Display for EncodeError {
             Self::NotPositive(what, value) => {
                 write!(f, "camera {what} must be positive, got {value}")
             }
-            Self::Json(e) => write!(f, "invalid camera payload: {e}"),
+            Self::Json(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for EncodeError {}
 
-impl From<serde_json::Error> for EncodeError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Json(e)
-    }
-}
-
-#[derive(Debug)]
-pub enum DecodeError {
-    BadContainer,
-    Json(serde_json::Error),
-}
-
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadContainer => write!(f, "not a valid .krscam container"),
-            Self::Json(e) => write!(f, "invalid .krscam payload: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {}
-
-impl From<serde_json::Error> for DecodeError {
-    fn from(e: serde_json::Error) -> Self {
+impl From<kur1ous_index::MemberError> for EncodeError {
+    fn from(e: kur1ous_index::MemberError) -> Self {
         Self::Json(e)
     }
 }
@@ -205,7 +184,7 @@ mod tests {
         let lightish = kur1ous_index::build_container(RecordKind::Light.as_byte(), 1, b"{}", [0u8; 32]);
         assert!(matches!(
             CameraRig::decode(&lightish),
-            Err(DecodeError::BadContainer)
+            Err(DecodeError::BadContainer(RecordKind::Camera))
         ));
     }
 

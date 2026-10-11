@@ -30,6 +30,7 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
 from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair
+from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 from kur1ous.dcc._look import (
     COLOR_CHANNELS,
     DEFAULT_POLICY,
@@ -406,104 +407,18 @@ def _layout_name(node) -> str:
 def export_model(path, encoding="ascii", mesh=None, layout=None, bake=None):
     """Export the selected mesh(es) as ``.krsm`` model(s).
 
-    Writes each descriptor to its own ``.krsm`` file and the content-addressed
-    geometry blob beside it as ``.krsgeo``. The selection is walked recursively,
-    so selecting a group, a locator-style empty transform or a set exports every
-    mesh underneath it.
+    The selection is walked recursively, so a group, an empty transform or a set exports
+    every mesh underneath it. One mesh writes exactly ``path``; several write
+    ``<stem>_<mesh>.krsm`` beside it.
 
-    ``mesh`` optionally names a mesh, a list of meshes, or any node whose
-    subtree should be exported; the current selection is used when omitted.
-    ``encoding`` is the geometry codec: "ascii" (readable) or "binary"
-    (compact).
+    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out and
+    leaves the placement in the layout instead of baking it into the geometry;
+    ``bake="world"`` keeps the world placement (the default with no layout). Returns one
+    :class:`~kur1ous.model.Model` per mesh, in DAG order.
 
-    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out —
-    one node per mesh, parented by the DAG, each carrying its *local* transform — and
-    leaves the placement out of the geometry so applying the layout reproduces the scene
-    instead of doubling the transform. ``bake="world"`` keeps the world placement baked
-    (the default when no layout is asked for) and makes the layout hierarchy-only.
-    ``layout`` may be ``True`` for ``<stem>.krsly`` or an explicit path.
-
-    Returns a list of :class:`~kur1ous.model.Model`, one per mesh found, in DAG
-    order. A single mesh writes exactly ``path``; several meshes write
-    ``<stem>_<mesh>.krsm`` next to it, so nothing is silently overwritten. A captured
-    layout references each model by its ``.krsm`` stem, which is what makes it resolvable
-    beside the file it belongs to.
+    The work itself is shared — see :class:`kur1ous.dcc._plugin.DccPlugin`.
     """
-    from kur1ous.dcc._layout import capture_layout
-    from kur1ous.dcc._export import layout_path_for
-    from kur1ous.layout import IDENTITY
-
-    cmds = _require_cmds()
-    api = _require_api()
-    native = _ensure_native()
-    if bake not in (None, "world", "object"):
-        raise ValueError("bake must be 'world', 'object' or None")
-    bake_world = (bake == "world") if bake else layout is None
-
-    if mesh is None:
-        selection = None
-    elif isinstance(mesh, str):
-        selection = [mesh]
-    else:
-        selection = list(mesh)
-
-    mesh_paths = _collect_mesh_paths(cmds, selection)
-    output_paths = plan_output_paths(
-        path, [_short_name(mesh_path) for mesh_path in mesh_paths]
-    )
-    unit_scale = _INTERNAL_METERS_PER_UNIT
-    entries = []
-
-    models = []
-    for (mesh_path, dag, fn_mesh), output_path in zip(
-        _mesh_handles(api, mesh_paths), output_paths
-    ):
-        verts, offsets, indices, corner_uvs = _extract_geometry(api, fn_mesh)
-        require_polygons(_short_name(mesh_path), offsets, indices)
-        material_slots, face_slots = _mesh_material_map(cmds, api, fn_mesh)
-        world = _world_matrix(dag)
-        matrix = _transform_matrix("Y", unit_scale, world if bake_world else IDENTITY)
-
-        encoded, digest = native.encode_geometry(
-            verts,
-            matrix,
-            offsets,
-            indices,
-            encoding,
-            corner_uvs,
-            None if face_slots is None else array("i", face_slots),
-        )
-
-        model = Model(
-            name=_short_name(mesh_path),
-            material_slots=material_slots,
-            geometry_hash=bytes(digest),
-            geometry_size=len(encoded),
-        )
-        write_pair(model, output_path, encoded)
-        models.append(model)
-
-        if layout:
-            transform = (cmds.listRelatives(mesh_path, parent=True) or [None])[0]
-            node = _layout_name(transform) if transform else model.name
-            above = cmds.listRelatives(transform, parent=True) if transform else None
-            entries.append(
-                (
-                    node,
-                    # The layout references a *file*, so it records the .krsm stem —
-                    # `Model.name` stays the descriptor's own name.
-                    os.path.splitext(os.path.basename(output_path))[0],
-                    _layout_name(above[0]) if above else None,
-                    world,
-                )
-            )
-
-    if layout:
-        capture_layout(
-            os.path.splitext(os.path.basename(path))[0], entries, "Y", unit_scale
-        ).save(layout_path_for(path, layout))
-
-    return models
+    return _PLUGIN.export_model(path, encoding, mesh, layout, bake)
 
 
 def import_model(path):
@@ -634,52 +549,13 @@ def _ensure_material(cmds, slot):
 
 
 def import_layout(path, models=None):
-    """Place a ``.krsly`` layout's models into the scene.
+    """Place a ``.krsly`` layout's models into the scene, parents first.
 
-    Each node's model is imported, parented under the node's parent and *then* moved to
-    the node's transform — the transform is local to the parent, so parenting comes first.
-    A node with no model is a pure transform: an empty group for children to hang on.
-    Matrices are converted from canonical Y-up metres into Maya's axes and internal units,
-    in Maya's row-vector convention. ``models`` maps a model name to a ``.krsm`` path and
-    overrides looking for ``<name>.krsm`` beside the layout. Returns
-    ``{node name: transform}``, parents first.
+    A node with no model becomes an empty group for its children. Returns
+    ``{node name: transform}``. Shared with every other host — see
+    :class:`kur1ous.dcc._plugin.DccPlugin`.
     """
-    from kur1ous.dcc._layout import (
-        canonical_matrix_to_scene,
-        order_layout_nodes,
-        resolve_layout_models,
-    )
-    from kur1ous.layout import Layout
-
-    cmds = _require_cmds()
-    layout = Layout.load(path)
-    found, missing = resolve_layout_models(
-        layout, os.path.dirname(os.path.abspath(path)), models
-    )
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-
-    created = {}
-    for entry in order_layout_nodes(layout):
-        if entry.model:
-            child = import_model(found[entry.model])
-        else:
-            # A model-less node is a pure transform — the empty a layout hangs
-            # children on (report §3.1 proposal 2).
-            child = cmds.group(empty=True, name=entry.name)
-        parent = created.get(entry.parent)
-        if parent:
-            moved = cmds.parent(child, parent)
-            if moved:
-                child = moved[0]
-        cmds.xform(
-            child,
-            matrix=canonical_matrix_to_scene(
-                entry.transform, "Y", _INTERNAL_METERS_PER_UNIT, row_vector=True
-            ),
-        )
-        created[entry.name] = child
-    return created
+    return _PLUGIN.import_layout(path, models)
 
 
 def plan_look_for_layout(
@@ -687,45 +563,19 @@ def plan_look_for_layout(
 ) -> AssignmentReport:
     """Plan one look across a whole ``.krsly``, without importing it first.
 
-    Every placement that references a model becomes its own target, keyed by **node
-    name**, so the same model placed twice is planned twice — that is what makes one look
-    fan across a set. ``models`` maps a model name to a ``.krsm`` path and overrides
-    looking beside the layout. Apply the result with :func:`import_layout` followed by
-    :func:`import_look`.
+    Each placement that references a model is its own target, keyed by node name, so one
+    look fans across a set. Shared by every host (``kur1ous.dcc._layout``).
     """
-    from kur1ous.assigner import plan_for_layout
-    from kur1ous.dcc._layout import load_layout_models
-    from kur1ous.layout import Layout
-
-    if isinstance(layout, str):
-        directory = os.path.dirname(os.path.abspath(layout))
-        layout = Layout.load(layout)
-    else:
-        directory = None
-    models_by_name, missing = load_layout_models(layout, directory, models)
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-    return plan_for_layout(look, layout, models_by_name, policy)
+    return _PLUGIN.plan_look_for_layout(look, layout, models, policy)
 
 
 def plan_look(look: Look, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
     """Report what applying ``look`` to the current selection would assign.
 
-    Reads the material slots of every selected mesh — the same slots an export
-    records — so a look that does not fit the scene is visible before anything is
-    created in it.
+    Reads the material slots of every selected mesh — the same slots an export records — so
+    a look that does not fit the scene is visible before anything is created in it.
     """
-    try:
-        from maya import cmds  # type: ignore
-    except ImportError as exc:  # pragma: no cover - only inside Maya
-        raise RuntimeError("maya.cmds is only available inside Maya") from exc
-
-    api = _require_api()
-    targets = [
-        (_short_name(mesh_path), _mesh_material_map(cmds, api, fn_mesh)[0])
-        for mesh_path, _dag, fn_mesh in _mesh_handles(api, _collect_mesh_paths(cmds))
-    ]
-    return look_report(look, targets, policy)
+    return _PLUGIN.plan_look(look, policy)
 
 
 # Shader presets a resolver may name, and the attribute each canonical channel maps
@@ -892,3 +742,82 @@ def import_look(
             + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
         )
     return result
+
+
+@register_plugin
+class MayaPlugin(DccPlugin):
+    """Maya: centimetres, Y-up, row-vector transforms, a selection-based API.
+
+    The mesh descriptor this plugin passes around is the ``(mesh_path, dag, fn_mesh)``
+    triple :func:`_mesh_handles` already yields, so one walk serves geometry, transform and
+    materials instead of three.
+    """
+
+    name = "maya"
+    up_axis = "Y"
+    row_vector = True
+
+    def metres_per_unit(self):
+        return _INTERNAL_METERS_PER_UNIT
+
+    def selection(self):
+        return _require_cmds().ls(selection=True) or []
+
+    def iter_meshes(self, selection=None):
+        api = _require_api()
+        return list(_mesh_handles(api, _collect_mesh_paths(_require_cmds(), selection)))
+
+    def mesh_name(self, mesh):
+        return _short_name(mesh[0])
+
+    def node_name(self, mesh):
+        """The transform, not the shape: a layout places objects, not their geometry."""
+        transform = (_require_cmds().listRelatives(mesh[0], parent=True) or [None])[0]
+        return _layout_name(transform) if transform else _short_name(mesh[0])
+
+    def extract_geometry(self, mesh):
+        return _extract_geometry(_require_api(), mesh[2])
+
+    def world_matrix(self, mesh):
+        return _world_matrix(mesh[1])
+
+    def parent_name(self, mesh):
+        cmds = _require_cmds()
+        transform = (cmds.listRelatives(mesh[0], parent=True) or [None])[0]
+        if not transform:
+            return None
+        above = cmds.listRelatives(transform, parent=True)
+        return _layout_name(above[0]) if above else None
+
+    def material_slots(self, mesh):
+        return _mesh_material_map(_require_cmds(), _require_api(), mesh[2])
+
+    def create_empty(self, name):
+        # A group with no members is Maya's empty transform.
+        return _require_cmds().group(empty=True, name=name)
+
+    def import_model(self, path, name=None):
+        return import_model(path)
+
+    def set_parent(self, child, parent):
+        moved = _require_cmds().parent(child, parent)
+        return moved[0] if moved else child
+
+    def set_local_transform(self, node, matrix, parent=None):
+        # `xform -matrix` is the object's own matrix, i.e. local to the parent it now has.
+        _require_cmds().xform(node, matrix=matrix)
+
+    def scene_targets(self, selection=None):
+        cmds = _require_cmds()
+        api = _require_api()
+        targets = []
+        for mesh_path, _dag, fn_mesh in _mesh_handles(
+            api, _collect_mesh_paths(cmds, selection)
+        ):
+            names, _face_slots = _mesh_material_map(cmds, api, fn_mesh)
+            targets.append((_short_name(mesh_path), names))
+        return targets
+
+
+#: The plugin the module-level functions delegate to.
+_PLUGIN = MayaPlugin()

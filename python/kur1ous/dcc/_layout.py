@@ -22,6 +22,7 @@ __all__ = [
     "canonical_to_scene_point",
     "capture_layout",
     "load_layout_models",
+    "plan_look_for_layout",
     "order_layout_nodes",
     "resolve_layout_models",
     "scene_matrix_to_canonical",
@@ -243,6 +244,33 @@ def load_layout_models(
 
     found, missing = resolve_layout_models(layout, directory, models)
     return {name: Model.load(path) for name, path in found.items()}, missing
+
+
+def plan_look_for_layout(look, layout, models=None, policy=None):
+    """Plan one look across a whole ``.krsly``, without importing it into a scene.
+
+    Needs no host at all — only the layout and the ``.krsm`` files it points at — so it
+    lives here and every DCC integration delegates to it. ``layout`` may be a path or an
+    already-loaded ``Layout``; ``models`` maps a model name to a ``.krsm`` path and
+    overrides looking beside the layout. Each placement that references a model becomes its
+    own target, keyed by **node name**, so the same model placed twice is planned twice —
+    which is what lets one look fan across a set. Apply the result with ``import_layout``
+    followed by ``import_look``.
+    """
+    from kur1ous.assigner import plan_for_layout
+
+    from ._look import DEFAULT_POLICY
+
+    policy = DEFAULT_POLICY if policy is None else policy
+    if isinstance(layout, str):
+        directory = os.path.dirname(os.path.abspath(layout))
+        layout = Layout.load(layout)
+    else:
+        directory = None
+    models_by_name, missing = load_layout_models(layout, directory, models)
+    if missing:
+        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
+    return plan_for_layout(look, layout, models_by_name, policy)
 
 
 def _unique_names(names: Sequence[str]) -> List[str]:

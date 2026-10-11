@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{build_container, first_payload, RecordKind};
+use kur1ous_index::{decode_member, encode_member, Member, RecordKind};
 
 /// Member version for `.krsly`.
 pub const VERSION: u16 = 1;
@@ -67,6 +67,11 @@ impl Default for LayoutNode {
     }
 }
 
+impl Member for Layout {
+    const KIND: RecordKind = RecordKind::Layout;
+    const VERSION: u16 = VERSION;
+}
+
 impl Layout {
     pub fn new(name: impl Into<String>, nodes: Vec<LayoutNode>) -> Self {
         Self {
@@ -75,54 +80,19 @@ impl Layout {
         }
     }
 
-    /// Serialize the layout payload (JSON in v0.1).
-    pub fn to_payload(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
-    }
-
     /// Build a complete `.krsly` container.
-    pub fn encode(&self) -> Result<Vec<u8>, serde_json::Error> {
-        let payload = self.to_payload()?;
-        let hash = kur1ous_hash::sha256(&payload);
-        Ok(build_container(
-            RecordKind::Layout.as_byte(),
-            VERSION,
-            &payload,
-            hash,
-        ))
+    pub fn encode(&self) -> Result<Vec<u8>, DecodeError> {
+        encode_member(self)
     }
 
     /// Decode a `.krsly` container.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload = first_payload(bytes, RecordKind::Layout).ok_or(DecodeError::BadContainer)?;
-        Ok(serde_json::from_slice(payload)?)
+        decode_member(bytes)
     }
 }
 
-#[derive(Debug)]
-pub enum DecodeError {
-    /// Not a valid layout container (bad magic, wrong kind, or no record).
-    BadContainer,
-    /// Payload did not deserialize.
-    Json(serde_json::Error),
-}
-
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadContainer => write!(f, "not a valid .krsly container"),
-            Self::Json(e) => write!(f, "invalid .krsly payload: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {}
-
-impl From<serde_json::Error> for DecodeError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Json(e)
-    }
-}
+/// Kept as the crate's own name for the shared member error.
+pub use kur1ous_index::MemberError as DecodeError;
 
 #[cfg(test)]
 mod tests {
@@ -186,7 +156,10 @@ mod tests {
     fn rejects_wrong_kind() {
         let payload = br#"{"name":"x","nodes":[]}"#;
         let hash = kur1ous_hash::sha256(payload);
-        let bytes = build_container(RecordKind::Model.as_byte(), 1, payload, hash);
-        assert!(matches!(Layout::decode(&bytes), Err(DecodeError::BadContainer)));
+        let bytes = kur1ous_index::build_container(RecordKind::Model.as_byte(), 1, payload, hash);
+        assert!(matches!(
+            Layout::decode(&bytes),
+            Err(DecodeError::BadContainer(RecordKind::Layout))
+        ));
     }
 }

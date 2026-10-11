@@ -42,6 +42,7 @@ from kur1ous.dcc._look import (
 )
 from kur1ous.look import Look
 from kur1ous.model import Model
+from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
 UP_AXIS = "Z"
@@ -403,114 +404,16 @@ def _rotate_verts(verts, rx, ry, rz):
 def export_model(path, encoding="ascii", node=None, layout=None, bake=None):
     """Export the selected object(s) as ``.krsm`` model(s).
 
-    Writes each descriptor to its own ``.krsm`` file and the content-addressed
-    geometry blob beside it as ``.krsgeo``. The selection is walked recursively,
-    so selecting a group head, a container, or any ordinary parent object
-    exports every mesh inside it.
+    The selection is walked recursively, so a group head, a container or any ordinary parent
+    object exports every mesh inside it. One mesh writes exactly ``path``; several write
+    ``<stem>_<mesh>.krsm`` beside it.
 
-    ``node`` optionally names an object, a list of objects, or node objects; the
-    current selection is used when omitted. ``encoding`` is the geometry codec:
-    "ascii" (readable) or "binary" (compact).
-
-    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out — one
-    node per mesh, parented by the object hierarchy, each carrying its *local* transform —
-    and leaves the placement out of the geometry, so applying the layout reproduces the
-    scene instead of doubling the transform. Max's snapshot is always world-space, so the
-    object-space bake here *undoes* the node's own transform rather than skipping it.
-    ``bake="world"`` keeps the world placement baked in (the default with no layout).
-    ``layout`` may be ``True`` for ``<stem>.krsly`` or an explicit path.
-
-    Returns a list of :class:`~kur1ous.model.Model`, one per mesh found, in walk
-    order. A single mesh writes exactly ``path``; several meshes write
-    ``<stem>_<mesh>.krsm`` next to it, so nothing is silently overwritten.
+    ``layout`` optionally captures the hierarchy as a ``.krsly`` beside the fan-out and leaves
+    the placement in the layout instead of baking it into the geometry; ``bake="world"`` keeps
+    the world placement, the default with no layout. The work itself is shared — see
+    :class:`kur1ous.dcc._plugin.DccPlugin`.
     """
-    from kur1ous.dcc._export import layout_path_for
-    from kur1ous.dcc._layout import _invert_4x4, capture_layout
-
-    rt = _require_pymxs()
-    native = _ensure_native()
-    if bake not in (None, "world", "object"):
-        raise ValueError("bake must be 'world', 'object' or None")
-    bake_world = (bake == "world") if bake else layout is None
-
-    nodes = _collect_geometry_nodes(rt, node)
-    output_paths = plan_output_paths(path, [_node_name(obj) for obj in nodes])
-    unit_scale = _scene_unit_scale(rt)
-
-    models = []
-    failures = []
-    entries = []
-    for obj, output_path in zip(nodes, output_paths):
-        try:
-            mesh = rt.snapshotAsMesh(obj)
-        except Exception as exc:  # a spline or a bone can refuse to snapshot
-            failures.append(f"{_node_name(obj)}: {exc}")
-            continue
-
-        try:
-            # snapshotAsMesh returns WORLD-space geometry (verified on 3ds Max
-            # 2027: a node at x=100 snapshots at x in [100, 101]), so the node's
-            # own transform is already baked into these vertices. Applying
-            # _world_matrix on top would transform the mesh twice, and rotating
-            # the vertices by the object's own Euler angles would apply the
-            # rotation twice as well (while silently ignoring rotation.y). What
-            # is left is the single Z-up -> Y-up conversion plus the unit scale.
-            verts, offsets, indices, corner_uvs = _extract_geometry(rt, mesh)
-            require_polygons(_node_name(obj), offsets, indices)
-            material_slots = _material_slots(rt, obj)
-            face_slots = None
-            if material_slots:
-                # Max material ids are 1-based and the slot order is the sub-material
-                # order (see _material_slots), so a face's slot index is its id minus
-                # one. A mesh with no material records no mapping at all, rather than
-                # a meaningless one that would change its content address.
-                face_slots = array("i", [
-                    max(0, int(rt.getFaceMatID(mesh, face + 1)) - 1)
-                    for face in range(int(rt.getNumFaces(mesh)))
-                ])
-            matrix = _transform_matrix(
-                "Z",
-                unit_scale,
-                _IDENTITY if bake_world else _invert_4x4(_world_matrix(obj)),
-            )
-            encoded, digest = native.encode_geometry(
-                verts, matrix, offsets, indices, encoding, corner_uvs, face_slots
-            )
-        finally:
-            try:
-                rt.delete(mesh)
-            except Exception:
-                pass
-
-        model = Model(
-            name=_node_name(obj),
-            material_slots=material_slots,
-            geometry_hash=bytes(digest),
-            geometry_size=len(encoded),
-        )
-        write_pair(model, output_path, encoded)
-        models.append(model)
-
-        if layout:
-            entries.append(
-                (
-                    _node_name(obj),
-                    os.path.splitext(os.path.basename(output_path))[0],
-                    _node_name(obj.parent) if obj.parent is not None else None,
-                    _world_matrix(obj),
-                )
-            )
-
-    if layout:
-        capture_layout(
-            os.path.splitext(os.path.basename(path))[0], entries, "Z", unit_scale
-        ).save(layout_path_for(path, layout))
-
-    if not models:
-        raise ValueError(
-            "no meshes could be exported from the selection: " + "; ".join(failures)
-        )
-    return models
+    return _PLUGIN.export_model(path, encoding, node, layout, bake)
 
 
 def _add_uv_modifier(rt, obj, kind):
@@ -647,115 +550,26 @@ def import_model(path, uv_modifier=None):
 
 
 def import_layout(path, models=None):
-    """Place a ``.krsly`` layout's models into the scene.
+    """Place a ``.krsly`` layout's models into the scene, parents first.
 
-    Each node's model is imported, parented under the node's parent and then moved to the
-    node's transform — the transform is local to the parent, so parenting comes first.
-    Matrices are converted from canonical Y-up metres into Max's Z-up axes and system
-    units, in Max's row-vector convention (``row4`` is the translation). ``models`` maps a
-    model name to a ``.krsm`` path and overrides looking beside the layout. Returns
-    ``{node name: node}``, parents first.
+    A node with no model becomes a Dummy for its children. Returns ``{node name: node}``.
+    Shared with every other host.
     """
-    from kur1ous.dcc._layout import (
-        canonical_matrix_to_scene,
-        order_layout_nodes,
-        resolve_layout_models,
-    )
-    from kur1ous.layout import Layout
-
-    try:
-        from pymxs import runtime as rt  # type: ignore
-    except ImportError as exc:  # pragma: no cover - only inside 3ds Max
-        raise RuntimeError("pymxs is only available inside 3ds Max") from exc
-
-    layout = Layout.load(path)
-    found, missing = resolve_layout_models(
-        layout, os.path.dirname(os.path.abspath(path)), models
-    )
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-
-    created = {}
-    worlds = {}
-    for entry in order_layout_nodes(layout):
-        if entry.model:
-            child = import_model(found[entry.model])
-        else:
-            # A model-less node is a pure transform: a Dummy is Max's empty.
-            child = rt.Dummy()
-            child.name = entry.name
-        flat = canonical_matrix_to_scene(
-            entry.transform, "Z", _scene_unit_scale(rt), row_vector=True
-        )
-        # MAXScript's matrix3 takes four row vectors; row4 carries the translation.
-        local = rt.Matrix3(
-            rt.Point3(flat[0], flat[1], flat[2]),
-            rt.Point3(flat[4], flat[5], flat[6]),
-            rt.Point3(flat[8], flat[9], flat[10]),
-            rt.Point3(flat[12], flat[13], flat[14]),
-        )
-        parent = created.get(entry.parent)
-        if parent is not None:
-            child.parent = parent
-            world = worlds[entry.parent] * local
-        else:
-            world = local
-        # A node's `.transform` in Max is its *world* matrix, not its local one, so the
-        # parent's world has to be composed in here.
-        child.transform = world
-        if rt.classOf(child) == rt.Editable_mesh:
-            # `update` is a geometry refresh, so it is only meaningful for meshes — a
-            # model-less node is a Dummy helper and it errors there.
-            rt.update(child)
-        worlds[entry.name] = world
-        created[entry.name] = child
-    return created
+    return _PLUGIN.import_layout(path, models)
 
 
 def plan_look_for_layout(
     look: Look, layout, models=None, policy: MatchPolicy = DEFAULT_POLICY
 ) -> AssignmentReport:
-    """Plan one look across a whole ``.krsly``, without importing it first.
-
-    Every placement that references a model becomes its own target, keyed by **node
-    name**, so the same model placed twice is planned twice — that is what makes one look
-    fan across a set. ``models`` maps a model name to a ``.krsm`` path and overrides
-    looking beside the layout. Apply the result with :func:`import_layout` followed by
-    :func:`import_look`.
-    """
-    from kur1ous.assigner import plan_for_layout
-    from kur1ous.dcc._layout import load_layout_models
-    from kur1ous.layout import Layout
-
-    if isinstance(layout, str):
-        directory = os.path.dirname(os.path.abspath(layout))
-        layout = Layout.load(layout)
-    else:
-        directory = None
-    models_by_name, missing = load_layout_models(layout, directory, models)
-    if missing:
-        raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
-    return plan_for_layout(look, layout, models_by_name, policy)
+    """Plan one look across a whole ``.krsly``, without importing it first."""
+    return _PLUGIN.plan_look_for_layout(look, layout, models, policy)
 
 
 def plan_look(
     look: Look, node=None, policy: MatchPolicy = DEFAULT_POLICY
 ) -> AssignmentReport:
-    """Report what applying ``look`` to the current selection would assign.
-
-    Reads the material slots of every selected geometry node — the same slots an
-    export records.
-    """
-    try:
-        from pymxs import runtime as rt  # type: ignore
-    except ImportError as exc:  # pragma: no cover - only inside 3ds Max
-        raise RuntimeError("pymxs is only available inside 3ds Max") from exc
-
-    targets = [
-        (str(obj.name), _material_slots(rt, obj))
-        for obj in _collect_geometry_nodes(rt, node)
-    ]
-    return look_report(look, targets, policy)
+    """Report what applying ``look`` to the selection would assign."""
+    return _PLUGIN.plan_look(look, policy, node)
 
 
 # Canonical channel -> 3ds Max material property candidates. Names differ between
@@ -955,3 +769,141 @@ def import_look(
             + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
         )
     return result
+
+
+def _transpose(matrix):
+    """A row-major 4x4 between row-vector and column-vector conventions."""
+    return [matrix[column * 4 + row] for row in range(4) for column in range(4)]
+
+
+@register_plugin
+class MaxPlugin(DccPlugin):
+    """3ds Max: system units, Z-up, row-vector transforms, world-space snapshots."""
+
+    name = "max"
+    up_axis = "Z"
+    row_vector = True
+
+    def metres_per_unit(self):
+        return _scene_unit_scale(_require_pymxs())
+
+    def selection(self):
+        return list(_require_pymxs().selection)
+
+    def iter_meshes(self, selection=None):
+        rt = _require_pymxs()
+        # A spline or a bone refuses to snapshot. Drop it here rather than failing the whole
+        # export, which is what collecting the selection already promises.
+        usable = []
+        for node in _collect_geometry_nodes(rt, selection):
+            try:
+                snapshot = rt.snapshotAsMesh(node)
+            except Exception:
+                continue
+            try:
+                rt.delete(snapshot)
+            except Exception:
+                pass
+            usable.append(node)
+        return usable
+
+    def mesh_name(self, mesh):
+        return _node_name(mesh)
+
+    def mesh_geometry(self, mesh):
+        """One snapshot answers both questions — the snapshot is the expensive part."""
+        rt = _require_pymxs()
+        snapshot = rt.snapshotAsMesh(mesh)
+        try:
+            verts, offsets, indices, corner_uvs = _extract_geometry(rt, snapshot)
+            slot_names = _material_slots(rt, mesh)
+            face_slots = None
+            if slot_names:
+                # Max material ids are 1-based and follow the sub-material order, so a face's
+                # slot index is its id minus one. A mesh with no material records no mapping
+                # at all rather than a meaningless one that would change its content address.
+                face_slots = array("i", [
+                    max(0, int(rt.getFaceMatID(snapshot, face + 1)) - 1)
+                    for face in range(int(rt.getNumFaces(snapshot)))
+                ])
+            return verts, offsets, indices, corner_uvs, slot_names, face_slots
+        finally:
+            try:
+                rt.delete(snapshot)
+            except Exception:
+                pass
+
+    def extract_geometry(self, mesh):
+        rt = _require_pymxs()
+        snapshot = rt.snapshotAsMesh(mesh)
+        try:
+            return _extract_geometry(rt, snapshot)
+        finally:
+            try:
+                rt.delete(snapshot)
+            except Exception:
+                pass
+
+    def world_matrix(self, mesh):
+        return _world_matrix(mesh)
+
+    def parent_name(self, mesh):
+        parent = mesh.parent
+        return _node_name(parent) if parent is not None else None
+
+    def material_slots(self, mesh):
+        # Face slots need the snapshot, so they come from mesh_geometry instead.
+        return _material_slots(_require_pymxs(), mesh), None
+
+    def bake_matrix(self, mesh, world, bake_world):
+        from kur1ous.dcc._layout import _invert_4x4
+
+        unit = self.metres_per_unit()
+        if bake_world:
+            # The snapshot is already in world space, so there is nothing to apply.
+            return _transform_matrix("Z", unit, _IDENTITY)
+        return _transform_matrix("Z", unit, _invert_4x4(world))
+
+    def create_empty(self, name):
+        rt = _require_pymxs()
+        dummy = rt.Dummy()
+        dummy.name = name
+        return dummy
+
+    def import_model(self, path, name=None):
+        return import_model(path)
+
+    def set_parent(self, child, parent):
+        child.parent = parent
+        return child
+
+    def set_local_transform(self, node, matrix, parent=None):
+        from kur1ous.dcc._layout import _matmul_4x4
+
+        rt = _require_pymxs()
+        # A node's `.transform` in Max is its *world* matrix, so an incoming local transform
+        # has to be composed with the parent's world to become one.
+        local = _transpose(matrix)
+        world = _matmul_4x4(_world_matrix(parent), local) if parent is not None else local
+        rows = _transpose(world)
+        node.transform = rt.Matrix3(
+            rt.Point3(rows[0], rows[1], rows[2]),
+            rt.Point3(rows[4], rows[5], rows[6]),
+            rt.Point3(rows[8], rows[9], rows[10]),
+            rt.Point3(rows[12], rows[13], rows[14]),
+        )
+        if rt.classOf(node) == rt.Editable_mesh:
+            # `update` is a geometry refresh, so it only means anything for a mesh — a
+            # model-less placement is a Dummy and errors there.
+            rt.update(node)
+
+    def scene_targets(self, selection=None):
+        rt = _require_pymxs()
+        return [
+            (_node_name(node), _material_slots(rt, node))
+            for node in _collect_geometry_nodes(rt, selection)
+        ]
+
+
+#: The plugin the module-level functions delegate to.
+_PLUGIN = MaxPlugin()

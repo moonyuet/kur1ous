@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{build_container, first_payload, RecordKind};
+use kur1ous_index::{decode_member, encode_member, Member, RecordKind};
 
 /// Member version for `.krsz`.
 pub const VERSION: u16 = 1;
@@ -33,6 +33,11 @@ pub struct TextureRef {
     pub texture_hash: [u8; 32],
 }
 
+impl Member for Look {
+    const KIND: RecordKind = RecordKind::Look;
+    const VERSION: u16 = VERSION;
+}
+
 impl Look {
     pub fn new(name: impl Into<String>, bindings: Vec<MaterialBinding>) -> Self {
         Self {
@@ -41,47 +46,19 @@ impl Look {
         }
     }
 
-    /// Serialize the look payload (JSON in v0.1).
-    pub fn to_payload(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
-    }
-
     /// Build a complete `.krsz` container.
-    pub fn encode(&self) -> Result<Vec<u8>, serde_json::Error> {
-        let payload = self.to_payload()?;
-        let hash = kur1ous_hash::sha256(&payload);
-        Ok(build_container(RecordKind::Look.as_byte(), VERSION, &payload, hash))
+    pub fn encode(&self) -> Result<Vec<u8>, DecodeError> {
+        encode_member(self)
     }
 
     /// Decode a `.krsz` container.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let payload = first_payload(bytes, RecordKind::Look).ok_or(DecodeError::BadContainer)?;
-        Ok(serde_json::from_slice(payload)?)
+        decode_member(bytes)
     }
 }
 
-#[derive(Debug)]
-pub enum DecodeError {
-    BadContainer,
-    Json(serde_json::Error),
-}
-
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadContainer => write!(f, "not a valid .krsz container"),
-            Self::Json(e) => write!(f, "invalid .krsz payload: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for DecodeError {}
-
-impl From<serde_json::Error> for DecodeError {
-    fn from(e: serde_json::Error) -> Self {
-        Self::Json(e)
-    }
-}
+/// Kept as the crate's own name for the shared member error.
+pub use kur1ous_index::MemberError as DecodeError;
 
 #[cfg(test)]
 mod tests {
