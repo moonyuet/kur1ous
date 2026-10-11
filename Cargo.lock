@@ -156,6 +156,7 @@ version = "0.1.0"
 name = "kur1ous-fixtures"
 version = "0.1.0"
 dependencies = [
+ "kur1ous-blend",
  "kur1ous-camera",
  "kur1ous-layout",
  "kur1ous-light",

@@ -6,6 +6,7 @@
 use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
+use kur1ous_blend::{BlendSet, Shape};
 use kur1ous_rig::{Joint, Rig, IDENTITY};
 
 use serde_json::json;
@@ -181,6 +182,23 @@ pub fn hero_rig() -> Rig {
     )
 }
 
+/// The canonical `.krsb` blend shape fixture: `hero_blend`, two shapes over three vertices.
+///
+/// The offsets belong to a mesh with three vertices, in that mesh's order, which is the whole
+/// contract: `vertex_count` is what lets a loader tell whether the set belongs to the mesh in
+/// front of it before deforming anything.
+pub fn hero_blend() -> BlendSet {
+    BlendSet::new(
+        "hero_blend",
+        3,
+        vec![
+            // `smile` lifts the corners; `blink` pushes the lids down.
+            Shape::new("smile", vec![0.0, 0.02, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02, 0.0]),
+            Shape::new("blink", vec![0.0, -0.01, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0, 0.0]),
+        ],
+    )
+}
+
 /// Write the canonical fixtures into `dir`.
 pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -201,6 +219,10 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(
         dir.join("hero_rig.krsr"),
         hero_rig().encode().map_err(io_err)?,
+    )?;
+    std::fs::write(
+        dir.join("hero_blend.krsb"),
+        hero_blend().encode().map_err(io_err)?,
     )?;
     for material in hero_day_materials() {
         // Beside the look, named after the material: a MaterialStore scans a directory for
