@@ -13,7 +13,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
-| Rig / skeleton | `.krsr` | `0x09` | **format done** — member, binding, Python API, fixture; **host integration in progress** (contract + Maya written, not landed) |
+| Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **format done** — member, binding, Python API, sampling, one format for joints and shape keys; no DCC capture yet |
 | FX cache | — | — | **not started** |
 | Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
@@ -150,20 +150,30 @@ A `hero_rig` fixture ships beside the others, `python/kur1ous/rig.py` is the Pyt
 (including `order()`, the parents-first walk the DCC side will need), and `tests/test_rig.py`
 covers the round trip, the address, the parent rule and the fixture.
 
-**Host integration is in progress.** The contract is written — `create_joint`, `read_skeleton` and
-`iter_skeletons` as primitives, `import_rig`/`export_rig` shared, driven by `Rig.order()` so a
-host never sorts or guesses — and Maya's three exist. Its first run created every joint in the
-right hierarchy and then placed all three at the origin, which turned out to be a **data** bug
-rather than a code one: the fixture and the rig's own tests put translations in the last row of
-the matrix while the family convention is the fourth column (`[3]`/`[7]`/`[11]`, as the layout and
-camera fixtures both show). Nothing caught it because the format tests compare bytes and content
-addresses — both sides were consistently wrong. Fixed in `4bf8dd3`; **open:** my probe passed
-`canonical_matrix_to_scene`'s fourth argument positionally where every call site uses
-`row_vector=True` by keyword, which may explain the zeros it still reported. Check that first.
+**Host integration is done, in all four hosts.** One contract carries it: `create_joint`,
+`read_skeleton` and `iter_skeletons` as primitives, `import_rig`/`export_rig` shared and driven by
+`Rig.order()` so a host never sorts or guesses, and `open_skeleton` returning whatever container a
+host needs — **nothing** for Maya and 3ds Max, an **armature object** for Blender, an
+**accumulator** for Houdini, where the joints cannot exist until a Python SOP cooks.
+`tests/dcc/rig_roundtrip.py` proves the fixture round-trips in every host.
+
+**Every host needed a probe before its primitives were written, and every probe found something
+that would have shipped as a bug.** Blender: a child bone's matrix is *armature*-space, and bone
+axes run along their own Y, so a parent-relative product is canonical for a child but not for a
+root. Houdini: no `skeleton` SOP in 22.0.429, and an SOP's geometry is read-only from outside, so
+joints are the node's own code. 3ds Max: a bone's `.pos` does not inherit its parent's offset, so
+the world `.transform` is the reliable path; and `rt.classOf` *prints* as `Bone` while being a
+`<helper<Bone>>` wrapper, so comparing it to a string never matched. That last one is the third
+time in this project that a value which looks right is not equal to what it looks like — the rule
+is to probe the comparison, not the printout.
+
+The rig arc's first bug was in the **data**, not the code: the fixture and the rig's own tests put
+translations in the matrix's last row while the family convention is the fourth column
+(`[3]`/`[7]`/`[11]`), and every format test passed because bytes and content addresses are
+self-consistent either way. A host integration found it in one run.
 
 What is *not* here yet: bind poses as a separate concept (a rest transform is a transform like any
-other, so nothing needed one), skin weights (they belong to the mesh, not the skeleton), and the
-Blender, Houdini and 3ds Max halves of the host integration.
+other, so nothing needed one), and skin weights (they belong to the mesh, not the skeleton).
 The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
 named joints with transforms**, which is `LayoutNode` again with bind poses.
 
@@ -291,15 +301,18 @@ looks/lights/presets. Both get easier once materials have a payload form.
 
 Ordered by dependency, not by size:
 
-1. **Skeleton host integration** — the contract and Maya exist; finish Maya, then Blender
-   (armature edit mode), Houdini (KineFX) and 3ds Max (Skin modifier), each probed before its
-   primitives are written. `tests/dcc/rig_roundtrip.py` is the gate, and it reports a skip for a
-   host that has not landed.
-2. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
-   decision the format is waiting on.
-3. **Blend shapes** (`.krsb`) and **skin weights** — weights as an append-only section of
-   `.krsgeo` beside the vertices, blend shapes as their own member. The acceptance test for both
-   is deformed vertex positions matching across hosts for a few poses.
+1. ~~**Skeleton host integration.**~~ **Done** — all four hosts, with `tests/dcc/rig_roundtrip.py`
+   as the standing suite and the probe-before-primitives rule recorded above.
+2. **Blend shapes (`.krsb`) and skin weights — in progress.** Weights go in `.krsgeo` as an
+   append-only section beside the vertices, not a member: they are per-vertex, and a separate file
+   would have to be kept in step with a mesh it describes. Blend shapes are their own member
+   because a named set of deltas is authored once and referenced by many meshes. The acceptance
+   test is the real one: **deformed vertex positions matching across hosts** for a few poses,
+   which is the analogue of the transform suite. Max binding goes through `rt.skinOps`, not the
+   modifier — probed: a Skin modifier exposes only envelope and paint settings.
+3. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
+   decision the format is waiting on. Shape-key animation already has a home: a track's target is
+   a string, so it can name a shape key as easily as a joint.
 4. **FX cache** (`.krsf`) — needs canonical time and the compression decision.
 5. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 6. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
