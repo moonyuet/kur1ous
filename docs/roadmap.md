@@ -101,11 +101,18 @@ in place and tested. Outstanding:
    lens shift, shutter, focus distance and anamorphic squeeze are a deliberate v0.2 addition,
    recorded in `docs/krscam_spec.md` so the four hosts' conversions are written against a fixed
    set.
-3. **Layout interaction — half done 2026-10-11.** `LayoutNode` carries an optional `camera`
-   on both sides (with a serde default, so an older layout still decodes), so a layout can name
-   the `.krscam` member a placement means; a node with a camera and no model becomes an empty for
-   now. **Still owed:** `import_layout` placing the referenced camera, which needs the per-host
-   create/read in item 1.
+3. **Layout interaction — half done 2026-10-11, with a bug found.** `LayoutNode` carries an
+   optional `camera` on both sides (with a serde default, so an older layout still decodes). The
+   placement itself — a node names a camera, the single `.krscam` beside the layout is the rig
+   meant, `resolve_layout_cameras` reports unanswered references, `import_layout` copies the
+   camera to the node's transform through `create_camera` — was written, and **works in Blender
+   and Houdini but not in Maya or 3ds Max**: there the placed camera gets the right focal length
+   and the wrong position. Rather than commit a feature that misplaces cameras in half the hosts,
+   the change was reverted and this is the finding to start from. The likely seam is that a
+   layout node's camera is placed by `create_camera` *and then* by `set_local_transform`, which
+   is redundant for a root node and only agree if both conversions use the same convention —
+   worth checking against the two hosts whose `set_local_transform` composes a parent
+   (`layout` item in `dcc/todo_list.md`).
 4. ~~**`python/kur1ous/dcc/camera.py`**~~ **Done 2026-10-11.** It holds the conversions no
    host agrees on — focal/FOV for 3ds Max, inches for a film back, and the per-host table — as
    pure functions with tests, instead of four copies of the same arithmetic.
