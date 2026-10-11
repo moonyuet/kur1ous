@@ -692,6 +692,18 @@ class BlenderPlugin(DccPlugin):
         bpy.ops.object.mode_set(mode="EDIT")
         return node
 
+    def key_transform(self, node, frame):
+        """Key this handle's channels at `frame`.
+
+        A pose bone or an object: both carry location, rotation_quaternion and scale, which are what
+        `set_local_transform` writes. Blender keys on the scene's current frame, so the frame is
+        set from the clip's own rate rather than the scene's - the same rule as everywhere else.
+        """
+        bpy = _require_bpy()
+        bpy.context.scene.frame_set(int(round(frame)))
+        for path in ("location", "rotation_quaternion", "scale"):
+            node.keyframe_insert(data_path=path)
+
     def create_joint(self, joint, parent=None, skeleton=None):
         from mathutils import Matrix
 
