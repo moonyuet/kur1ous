@@ -978,6 +978,52 @@ class MaxPlugin(DccPlugin):
             )
         return captured
 
+    def iter_skeletons(self, selection=None):
+        rt = _require_pymxs()
+        nodes = list(selection) if selection else self.selection()
+        # `rt.classOf` prints as "Bone" but is a `<helper<Bone>>` wrapper, so comparing it to a
+        # string is never true - which is how a correct selection matched nothing.
+        return [node for node in nodes if rt.isKindOf(node, rt.Bone)]
+
+    def create_joint(self, joint, parent=None, skeleton=None):
+        rt = _require_pymxs()
+        node = rt.Bone()
+        node.name = joint.name
+        if parent is not None:
+            node.parent = parent
+        # Probed: a bone's `.pos` does not inherit its parent's offset, while setting the world
+        # `transform` is honoured both ways. `set_local_transform` already composes a parent for
+        # exactly that reason - the path layouts take.
+        self.set_local_transform(node, self.rig_scene_transform(joint), parent)
+        return node
+
+    def read_skeleton(self, nodes, name=None):
+        from kur1ous.dcc._layout import _invert_4x4, _matmul_4x4
+        from kur1ous.rig import Joint, Rig
+
+        rt = _require_pymxs()
+        joints = []
+        for node in self.iter_skeletons(nodes) or list(nodes):
+            parent = node.parent
+            if parent is not None and not rt.isKindOf(parent, rt.Bone):
+                parent = None
+            world = _flat_matrix(node.transform)
+            # Max transforms are world matrices, so a joint's local transform is the
+            # parent-relative product - the inversion `capture_layout` already makes.
+            local = (
+                world
+                if parent is None
+                else _matmul_4x4(_invert_4x4(_flat_matrix(parent.transform)), world)
+            )
+            joints.append(
+                Joint(
+                    name=str(node.name),
+                    parent=str(parent.name) if parent is not None else None,
+                    transform=self.rig_canonical_transform(local),
+                )
+            )
+        return Rig(name or "rig", joints)
+
     def scene_targets(self, selection=None):
         rt = _require_pymxs()
         return [
@@ -989,6 +1035,26 @@ class MaxPlugin(DccPlugin):
 def export_look(path, selection=None, name=None, texture_directory=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
     return _PLUGIN.export_look(path, selection, name, texture_directory)
+
+
+def import_rig(path):
+    """Create every joint a `.krsr` describes — see `DccPlugin.import_rig`."""
+    return _PLUGIN.import_rig(path)
+
+
+def export_rig(path, selection=None, name=None):
+    """Write the selected skeleton as a `.krsr` — see `DccPlugin.export_rig`."""
+    return _PLUGIN.export_rig(path, selection, name)
+
+
+def _flat_matrix(matrix):
+    """A 3ds Max `Matrix3` as the family's flat row-major 16, translation in the last row."""
+    return [
+        matrix.row1.x, matrix.row1.y, matrix.row1.z, 0.0,
+        matrix.row2.x, matrix.row2.y, matrix.row2.z, 0.0,
+        matrix.row3.x, matrix.row3.y, matrix.row3.z, 0.0,
+        matrix.row4.x, matrix.row4.y, matrix.row4.z, 1.0,
+    ]
 
 
 #: The plugin the module-level functions delegate to.
