@@ -83,6 +83,51 @@ pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
     Ok(serde_json::from_slice(payload)?)
 }
 
+/// Generate the boilerplate every member repeats by hand.
+///
+/// The three delegations — `encode`, `decode`, `address` — and the `Member` impl naming the kind
+/// and the version are the same in every crate, so generating them leaves a member's crate
+/// holding only its domain: the fields, what they mean, and the rules between them.
+///
+/// `no_encode` is for a member with a precondition on *writing*: `.krscam` validates every camera
+/// before it emits a byte and returns its own error, so it keeps its `encode` and takes the rest.
+/// Naming that at the call site is the point — a plain macro call would have quietly dropped the
+/// validation, which is exactly the loss a "pure deduplication" invites.
+#[macro_export]
+macro_rules! member_impl {
+    ($type:ty, $kind:expr, $version:expr) => {
+        $crate::member_impl!(@shared $type, $kind, $version);
+
+        impl $type {
+            /// Build a complete container of this member's kind.
+            pub fn encode(&self) -> Result<Vec<u8>, $crate::MemberError> {
+                $crate::encode_member(self)
+            }
+        }
+    };
+    ($type:ty, $kind:expr, $version:expr, no_encode) => {
+        $crate::member_impl!(@shared $type, $kind, $version);
+    };
+    (@shared $type:ty, $kind:expr, $version:expr) => {
+        impl $crate::Member for $type {
+            const KIND: $crate::RecordKind = $kind;
+            const VERSION: u16 = $version;
+        }
+
+        impl $type {
+            /// Decode a container of this member's kind.
+            pub fn decode(bytes: &[u8]) -> Result<Self, $crate::MemberError> {
+                $crate::decode_member(bytes)
+            }
+
+            /// The member's content address: the SHA-256 of its canonical payload.
+            pub fn address(&self) -> Result<[u8; 32], $crate::MemberError> {
+                $crate::member_address(self)
+            }
+        }
+    };
+}
+
 /// The content address of a member: the SHA-256 of its canonical payload.
 ///
 /// This is the value a `.krsz` binding stores and a store indexes by, so the rule lives here

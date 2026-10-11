@@ -89,10 +89,10 @@ impl Camera {
     }
 }
 
-impl Member for CameraRig {
-    const KIND: RecordKind = RecordKind::Camera;
-    const VERSION: u16 = VERSION;
-}
+// `decode`, `address` and the `Member` impl come from the macro. `encode` stays here, because this
+// is the one member that validates before writing — and it now has `address` too, which it was
+// missing while the members written after it had one.
+kur1ous_index::member_impl!(CameraRig, kur1ous_index::RecordKind::Camera, VERSION, no_encode);
 
 impl CameraRig {
     pub fn new(name: impl Into<String>, cameras: Vec<Camera>) -> Self {
@@ -111,11 +111,6 @@ impl CameraRig {
             camera.validate()?;
         }
         encode_member(self).map_err(EncodeError::from)
-    }
-
-    /// Decode a `.krscam` container.
-    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        decode_member(bytes)
     }
 }
 
