@@ -30,6 +30,8 @@ pub enum RecordKind {
     Camera = 0x08,
     /// `.krsr` — a skeleton: named joints with local transforms.
     Rig = 0x09,
+    /// `.krsa` — an animation clip: keyed channels, on a joint or a shape key.
+    Animation = 0x0A,
     /// `.krsmt` — a material definition: the payload a `.krsz` binding points at.
     Material = 0x0D,
     /// Anything else; kept for forward compatibility.
@@ -48,6 +50,7 @@ impl RecordKind {
             0x07 => Self::Layout,
             0x08 => Self::Camera,
             0x09 => Self::Rig,
+            0x0A => Self::Animation,
             0x0D => Self::Material,
             other => Self::Unknown(other),
         }
@@ -64,6 +67,7 @@ impl RecordKind {
             Self::Layout => 0x07,
             Self::Camera => 0x08,
             Self::Rig => 0x09,
+            Self::Animation => 0x0A,
             Self::Material => 0x0D,
             Self::Unknown(b) => b,
         }
@@ -85,6 +89,7 @@ impl RecordKind {
             Self::Layout => ".krsly",
             Self::Camera => ".krscam",
             Self::Rig => ".krsr",
+            Self::Animation => ".krsa",
             Self::Material => ".krsmt",
             Self::Unknown(_) => ".krs",
         }
