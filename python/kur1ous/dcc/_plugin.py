@@ -35,7 +35,27 @@ from kur1ous.dcc._layout import (
 from kur1ous.layout import IDENTITY, Layout
 from kur1ous.model import Model
 
-__all__ = ["DccPlugin", "load", "plugin_for", "plugins", "register"]
+__all__ = ["DccPlugin", "axis_matrix", "load", "plugin_for", "plugins", "register"]
+
+
+def axis_matrix(scene_up: str, metres_per_unit: float, world: Sequence[float]) -> List[float]:
+    """The canonical bake for object-space vertices: axis and unit conversion.
+
+    Pure — no host, no plugin instance — so it is testable without a DCC and shared by every
+    host. ``world`` is a flat, row-major matrix in column-vector form; passing
+    :data:`kur1ous.layout.IDENTITY` returns just the conversion, which leaves geometry in
+    object space, as a captured layout needs.
+    """
+    scaled = [metres_per_unit * value for value in world]
+    if scene_up == "Y":
+        return scaled
+    # Z-up source: (x, y, z) -> (x, z, -y), so rows 1 and 2 swap and the new row 2 flips.
+    return [
+        scaled[0], scaled[1], scaled[2], scaled[3],
+        scaled[8], scaled[9], scaled[10], scaled[11],
+        -scaled[4], -scaled[5], -scaled[6], -scaled[7],
+        scaled[12], scaled[13], scaled[14], scaled[15],
+    ]
 
 
 class DccPlugin(ABC):
@@ -146,16 +166,7 @@ class DccPlugin(ABC):
         layout wants, because the placement then lives in the layout instead of being baked
         into the blob twice.
         """
-        scaled = [self.metres_per_unit() * value for value in world]
-        if self.up_axis == "Y":
-            return scaled
-        # Z-up source: (x, y, z) -> (x, z, -y), so rows 1 and 2 swap and the new row 2 flips.
-        return [
-            scaled[0], scaled[1], scaled[2], scaled[3],
-            scaled[8], scaled[9], scaled[10], scaled[11],
-            -scaled[4], -scaled[5], -scaled[6], -scaled[7],
-            scaled[12], scaled[13], scaled[14], scaled[15],
-        ]
+        return axis_matrix(self.up_axis, self.metres_per_unit(), world)
 
     def bake_matrix(self, mesh, world: Sequence[float], bake_world: bool) -> List[float]:
         """The matrix baked into the geometry blob for one mesh.
