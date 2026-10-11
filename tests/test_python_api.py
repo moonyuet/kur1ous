@@ -17,6 +17,7 @@ from kur1ous.light import Light, LightRig
 from kur1ous.layout import Layout, LayoutNode
 from kur1ous.look import Look, MaterialBinding, TextureRef
 from kur1ous.model import Model
+from kur1ous.dcc import _plugin  # noqa: E402
 
 
 def _roundtrip(obj):
@@ -95,11 +96,11 @@ def test_maya_transform_matrix():
     ]
 
     # Y-up: object centimeters scale down to meters, no axis change.
-    y_up = maya._transform_matrix("Y", 0.01, identity)
+    y_up = _plugin.axis_matrix("Y", 0.01, identity)
     assert _apply_matrix(y_up, 100.0, 50.0, 25.0) == (1.0, 0.5, 0.25)
 
     # Z-up source maps (x, y, z) -> (x, z, -y) before scaling.
-    z_up = maya._transform_matrix("Z", 0.01, identity)
+    z_up = _plugin.axis_matrix("Z", 0.01, identity)
     assert _apply_matrix(z_up, 100.0, 50.0, 25.0) == (1.0, 0.25, -0.5)
 
     # World translation flows through and is scaled too (1, 2, 3 cm -> m).
@@ -109,7 +110,7 @@ def test_maya_transform_matrix():
         0.0, 0.0, 1.0, 3.0,
         0.0, 0.0, 0.0, 1.0,
     ]
-    y_up = maya._transform_matrix("Y", 0.01, translated)
+    y_up = _plugin.axis_matrix("Y", 0.01, translated)
     assert _apply_matrix(y_up, 0.0, 0.0, 0.0) == (0.01, 0.02, 0.03)
 
 
@@ -144,7 +145,7 @@ def test_houdini_helpers():
         0.0, 0.0, 0.0, 1.0,
     ]
     # Y-up: Houdini meters need no axis change or scale.
-    y_up = houdini._transform_matrix("Y", 1.0, identity)
+    y_up = _plugin.axis_matrix("Y", 1.0, identity)
     assert _apply_matrix(y_up, 10.0, 20.0, 30.0) == (10.0, 20.0, 30.0)
 
 
@@ -170,7 +171,7 @@ def test_max_helpers():
         0.0, 0.0, 0.0, 1.0,
     ]
     # Z-up source maps (x, y, z) -> (x, z, -y) before scaling.
-    z_up = max_dcc._transform_matrix("Z", 0.0254, identity)
+    z_up = _plugin.axis_matrix("Z", 0.0254, identity)
     assert _apply_matrix(z_up, 100.0, 50.0, 25.0) == (2.54, 0.635, -1.27)
 
 
@@ -206,7 +207,7 @@ def test_nuke_helpers(tmp_path=None):
         0.0, 0.0, 1.0, 0.0,
         0.0, 0.0, 0.0, 1.0,
     ]
-    y_up = nuke._transform_matrix("Y", 1.0, identity)
+    y_up = _plugin.axis_matrix("Y", 1.0, identity)
     assert _apply_matrix(y_up, 1.0, 2.0, 3.0) == (1.0, 2.0, 3.0)
 
 
