@@ -805,6 +805,17 @@ class MayaPlugin(DccPlugin):
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
 
+    def key_transform(self, node, frame):
+        """Key this joint's channels at `frame`.
+
+        Maya animates in frames, and the clip already converted its seconds using its own rate -
+        so nothing here consults the scene's frame rate. `translate` and `rotate` are the two
+        channel groups `set_local_transform` writes.
+        """
+        cmds = _require_cmds()
+        for channel in ("translate", "rotate"):
+            cmds.setKeyframe(node, attribute=channel, time=frame)
+
     def create_joint(self, joint, parent=None, skeleton=None):
         cmds = _require_cmds()
         node = cmds.joint(name=joint.name)
