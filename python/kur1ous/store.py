@@ -19,6 +19,7 @@ import os
 import shutil
 from typing import Dict, Iterable, Iterator, List, Optional
 
+from .look import Look, MaterialBinding
 from .material import Material
 
 #: The extension a stored material is written with.
@@ -175,6 +176,55 @@ class MaterialStore:
                 self._by_name.setdefault(material.name, address)
             found += 1
         return found
+
+
+    def write_look(self, path: str, bindings, name: Optional[str] = None, textures=None):
+        """Write a ``.krsz`` look, plus the ``.krsmt`` payloads it binds.
+
+        ``bindings`` is ``(slot, material)`` pairs — what a host captured from its scene. Each
+        material is added to this store, so its payload lands beside the look, and each binding
+        carries that material's content address: which is what lets the look be resolved in
+        another host with no hand-written map.
+
+        ``textures`` is a :class:`TextureStore`; given one, texture references that name an
+        existing file are replaced by the file's content address, so the images travel with the
+        material as addresses rather than paths. A reference that is already an address, or a
+        path that does not exist here, is carried through untouched.
+        """
+        entries = []
+        for slot, material in bindings:
+            if not isinstance(material, Material):
+                material = Material.from_def(material)
+            if not material.name:
+                material = Material(
+                    name=slot,
+                    shader=material.shader,
+                    values=dict(material.values),
+                    textures=dict(material.textures),
+                )
+            if textures is not None and material.textures:
+                addressed = dict(material.textures)
+                for channel, reference in material.textures.items():
+                    if os.path.exists(reference):
+                        addressed[channel] = textures.add(reference)
+                material = Material(
+                    name=material.name,
+                    shader=material.shader,
+                    values=dict(material.values),
+                    textures=addressed,
+                )
+            address = self.add(material)
+            entries.append((slot, address))
+
+        look = Look(
+            name=name or os.path.splitext(os.path.basename(path))[0],
+            bindings=[
+                MaterialBinding(slot=slot, material_hash=bytes.fromhex(address))
+                for slot, address in entries
+            ],
+        )
+        look.save(path)
+        return look
 
     # ------------------------------------- resolving: every form the seam accepts
 

@@ -172,6 +172,51 @@ def test_textures_travel_as_addresses_and_arrive_as_paths():
     assert ghost.textures["color"] == "ff" * 32
 
 
+def test_a_captured_look_writes_its_materials_beside_it():
+    """The export side: a look written from captured materials resolves in a fresh store.
+
+    This is what a host's export-side capture will call — it supplies `(slot, material)` pairs
+    read out of its scene, and gets back a look that a store elsewhere can answer.
+    """
+    directory = os.path.join(ROOT, "captured")
+    textures = TextureStore(os.path.join(ROOT, "captured_textures"))
+    image = os.path.join(ROOT, "captured_albedo.png")
+    with open(image, "wb") as handle:
+        handle.write(TINY_PNG)
+    texture_address = textures.add(image)
+
+    store = MaterialStore(directory, textures=textures)
+    look = store.write_look(
+        os.path.join(directory, "hero_day.krsz"),
+        [
+            (
+                "skin",
+                Material(
+                    name="skin",
+                    shader="principled",
+                    values={"roughness": 0.35},
+                    textures={"color": image},
+                ),
+            ),
+            ("eyes", Material(name="eyes", values={"roughness": 0.15})),
+        ],
+        textures=textures,
+    )
+    assert [binding.slot for binding in look.bindings] == ["skin", "eyes"]
+    # The captured path became an address in the payload, since a store was given.
+    skin_payload = store.by_name("skin")
+    assert skin_payload.textures["color"] == texture_address
+
+    # A host opening that directory gets the materials back, textures resolved to paths.
+    reopened = MaterialStore(directory, textures=textures)
+    reloaded = Look.load(os.path.join(directory, "hero_day.krsz"))
+    bound = [binding.material_hash.hex() for binding in reloaded.bindings]
+    assert reopened.missing(bound) == [], reopened.missing(bound)
+    skin = resolve_material(reopened, bound[0], "skin")
+    assert skin is not None and skin.values["roughness"] == 0.35
+    assert skin.textures["color"] == image, skin.textures
+
+
 if __name__ == "__main__":
     try:
         test_round_trip_and_address_stability()
@@ -180,6 +225,7 @@ if __name__ == "__main__":
         test_a_look_can_bind_a_real_address()
         test_the_committed_fixture_look_resolves()
         test_textures_travel_as_addresses_and_arrive_as_paths()
+        test_a_captured_look_writes_its_materials_beside_it()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)
