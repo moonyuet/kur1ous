@@ -1,19 +1,19 @@
 """Python API for ``.krscam`` — the camera layer.
 
-One container holds a *rig* of cameras, mirroring ``.krsx``'s light rig. Each camera
-carries its shot parameters and a canonical placement — row-major 4x4 with translation in
-the fourth column, in Y-up metres — which is exactly the convention ``.krsly`` uses, so a
-layout can place a camera without any further conversion.
+One container holds a *rig* of cameras, mirroring ``.krsx``'s light rig. Each camera carries its
+shot parameters and a canonical placement — row-major 4x4 with translation in the fourth column, in
+Y-up metres — which is exactly the convention ``.krsly`` uses, so a layout can place a camera
+without any further conversion.
+
+The file plumbing is `MemberFile`'s; this module declares the dict shape.
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
-from . import _ensure_native
-from ._json import payload
+from ._member import MemberFile
 from .layout import IDENTITY
 
 
@@ -56,7 +56,7 @@ class Camera:
 
 
 @dataclass
-class CameraRig:
+class CameraRig(MemberFile):
     """The camera layer: the named cameras a shot uses."""
 
     name: str
@@ -76,24 +76,7 @@ class CameraRig:
             cameras=[Camera.from_dict(raw) for raw in data.get("cameras", [])],
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krscam`` container (bytes)."""
-        native = _ensure_native()
-        return native.encode_camera(payload(self.to_dict()))
-
-    def save(self, path: str) -> None:
-        """Write this rig to a ``.krscam`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
-
-    @classmethod
-    def decode(cls, data: bytes) -> "CameraRig":
-        """Decode a ``.krscam`` container into a :class:`CameraRig`."""
-        native = _ensure_native()
-        return cls.from_dict(json.loads(native.decode_camera(data)))
-
-    @classmethod
-    def load(cls, path: str) -> "CameraRig":
-        """Read a ``.krscam`` file into a :class:`CameraRig`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())
+    @staticmethod
+    def native_functions(native):
+        """The `.krscam` pair from the compiled extension."""
+        return native.encode_camera, native.decode_camera
