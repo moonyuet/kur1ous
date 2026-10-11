@@ -788,6 +788,59 @@ class MayaPlugin(DccPlugin):
         )
         return camera
 
+    def iter_skeletons(self, selection=None):
+        cmds = _require_cmds()
+        nodes = list(selection) if selection else (cmds.ls(selection=True) or [])
+        joints = []
+        for node in nodes:
+            if cmds.objectType(node) == "joint":
+                joints.append(node)
+            joints.extend(cmds.listRelatives(node, allDescendents=True, type="joint") or [])
+        # Only the topmost joints: a child is reached through its parent, so returning both
+        # would read the same skeleton twice.
+        return [
+            joint
+            for joint in joints
+            if (cmds.listRelatives(joint, parent=True) or [None])[0] is None
+            or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
+        ]
+
+    def create_joint(self, joint, parent=None):
+        cmds = _require_cmds()
+        node = cmds.joint(name=joint.name)
+        if parent is not None:
+            # Parent first, then place: parenting moves a joint, so a transform set before it
+            # would be undone.
+            node = (cmds.parent(node, parent) or [node])[0]
+        self.set_local_transform(node, self.rig_scene_transform(joint), parent)
+        return node
+
+    def read_skeleton(self, nodes, name=None):
+        from kur1ous.rig import Joint, Rig
+
+        cmds = _require_cmds()
+        joints = []
+        for root in nodes:
+            found = [root] + (cmds.listRelatives(root, allDescendents=True, type="joint") or [])
+            for node in found:
+                parent = (cmds.listRelatives(node, parent=True) or [None])[0]
+                joints.append(
+                    Joint(
+                        name=_layout_name(node),
+                        parent=(
+                            _layout_name(parent)
+                            if parent is not None and cmds.objectType(parent) == "joint"
+                            else None
+                        ),
+                        # Maya's `xform -matrix` is parent-relative, which is what a joint's
+                        # local transform is.
+                        transform=self.rig_canonical_transform(
+                            cmds.xform(node, query=True, matrix=True)
+                        ),
+                    )
+                )
+        return Rig(name or "rig", joints)
+
     def scene_materials(self, selection=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
@@ -879,6 +932,16 @@ def export_camera(path, selection=None, name=None):
 def export_look(path, selection=None, name=None, texture_directory=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
     return _PLUGIN.export_look(path, selection, name, texture_directory)
+
+
+def import_rig(path):
+    """Create every joint a `.krsr` describes — see `DccPlugin.import_rig`."""
+    return _PLUGIN.import_rig(path)
+
+
+def export_rig(path, selection=None, name=None):
+    """Write the selected skeleton as a `.krsr` — see `DccPlugin.export_rig`."""
+    return _PLUGIN.export_rig(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.

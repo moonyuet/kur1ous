@@ -360,6 +360,69 @@ class DccPlugin(ABC):
         """This host's scene units back to canonical metres."""
         return float(value) * self.metres_per_unit()
 
+    # ------------------------------------------------------------------- skeletons
+
+    def iter_skeletons(self, selection=None):
+        """Every skeleton under ``selection`` (or the current selection), in walk order."""
+        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
+
+    def create_joint(self, joint, parent=None):
+        """Create one joint at its **local** transform, parented to ``parent`` when given."""
+        raise NotImplementedError(f"skeleton import is not implemented for {self.name} yet")
+
+    def read_skeleton(self, nodes, name=None):
+        """Read a skeleton back out of the nodes that make it; returns a `~kur1ous.rig.Rig`."""
+        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
+
+    def rig_scene_transform(self, joint, row_vector=None):
+        """A joint's local transform in this host's axes and units.
+
+        The camera helpers' sibling, and for the same reason: the conversion is the family's, and
+        only the parm or attribute names a host writes it to are its own.
+        """
+        return canonical_matrix_to_scene(
+            joint.transform,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def rig_canonical_transform(self, flat, row_vector=None):
+        """A host's joint transform, back in canonical space. See `rig_scene_transform`."""
+        return scene_matrix_to_canonical(
+            flat,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def import_rig(self, path):
+        """Create every joint a `.krsr` describes; returns ``{joint name: node}``.
+
+        The order is the format's own rule: :meth:`kur1ous.rig.Rig.order` reaches every joint
+        exactly once and puts a parent before its children, so a host never sorts or guesses. A
+        joint whose parent the rig does not contain is created as a root.
+        """
+        from kur1ous.rig import Rig
+
+        rig = Rig.load(path)
+        created = {}
+        for joint in rig.order():
+            parent = created.get(joint.parent) if joint.parent else None
+            created[joint.name] = self.create_joint(joint, parent)
+        return created
+
+    def export_rig(self, path, selection=None, name=None):
+        """Write the selected skeleton as a `.krsr`; returns the `~kur1ous.rig.Rig`.
+
+        Reading is the host's job, because a skeleton is whatever that host calls one: joints,
+        bones, or a KineFX skeleton.
+        """
+        nodes = list(self.iter_skeletons(selection))
+        rig = self.read_skeleton(nodes, name=name or os.path.splitext(os.path.basename(path))[0])
+        rig.save(path)
+        return rig
+
     def scene_materials(self, selection=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 
