@@ -327,20 +327,29 @@ class DccPlugin(ABC):
         """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
         raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
 
-    def camera_scene_transform(self, camera):
+    def camera_scene_transform(self, camera, row_vector=None):
         """A camera's canonical placement in this host's axes and units.
 
         Every host was repeating this expression with its own three arguments. What each host
         still owns is its parm names — the part that genuinely differs — not the conversion.
+        ``row_vector`` overrides the plugin's own convention, because a host's camera parm can
+        disagree with its node transforms: Houdini's `setParmTransform` takes a row-vector matrix
+        while the obj transforms around it do not.
         """
         return canonical_matrix_to_scene(
-            camera.transform, self.up_axis, self.metres_per_unit(), self.row_vector
+            camera.transform,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
         )
 
-    def camera_canonical_transform(self, flat):
-        """A host placement, back in canonical space."""
+    def camera_canonical_transform(self, flat, row_vector=None):
+        """A host placement, back in canonical space. See `camera_scene_transform`."""
         return scene_matrix_to_canonical(
-            flat, self.up_axis, self.metres_per_unit(), self.row_vector
+            flat,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
         )
 
     def clip_to_scene(self, metres):

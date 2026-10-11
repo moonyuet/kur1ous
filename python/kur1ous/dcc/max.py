@@ -862,21 +862,19 @@ class MaxPlugin(DccPlugin):
         return [node for node in nodes if rt.isKindOf(node, rt.camera)]
 
     def create_camera(self, camera, name=None):
-        from kur1ous.dcc._layout import canonical_matrix_to_scene
         from kur1ous.dcc.camera import fov_from_focal
 
         rt = _require_pymxs()
-        unit = self.metres_per_unit()
         node = rt.Freecamera()
         node.name = name or camera.name or "kur1ous_camera"
         # Max drives field of view rather than focal length, measured against the render
         # aperture — probed: a camera has no film-back property at all.
         node.fov = fov_from_focal(float(camera.focal_length), _render_aperture_mm(rt))
-        node.nearrange = float(camera.near_clip) / unit
-        node.farrange = float(camera.far_clip) / unit
+        node.nearrange = self.clip_to_scene(camera.near_clip)
+        node.farrange = self.clip_to_scene(camera.far_clip)
         if str(camera.kind).lower().startswith("ortho") and rt.isProperty(node, "orthoProjection"):
             node.orthoProjection = True
-        flat = canonical_matrix_to_scene(camera.transform, "Z", unit, row_vector=True)
+        flat = self.camera_scene_transform(camera)
         # Max is Z-up, and its transform is a world matrix of four rows with the translation
         # in the last one.
         node.transform = rt.Matrix3(
@@ -889,11 +887,9 @@ class MaxPlugin(DccPlugin):
 
     def read_camera(self, node):
         from kur1ous.camera import Camera
-        from kur1ous.dcc._layout import scene_matrix_to_canonical
         from kur1ous.dcc.camera import focal_from_fov
 
         rt = _require_pymxs()
-        unit = self.metres_per_unit()
         aperture = _render_aperture_mm(rt)
         ortho = bool(rt.getProperty(node, "orthoProjection")) if rt.isProperty(
             node, "orthoProjection"
@@ -903,20 +899,17 @@ class MaxPlugin(DccPlugin):
             kind="orthographic" if ortho else "perspective",
             focal_length=focal_from_fov(float(node.fov), aperture),
             sensor_width=aperture,
-            near_clip=float(node.nearrange) * unit,
-            far_clip=float(node.farrange) * unit,
+            near_clip=self.clip_from_scene(node.nearrange),
+            far_clip=self.clip_from_scene(node.farrange),
         )
         matrix = node.transform
-        camera.transform = scene_matrix_to_canonical(
+        camera.transform = self.camera_canonical_transform(
             [
                 matrix.row1.x, matrix.row1.y, matrix.row1.z, 0.0,
                 matrix.row2.x, matrix.row2.y, matrix.row2.z, 0.0,
                 matrix.row3.x, matrix.row3.y, matrix.row3.z, 0.0,
                 matrix.row4.x, matrix.row4.y, matrix.row4.z, 1.0,
-            ],
-            "Z",
-            unit,
-            row_vector=True,
+            ]
         )
         return camera
 

@@ -1095,32 +1095,25 @@ class HoudiniPlugin(DccPlugin):
         return cameras
 
     def create_camera(self, camera, name=None):
-        from kur1ous.dcc._layout import canonical_matrix_to_scene
-
         hou = _require_hou()
-        unit = self.metres_per_unit()
         node = hou.node("/obj").createNode("cam", name or camera.name or "kur1ous_camera")
         node.parm("focal").set(float(camera.focal_length))
         # Probed on 22.0.429: the aperture default is 41.4214 with a 50 mm focal, which is a
         # ~45 degree view. Inches would make that 169 degrees, so this parm is millimetres and
         # the film back goes in unconverted.
         node.parm("aperture").set(float(camera.sensor_width))
-        node.parm("near").set(float(camera.near_clip) / unit)
-        node.parm("far").set(float(camera.far_clip) / unit)
+        node.parm("near").set(self.clip_to_scene(camera.near_clip))
+        node.parm("far").set(self.clip_to_scene(camera.far_clip))
         projection = node.parm("projection")
         if projection is not None:
             # A `cam` has `projection`, not `ortho`: 0 perspective, 1 orthographic.
             projection.set(1 if str(camera.kind).lower().startswith("ortho") else 0)
-        node.setParmTransform(
-            hou.Matrix4(canonical_matrix_to_scene(camera.transform, "Y", unit, row_vector=True))
-        )
+        node.setParmTransform(hou.Matrix4(self.camera_scene_transform(camera)))
         return node
 
     def read_camera(self, node):
         from kur1ous.camera import Camera
-        from kur1ous.dcc._layout import scene_matrix_to_canonical
 
-        unit = self.metres_per_unit()
         projection = node.parm("projection")
         camera = Camera(
             name=node.name(),
@@ -1131,10 +1124,14 @@ class HoudiniPlugin(DccPlugin):
             ),
             focal_length=float(node.parm("focal").eval()),
             sensor_width=float(node.parm("aperture").eval()),
-            near_clip=float(node.parm("near").eval()) * unit,
-            far_clip=float(node.parm("far").eval()) * unit,
+            near_clip=self.clip_from_scene(node.parm("near").eval()),
+            far_clip=self.clip_from_scene(node.parm("far").eval()),
         )
-        camera.transform = scene_matrix_to_canonical(_world_matrix(node), "Y", unit)
+        # Asymmetric on purpose, and it was before this refactor too: `setParmTransform` above
+        # writes a row-vector matrix, while `worldTransform` reads back the other convention.
+        camera.transform = self.camera_canonical_transform(
+            _world_matrix(node), row_vector=False
+        )
         return camera
 
     def scene_targets(self, selection=None):

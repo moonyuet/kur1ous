@@ -632,21 +632,18 @@ class BlenderPlugin(DccPlugin):
     def create_camera(self, camera, name=None):
         from mathutils import Matrix
 
-        from kur1ous.dcc._layout import canonical_matrix_to_scene
-
         bpy = _require_bpy()
         label = name or camera.name or "kur1ous_camera"
         data = bpy.data.cameras.new(label)
         node = bpy.data.objects.new(label, data)
         bpy.context.scene.collection.objects.link(node)
-        unit = self.metres_per_unit()
         # Blender is millimetres for both, and its clips are in scene units.
         data.lens = float(camera.focal_length)
         data.sensor_width = float(camera.sensor_width)
-        data.clip_start = float(camera.near_clip) / unit
-        data.clip_end = float(camera.far_clip) / unit
+        data.clip_start = self.clip_to_scene(camera.near_clip)
+        data.clip_end = self.clip_to_scene(camera.far_clip)
         data.type = "ORTHO" if str(camera.kind).lower().startswith("ortho") else "PERSP"
-        flat = canonical_matrix_to_scene(camera.transform, "Z", unit)
+        flat = self.camera_scene_transform(camera)
         node.matrix_basis = Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
         # matrix_world is derived, so it lags until the depsgraph runs; anything reading it
         # back before that sees the previous value.
@@ -657,24 +654,22 @@ class BlenderPlugin(DccPlugin):
 
     def read_camera(self, node):
         from kur1ous.camera import Camera
-        from kur1ous.dcc._layout import scene_matrix_to_canonical
 
         bpy = _require_bpy()
         view_layer = getattr(bpy.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()
         data = node.data
-        unit = self.metres_per_unit()
         camera = Camera(
             name=node.name,
             kind="orthographic" if data.type == "ORTHO" else "perspective",
             focal_length=float(data.lens),
             sensor_width=float(data.sensor_width),
-            near_clip=float(data.clip_start) * unit,
-            far_clip=float(data.clip_end) * unit,
+            near_clip=self.clip_from_scene(data.clip_start),
+            far_clip=self.clip_from_scene(data.clip_end),
         )
-        camera.transform = scene_matrix_to_canonical(
-            [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)], "Z", unit
+        camera.transform = self.camera_canonical_transform(
+            [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)]
         )
         return camera
 
