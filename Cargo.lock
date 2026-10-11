@@ -241,6 +241,7 @@ name = "kur1ous-py"
 version = "0.1.0"
 dependencies = [
  "kur1ous-animation",
+ "kur1ous-blend",
  "kur1ous-camera",
  "kur1ous-diff",
  "kur1ous-geometry",

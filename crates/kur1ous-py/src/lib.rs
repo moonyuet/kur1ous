@@ -13,6 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 use kur1ous_animation::Clip;
+use kur1ous_blend::BlendSet;
 use kur1ous_camera::CameraRig;
 use kur1ous_material::Material;
 use kur1ous_rig::Rig;
@@ -83,6 +84,7 @@ member_functions!(Layout, encode_layout, decode_layout, ".krsly");
 member_functions!(Material, encode_material, decode_material, ".krsmt");
 member_functions!(Rig, encode_rig, decode_rig, ".krsr");
 member_functions!(Clip, encode_animation, decode_animation, ".krsa");
+member_functions!(BlendSet, encode_blend, decode_blend, ".krsb");
 
 /// The content address of a container's first record, as hex.
 ///
@@ -364,6 +366,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_rig, m)?)?;
     m.add_function(wrap_pyfunction!(encode_animation, m)?)?;
     m.add_function(wrap_pyfunction!(decode_animation, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_blend, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_blend, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
