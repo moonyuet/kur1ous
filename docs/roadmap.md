@@ -57,7 +57,16 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    stays an address rather than vanishing. What remains here is cosmetic: the committed
    fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
    needs a real image file to hash; the mechanism is tested with a generated PNG instead.
-3. **A payload producer on the way out — half done 2026-10-11.** The shared half landed:
+3. **A payload producer on the way out — the shared side and Houdini done 2026-10-11; three hosts owed.**
+   `DccPlugin.export_look(path)` is the export-side entry point: it writes the look, a
+   `.krsmt` per material to `<look>_materials/`, and returns the store, so a look captured in
+   one host can be applied in another with no hand-written map. **Houdini implements
+   `scene_materials`**, reading `/mat` back through the same profile table that writes it —
+   channels from their parms (a colour from three, a scalar from one), a texture from the
+   texture parm, and the profile name as the payload's `shader` hint, which is what item 4
+   reads. `tests/dcc/houdini_look_export.py` checks the pair against each other rather than a
+   fixture: a Principled and a MaterialX node are captured and both their channels and profile
+   names come back, with the look resolving against a fresh store.
    `MaterialStore.write_look(path, bindings, textures=…)` takes `(slot, material)` pairs, writes
    a `.krsmt` per material beside the look, turns captured texture *paths* into addresses, and
    writes a `.krsz` whose bindings carry those addresses. `tests/test_material_store.py` proves a
