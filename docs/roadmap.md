@@ -57,7 +57,7 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    stays an address rather than vanishing. What remains here is cosmetic: the committed
    fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
    needs a real image file to hash; the mechanism is tested with a generated PNG instead.
-3. **A payload producer on the way out — shared side and Houdini, Blender and Maya done 2026-10-11; 3ds Max owed.**
+3. ~~**A payload producer on the way out.**~~ **Done 2026-10-11 in all four hosts.**
    **Maya** implements `scene_materials` too: the slot is the shader's name (what the write
    side names it), the hint is its node type — which `_MAYA_SHADERS` maps back on the way in
    — values come from the attributes `_MAYA_CHANNELS` names, and a texture is read from the

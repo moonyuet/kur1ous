@@ -920,12 +920,82 @@ class MaxPlugin(DccPlugin):
         )
         return camera
 
+    def scene_materials(self, selection=None):
+        """Read the scene's materials back out: `(slot, Material)` pairs.
+
+        The reverse of `_apply_material_def`. A 3ds Max material is a flat property set rather
+        than a node graph, so a channel is whichever property `_MAX_CHANNELS` finds on this
+        material and a texture is whichever `_MAX_TEXTURE_PROPS` name holds a map. `sceneMaterials`
+        is the scene's own library, so a material nothing in the scene uses is out of scope by
+        definition — unlike Houdini's `/mat` or Blender's data blocks, Max has no separate place
+        an unused material would live.
+        """
+        rt = _require_pymxs()
+        from kur1ous.material import Material
+
+        library = getattr(rt, "sceneMaterials", None)
+        if library is None:
+            library = getattr(rt, "meditMaterials", None)
+        if library is None:
+            return []
+
+        captured = []
+        for material in sorted(library, key=lambda item: str(item.name)):
+            values = {}
+            textures = {}
+            for channel, properties in _MAX_CHANNELS.items():
+                # A map wins, as it does on the other hosts: the map property is the stronger
+                # statement about what drives the channel.
+                for prop in _MAX_TEXTURE_PROPS.get(channel, ()):
+                    try:
+                        mapping = getattr(material, prop)
+                    except Exception:
+                        continue
+                    if not mapping:
+                        continue
+                    path = _map_filename(mapping)
+                    if path:
+                        textures[channel] = path
+                        break
+                if channel in textures:
+                    continue
+                for prop in properties:
+                    try:
+                        stored = getattr(material, prop)
+                    except Exception:
+                        continue
+                    value = _property_value(stored)
+                    if value is not None:
+                        values[channel] = value
+                        break
+
+            name = str(material.name)
+            captured.append(
+                (
+                    name,
+                    Material(
+                        name=name,
+                        # Max has no named profile to select, so this is informational — and the
+                        # hint rule says a host without a matching profile notes it and carries on.
+                        shader=str(rt.classOf(material)),
+                        values=values,
+                        textures=textures,
+                    ),
+                )
+            )
+        return captured
+
     def scene_targets(self, selection=None):
         rt = _require_pymxs()
         return [
             (_node_name(node), _material_slots(rt, node))
             for node in _collect_geometry_nodes(rt, selection)
         ]
+
+
+def export_look(path, selection=None, name=None, texture_directory=None):
+    """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
+    return _PLUGIN.export_look(path, selection, name, texture_directory)
 
 
 #: The plugin the module-level functions delegate to.
@@ -951,6 +1021,39 @@ def _render_aperture_mm(rt):
     except Exception:
         return 36.0
     return value if value > 0.0 else 36.0
+
+
+def _map_filename(mapping):
+    """A texture map's file path, wherever this Max build keeps it."""
+    for candidate in (mapping, getattr(mapping, "bitmap", None)):
+        if not candidate:
+            continue
+        for attribute in ("filename", "fileName", "file_name"):
+            try:
+                value = getattr(candidate, attribute)
+            except Exception:
+                continue
+            if value:
+                return str(value)
+    return ""
+
+
+def _property_value(stored):
+    """A Max property as a canonical channel value, or None when it is neither.
+
+    Max stores colours on a 0..255 scale, so a triple with a component over 1.0 is divided down
+    rather than handed over as if it were linear — the same normalisation the write side makes
+    when it checks what a property kept.
+    """
+    for attributes in (("r", "g", "b"), ("x", "y", "z")):
+        if all(hasattr(stored, name) for name in attributes):
+            components = [float(getattr(stored, name)) for name in attributes]
+            if max(components) > 1.0:
+                components = [value / 255.0 for value in components]
+            return components
+    if isinstance(stored, (int, float)) and not isinstance(stored, bool):
+        return float(stored)
+    return None
 
 
 _PLUGIN = MaxPlugin()
