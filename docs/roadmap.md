@@ -82,10 +82,6 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    a `.krsmt` per material beside the look, turns captured texture *paths* into addresses, and
    writes a `.krsz` whose bindings carry those addresses. `tests/test_material_store.py` proves a
    fresh store over that directory answers every binding and resolves a texture back to a path.
-   **Still owed:** the per-host *readers* that produce those pairs from a scene — one
-   `scene_materials(selection)` per DCC, the reverse of `_apply_material_def`, reading channel
-   values and texture paths back out of Maya, Blender, 3ds Max and Houdini materials. That is
-   the last material item and the largest single piece of it.
 4. ~~**Make `shader` mean something.**~~ **Done 2026-10-11.** The hint selects the host
    profile: `profile_for_material` uses it when the host has that profile, and otherwise falls
    back to the default **with a note**, because quietly ignoring what an artist asked for is
