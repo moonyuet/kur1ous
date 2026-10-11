@@ -84,9 +84,16 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
 ### Camera — format done, integration next
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
 in place and tested. Outstanding:
-1. **DCC import/export** in the four DCCs: create/read a camera and set focal length, film
-   back, clip range and placement. Real conversion table needed — Maya's film aperture is in
-   **inches**, Blender's sensor in mm, Max drives **FOV**, Houdini uses focal + aperture.
+1. **DCC import/export — Maya, Blender and Houdini done 2026-10-11; 3ds Max owed.** The
+   contract is `iter_cameras`/`create_camera`/`read_camera` plus shared `import_camera` and
+   `export_camera`, non-abstract so an unported host raises a named `NotImplementedError`
+   instead of breaking. Conversion table, as probed rather than assumed: Maya's film aperture is
+   in **inches** and its clips in internal centimetres; Blender is millimetres for lens and
+   sensor with clips in scene units; **Houdini's `aperture` is millimetres, not inches** — its
+   41.4214 default with a 50 mm focal is a ~45 degree view, where inches would make it 169 — and
+   it carries `projection`, not `ortho`. Blender's `matrix_world` is stale until the depsgraph
+   runs, so reading it back needs a `view_layer.update()` first. Max is the one left: it drives
+   **FOV**, which `dcc/camera.py` already converts and tests.
 2. ~~**Field review.**~~ **Decided 2026-10-11:** the v0.1 set stands, and sensor height,
    lens shift, shutter, focus distance and anamorphic squeeze are a deliberate v0.2 addition,
    recorded in `docs/krscam_spec.md` so the four hosts' conversions are written against a fixed

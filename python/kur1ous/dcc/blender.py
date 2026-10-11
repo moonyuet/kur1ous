@@ -624,11 +624,75 @@ class BlenderPlugin(DccPlugin):
         node.rotation_quaternion = rotation
         node.scale = scale
 
+    def iter_cameras(self, selection=None):
+        bpy = _require_bpy()
+        candidates = list(selection) if selection else list(bpy.context.selected_objects)
+        return [obj for obj in candidates if obj.type == "CAMERA"]
+
+    def create_camera(self, camera, name=None):
+        from mathutils import Matrix
+
+        from kur1ous.dcc._layout import canonical_matrix_to_scene
+
+        bpy = _require_bpy()
+        label = name or camera.name or "kur1ous_camera"
+        data = bpy.data.cameras.new(label)
+        node = bpy.data.objects.new(label, data)
+        bpy.context.scene.collection.objects.link(node)
+        unit = self.metres_per_unit()
+        # Blender is millimetres for both, and its clips are in scene units.
+        data.lens = float(camera.focal_length)
+        data.sensor_width = float(camera.sensor_width)
+        data.clip_start = float(camera.near_clip) / unit
+        data.clip_end = float(camera.far_clip) / unit
+        data.type = "ORTHO" if str(camera.kind).lower().startswith("ortho") else "PERSP"
+        flat = canonical_matrix_to_scene(camera.transform, "Z", unit)
+        node.matrix_basis = Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
+        # matrix_world is derived, so it lags until the depsgraph runs; anything reading it
+        # back before that sees the previous value.
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        return node
+
+    def read_camera(self, node):
+        from kur1ous.camera import Camera
+        from kur1ous.dcc._layout import scene_matrix_to_canonical
+
+        bpy = _require_bpy()
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        data = node.data
+        unit = self.metres_per_unit()
+        camera = Camera(
+            name=node.name,
+            kind="orthographic" if data.type == "ORTHO" else "perspective",
+            focal_length=float(data.lens),
+            sensor_width=float(data.sensor_width),
+            near_clip=float(data.clip_start) * unit,
+            far_clip=float(data.clip_end) * unit,
+        )
+        camera.transform = scene_matrix_to_canonical(
+            [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)], "Z", unit
+        )
+        return camera
+
     def scene_targets(self, selection=None):
         return [
             (mesh.name, [slot.name for slot in mesh.material_slots])
             for mesh in self.iter_meshes(selection)
         ]
+
+
+def import_camera(path):
+    """Create every camera a `.krscam` describes — see `DccPlugin.import_camera`."""
+    return _PLUGIN.import_camera(path)
+
+
+def export_camera(path, selection=None, name=None):
+    """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
+    return _PLUGIN.export_camera(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.

@@ -1020,6 +1020,58 @@ class HoudiniPlugin(DccPlugin):
     def set_local_transform(self, node, matrix, parent=None):
         node.setParmTransform(_require_hou().Matrix4(matrix))
 
+    def iter_cameras(self, selection=None):
+        hou = _require_hou()
+        nodes = list(selection) if selection else (hou.selectedNodes() or [])
+        cameras = []
+        for node in nodes:
+            if node.type().name() == "cam":
+                cameras.append(node)
+        return cameras
+
+    def create_camera(self, camera, name=None):
+        from kur1ous.dcc._layout import canonical_matrix_to_scene
+
+        hou = _require_hou()
+        unit = self.metres_per_unit()
+        node = hou.node("/obj").createNode("cam", name or camera.name or "kur1ous_camera")
+        node.parm("focal").set(float(camera.focal_length))
+        # Probed on 22.0.429: the aperture default is 41.4214 with a 50 mm focal, which is a
+        # ~45 degree view. Inches would make that 169 degrees, so this parm is millimetres and
+        # the film back goes in unconverted.
+        node.parm("aperture").set(float(camera.sensor_width))
+        node.parm("near").set(float(camera.near_clip) / unit)
+        node.parm("far").set(float(camera.far_clip) / unit)
+        projection = node.parm("projection")
+        if projection is not None:
+            # A `cam` has `projection`, not `ortho`: 0 perspective, 1 orthographic.
+            projection.set(1 if str(camera.kind).lower().startswith("ortho") else 0)
+        node.setParmTransform(
+            hou.Matrix4(canonical_matrix_to_scene(camera.transform, "Y", unit, row_vector=True))
+        )
+        return node
+
+    def read_camera(self, node):
+        from kur1ous.camera import Camera
+        from kur1ous.dcc._layout import scene_matrix_to_canonical
+
+        unit = self.metres_per_unit()
+        projection = node.parm("projection")
+        camera = Camera(
+            name=node.name(),
+            kind=(
+                "orthographic"
+                if projection is not None and round(projection.eval()) == 1
+                else "perspective"
+            ),
+            focal_length=float(node.parm("focal").eval()),
+            sensor_width=float(node.parm("aperture").eval()),
+            near_clip=float(node.parm("near").eval()) * unit,
+            far_clip=float(node.parm("far").eval()) * unit,
+        )
+        camera.transform = scene_matrix_to_canonical(_world_matrix(node), "Y", unit)
+        return camera
+
     def scene_targets(self, selection=None):
         hou = _require_hou()
         targets = []
@@ -1027,6 +1079,16 @@ class HoudiniPlugin(DccPlugin):
             names, _slots = _material_slot_map(_material_paths(hou, geo, obj))
             targets.append((sop.name(), names))
         return targets
+
+
+def import_camera(path):
+    """Create every camera a `.krscam` describes — see `DccPlugin.import_camera`."""
+    return _PLUGIN.import_camera(path)
+
+
+def export_camera(path, selection=None, name=None):
+    """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
+    return _PLUGIN.export_camera(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.
