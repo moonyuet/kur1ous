@@ -327,6 +327,30 @@ class DccPlugin(ABC):
         """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
         raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
 
+    def camera_scene_transform(self, camera):
+        """A camera's canonical placement in this host's axes and units.
+
+        Every host was repeating this expression with its own three arguments. What each host
+        still owns is its parm names — the part that genuinely differs — not the conversion.
+        """
+        return canonical_matrix_to_scene(
+            camera.transform, self.up_axis, self.metres_per_unit(), self.row_vector
+        )
+
+    def camera_canonical_transform(self, flat):
+        """A host placement, back in canonical space."""
+        return scene_matrix_to_canonical(
+            flat, self.up_axis, self.metres_per_unit(), self.row_vector
+        )
+
+    def clip_to_scene(self, metres):
+        """Canonical metres as this host's scene units."""
+        return float(metres) / self.metres_per_unit()
+
+    def clip_from_scene(self, value):
+        """This host's scene units back to canonical metres."""
+        return float(value) * self.metres_per_unit()
+
     def scene_materials(self, selection=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 

@@ -751,43 +751,37 @@ class MayaPlugin(DccPlugin):
         return shapes
 
     def create_camera(self, camera, name=None):
-        from kur1ous.dcc._layout import canonical_matrix_to_scene
         from kur1ous.dcc.camera import mm_to_inches
 
         cmds = _require_cmds()
-        unit = _INTERNAL_METERS_PER_UNIT
         transform, shape = cmds.camera(name=name or camera.name or "kur1ous_camera")[:2]
         cmds.setAttr(shape + ".focalLength", float(camera.focal_length))
-        # Maya states a film back in inches and clips in its internal centimetres.
+        # Maya states a film back in inches; its clips are metres-to-scene-units like every
+        # other host's, so that conversion is the plugin's.
         cmds.setAttr(shape + ".horizontalFilmAperture", mm_to_inches(float(camera.sensor_width)))
-        cmds.setAttr(shape + ".nearClipPlane", float(camera.near_clip) / unit)
-        cmds.setAttr(shape + ".farClipPlane", float(camera.far_clip) / unit)
+        cmds.setAttr(shape + ".nearClipPlane", self.clip_to_scene(camera.near_clip))
+        cmds.setAttr(shape + ".farClipPlane", self.clip_to_scene(camera.far_clip))
         if str(camera.kind).lower().startswith("ortho"):
             cmds.setAttr(shape + ".orthographic", 1)
-        cmds.xform(
-            transform,
-            matrix=canonical_matrix_to_scene(camera.transform, "Y", unit, row_vector=True),
-        )
+        cmds.xform(transform, matrix=self.camera_scene_transform(camera))
         return transform
 
     def read_camera(self, node):
         from kur1ous.camera import Camera
-        from kur1ous.dcc._layout import scene_matrix_to_canonical
         from kur1ous.dcc.camera import inches_to_mm
 
         cmds = _require_cmds()
-        unit = _INTERNAL_METERS_PER_UNIT
         transform = (cmds.listRelatives(node, parent=True) or [node])[0]
         camera = Camera(
             name=_layout_name(transform),
             kind="orthographic" if cmds.getAttr(node + ".orthographic") else "perspective",
             focal_length=float(cmds.getAttr(node + ".focalLength")),
             sensor_width=inches_to_mm(float(cmds.getAttr(node + ".horizontalFilmAperture"))),
-            near_clip=float(cmds.getAttr(node + ".nearClipPlane")) * unit,
-            far_clip=float(cmds.getAttr(node + ".farClipPlane")) * unit,
+            near_clip=self.clip_from_scene(cmds.getAttr(node + ".nearClipPlane")),
+            far_clip=self.clip_from_scene(cmds.getAttr(node + ".farClipPlane")),
         )
-        camera.transform = scene_matrix_to_canonical(
-            cmds.xform(transform, query=True, matrix=True), "Y", unit, row_vector=True
+        camera.transform = self.camera_canonical_transform(
+            cmds.xform(transform, query=True, matrix=True)
         )
         return camera
 
