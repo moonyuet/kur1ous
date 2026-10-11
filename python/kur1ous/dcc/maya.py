@@ -791,6 +791,72 @@ class MayaPlugin(DccPlugin):
         )
         return camera
 
+    def scene_materials(self, selection=None):
+        """Read the scene's materials back out: `(slot, Material)` pairs.
+
+        The reverse of `_apply_material_def`. A Maya material is a shader node driving a shading
+        group, so the slot is the shader's name (which is what the write side names it), the hint
+        is its node type — which `_MAYA_SHADERS` maps back on the way in — and values come from
+        the attributes `_MAYA_CHANNELS` names. A texture is read from the attribute's *source*
+        rather than its value, because a driven attribute holds no number worth reading, and a
+        `file` node is the only thing that counts as one.
+        """
+        cmds = _require_cmds()
+        from kur1ous.material import Material
+
+        captured = []
+        for engine in sorted(cmds.ls(type="shadingEngine") or []):
+            shaders = [
+                node
+                for node in cmds.listConnections(f"{engine}.surfaceShader", source=True) or []
+                if cmds.attributeQuery("outColor", node=node, exists=True)
+            ]
+            if not shaders:
+                continue
+            shader = shaders[0]
+
+            values = {}
+            textures = {}
+            for channel, attribute in _MAYA_CHANNELS.items():
+                if not cmds.attributeQuery(attribute, node=shader, exists=True):
+                    continue
+                sources = (
+                    cmds.listConnections(
+                        f"{shader}.{attribute}", source=True, destination=False
+                    )
+                    or []
+                )
+                file_node = next(
+                    (node for node in sources if cmds.nodeType(node) == "file"), None
+                )
+                if file_node is not None:
+                    path = cmds.getAttr(file_node + ".fileTextureName")
+                    if path:
+                        textures[channel] = str(path)
+                        continue
+                try:
+                    raw = cmds.getAttr(f"{shader}.{attribute}")
+                except Exception:  # pragma: no cover - unreadable attribute
+                    continue
+                if isinstance(raw, list):
+                    values[channel] = [float(component) for component in raw[0]]
+                else:
+                    values[channel] = float(raw)
+
+            name = _layout_name(shader)
+            captured.append(
+                (
+                    name,
+                    Material(
+                        name=name,
+                        shader=cmds.nodeType(shader),
+                        values=values,
+                        textures=textures,
+                    ),
+                )
+            )
+        return captured
+
     def scene_targets(self, selection=None):
         cmds = _require_cmds()
         api = _require_api()
@@ -811,6 +877,11 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def export_look(path, selection=None, name=None, texture_directory=None):
+    """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
+    return _PLUGIN.export_look(path, selection, name, texture_directory)
 
 
 #: The plugin the module-level functions delegate to.

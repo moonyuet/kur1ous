@@ -57,7 +57,14 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    stays an address rather than vanishing. What remains here is cosmetic: the committed
    fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
    needs a real image file to hash; the mechanism is tested with a generated PNG instead.
-3. **A payload producer on the way out — the shared side, Houdini and Blender done 2026-10-11; Maya and 3ds Max owed.**
+3. **A payload producer on the way out — shared side and Houdini, Blender and Maya done 2026-10-11; 3ds Max owed.**
+   **Maya** implements `scene_materials` too: the slot is the shader's name (what the write
+   side names it), the hint is its node type — which `_MAYA_SHADERS` maps back on the way in
+   — values come from the attributes `_MAYA_CHANNELS` names, and a texture is read from the
+   attribute's *source* `file` node rather than its value, because a driven attribute holds no
+   number worth reading. `tests/dcc/maya_look_export.py` builds its scene with the real writer
+   (`_apply_material_def`), so the reader is checked against the material the write path
+   actually produces.
    **Blender** implements `scene_materials` too: a channel is a Principled BSDF input
    socket's default, a texture is the Image Texture node wired into it, and a material with no
    Principled node is skipped rather than guessed at. `tests/dcc/blender_look_export.py` checks
