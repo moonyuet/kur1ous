@@ -158,6 +158,48 @@ the joint list.
   re-authoring that code.
 - `.krsa` and `.krsb` have formats, bindings, Python APIs and fixtures but no host capture or apply.
 
+### Animation — the format is done, the hosts are not
+
+`test_animation.py` covers the member, kind `0x0A`, the binding, the Python API and `Clip::sample`.
+There is **no host code at all**: a search of every `dcc/*.py` for `Clip`, `krsa` or `animation`
+returns only camera clip-plane matches, so nothing captures and nothing applies.
+
+**The decision that blocks capture**, and it belongs to the whole family rather than one host:
+
+- **fps** — canonical time is seconds, so frames are seconds x fps. Recorded at the scene's rate, or
+  at a rate the caller names, and what happens to a scene whose rate differs.
+- **range** — the scene's playback range, or an explicit span. An explicit span is reproducible
+  across hosts; the scene's range means two hosts can record different clips from the same rig.
+- **sampling** — one key per frame, or the keyed frames only. Per frame is unambiguous and larger;
+  keyed frames preserve the artist's timing and need each host's curve evaluator to agree.
+
+**Apply first, capture second.** Applying is mechanical: read the clip, walk `Rig.order()`, and set
+each joint through the same `set_local_transform` route the rig already uses — with the sample taken
+at each key's time. Capturing needs the decision above, and a host's curve data before it can be
+sampled.
+
+**Outstanding, named rather than omitted:** `bezier` is carried in the format and sampled linearly,
+so a host's tangent handles are lost on the way out. Either accept that in writing or implement
+per-host tangent capture.
+
+**The suite** should look like the others: key a joint in each host, export, compare sampled poses
+across hosts, with a sentinel — because this family has now seen a host exit 0 with a traceback and
+no result.
+
+### The cross-host skin difference, as it stands
+
+Three hosts pass and emit comparable canonical numbers. Blender's posed positions differ from Maya's
+by ~2.30 m and from Max's by ~3.00 m, with rest positions agreeing exactly. The comparison sorts
+corners, so an identical set compares identically — which means these are two different faults:
+
+- **Maya vs Blender (2.30 m)** — a rotation-convention difference: rest sets match, so the pose is
+  applied differently.
+- **Blender vs Max (3.00 m, suspiciously exact)** — Max's posed corner *set* differs, which sorting
+  cannot explain away.
+
+The next run should print, per host, the rest set and the **canonical posed local transform of the
+spine**. If the poses match and the vertices still differ, the fault is in the bind rather than the
+pose — and that is a different fix.
 ### Rules this arc produced
 
 - **Read the region before patching it.** Every failed patch had an anchor from memory; every
@@ -291,7 +333,7 @@ To do:
 - **Canonical time is only half-decided**: the format stores seconds, but nothing yet records fps
   or a frame range, so a baked clip cannot say what its samples were taken at. That is the next
   decision here, and it matters most for caches.
-- **Blend shapes** need their deltas before their animation means anything: `.krsb` (proposed
+- **Blend shapes** need their deltas before their animation means anything: `.krsb` (done
   `0x0E`) for a named set of per-vertex deltas. The clip format already has somewhere to point.
 - **Object/transform animation** — time-varying `.krsly` transforms. The same member covers it,
   since a layout node's name is as good a target as a joint's.
