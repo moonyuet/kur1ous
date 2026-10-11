@@ -726,13 +726,17 @@ class BlenderPlugin(DccPlugin):
                 local = bone.matrix_local
                 if parent is not None:
                     local = parent.matrix_local.inverted() @ local
+                flat = [local[i][j] for i in range(4) for j in range(4)]
+                # Blender bone axes run along their own Y, so every `matrix_local` carries the
+                # Z-up to Y-up rotation. A child's parent-relative product cancels it and is
+                # canonical already; a root has nothing to cancel it, so its armature-space
+                # matrix still has to be converted. Getting this wrong is invisible for joints
+                # that differ only along an axis the conversion leaves alone.
                 joints.append(
                     Joint(
                         name=bone.name,
                         parent=parent.name if parent is not None else None,
-                        transform=self.rig_canonical_transform(
-                            [local[i][j] for i in range(4) for j in range(4)]
-                        ),
+                        transform=flat if parent is not None else self.rig_canonical_transform(flat),
                     )
                 )
         return Rig(name or "rig", joints)
