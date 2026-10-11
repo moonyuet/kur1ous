@@ -113,6 +113,64 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    to `reflect` with a note, MaterialX reports it as unexpressible — documented per profile
    rather than dropped. *Overwriting*: Houdini takes `reuse_existing`, and `False` builds beside
    the artist's material (`skin_2`) instead of replacing it — the half of this that is still owed
+### Skinning — done in all four hosts, with an acceptance test
+
+**Capture and apply.** Each host keys weights off joint **names in vertex order**, which is what the
+`.krsgeo` section carries, and every route was found by probe rather than assumed: Maya's
+`skinCluster.weightList`, Blender's vertex groups, Houdini's `boneCapture` point attribute (pairs of
+`(index, weight)`, the index referring to the skeleton's point order), and 3ds Max's
+`skinOps.getVertexWeight` / `setVertexWeights`.
+
+**Max is the sharpest example of why.** `rt.Bone()` produces an object `addBone` reports success for
+and binds nothing — `getNumberBones` stays 0 — while `BoneSys.createBone` returns a `BoneGeometry`
+that binds first try. `create_joint` makes a `BoneGeometry` now, and `iter_skeletons` and
+`read_skeleton` both had to learn that a `BoneGeometry` is not an `rt.Bone`: the first found no
+skeletons, the second returned every joint parentless, and a parentless joint reads as its *world*
+transform.
+
+**The acceptance test** — `tests/dcc/skin_deform.py` — passes in Maya, Blender and 3ds Max. It binds
+the same payload in each host, poses the spine, and compares canonical-space vertex positions. It
+found three real bugs in Blender, every one invisible to the format tests because each round-tripped
+perfectly *inside* Blender: the joint list came back weight-sorted, each vertex's influences came
+back weight-sorted, and non-zero influences were packed into the first slots instead of aligned to
+the joint list.
+
+**Designs that paid off**
+
+- **The unit factor is derived, not tabulated.** Each host reports where it put the fixture's hip,
+  and 100 (Maya, centimetres) against 1 (Blender, metres) falls out of that. A table of per-host
+  numbers is what put a 1 cm mesh beside a 95 cm skeleton.
+- **Positions are compared sorted.** Three hosts' primitives order their vertices differently, so an
+  index-by-index comparison was measuring `polyCube` against `primitive_cube_add` — it reported
+  2.2276 m for two hosts whose rest positions were identical.
+- **A sentinel, because hosts swallow failures.** Blender exited **0 with a traceback and no
+  result**, printing the checks it reached as `[ok]`. The test prints `SKIN-DEFORM-OK`, fails on its
+  own exception, and fails when no checks ran at all — it passed vacuously once by asking the module
+  for a method only the plugin has.
+- **The rectangular payload forces padding in every host.** Blender, Houdini and Max each needed it,
+  in three different ways.
+
+**Outstanding**
+
+- Blender's posed positions still differ from Maya's by ~2.30 m and from Max's by ~3.00 m. Rest
+  positions agree exactly, so this is a rotation-convention detail rather than plumbing.
+- Houdini's pose is an honest skip: its joints are a Python SOP's code, so posing means
+  re-authoring that code.
+- `.krsa` and `.krsb` have formats, bindings, Python APIs and fixtures but no host capture or apply.
+
+### Rules this arc produced
+
+- **Read the region before patching it.** Every failed patch had an anchor from memory; every
+  successful one had a verified anchor — or used the split of content in a here-string plus a small
+  script that finds real anchors and validates the result. The fixtures list took three attempts
+  until it was read, and then one.
+- **Never filter host output.** A `Select-String 'PROBE|Error|Traceback'` misses
+  `hou.OperationFailed`, misses `Exceeded the vertex weight list count`, and misses a bare
+  `AttributeError`. Both errors that unblocked Max — `getBoneName wanted 3, got 2` and
+  `Exceeded the vertex weight list count` — contain no word "Error" at all.
+- **Probe the comparison, not the printout.** `rt.classOf` prints as `Bone` while being a wrapper;
+  `isKindOf(node, rt.Bone)` is false for a bone that binds. Three separate bugs came from asking for
+  a name instead of asking what something does.
    is the same flag in Maya, written up under *Later to-do* below. *Store writes*: a store and `import_look` touch only the slots a look names; a
    material for an unmentioned slot is left alone, which the unbound-slot checks already assert.
 
