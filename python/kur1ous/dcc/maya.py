@@ -844,7 +844,13 @@ class MayaPlugin(DccPlugin):
             for frame in sorted(set(cmds.keyframe(node, query=True, timeChange=True) or [])):
                 time = float(frame) / fps
                 for axis, channel in zip("XYZ", ("x", "y", "z")):
-                    value = cmds.getAttr("{}.translate{}".format(node, axis), time=frame)
+                    # Back through the same conversion the apply side uses: a joint is placed from
+                    # canonical metres, so reading its centimetres as canonical inflates a round
+                    # trip by a hundred. Rotations need none of this - a quaternion is unitless,
+                    # which is why only translation failed.
+                    value = self.clip_from_scene(
+                        cmds.getAttr("{}.translate{}".format(node, axis), time=frame)
+                    )
                     channels.setdefault((target, "translations." + channel), []).append((time, value))
                 euler = [cmds.getAttr("{}.rotate{}".format(node, axis), time=frame) for axis in "XYZ"]
                 quaternion = quaternion_from_euler(*[math.radians(value) for value in euler])

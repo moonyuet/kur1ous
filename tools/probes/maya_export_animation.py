@@ -30,8 +30,9 @@ print("PROBE translations.y keys:", [(round(k.time, 3), round(k.value, 2)) for k
 assert clip.fps == 24.0, clip.fps
 assert (clip.start, clip.end) == (0.0, 1.0), (clip.start, clip.end)
 assert [round(k.time, 3) for k in track.keys] == [0.0, 0.5, 1.0], track.keys
-# Maya is centimetres: 0.5 m and 1.0 m are 50 and 100.
-assert [round(k.value, 2) for k in track.keys] == [0.0, 50.0, 100.0], track.keys
+# Canonical metres: the scene holds 50 and 100 centimetres, and the export converts back through
+# the same conversion the apply side uses, so the clip is comparable with any other host's.
+assert [round(k.value, 2) for k in track.keys] == [0.0, 0.5, 1.0], track.keys
 assert clip.track("hip", "rotations.qw") is not None, "the rotation channels were not written"
 reloaded = type(clip).load(path)
 print("PROBE reloaded targets:", sorted(reloaded.targets()))
