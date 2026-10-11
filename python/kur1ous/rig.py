@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from . import _ensure_native
 from ._json import payload
 from .layout import IDENTITY
+from ._member import MemberFile
 
 
 @dataclass
@@ -44,7 +45,12 @@ class Joint:
 
 
 @dataclass
-class Rig:
+class Rig(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.rig` pair from the compiled extension."""
+        return native.encode_rig, native.decode_rig
+
     """A skeleton: an ordered list of joints."""
 
     name: str
@@ -97,22 +103,6 @@ class Rig:
             visit(joint)
         return ordered
 
-    def encode(self) -> bytes:
-        """Encode into a `.krsr` container (bytes)."""
-        return _ensure_native().encode_rig(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this rig to a `.krsr` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Rig":
-        """Decode a `.krsr` container into a :class:`Rig`."""
-        return cls.from_dict(json.loads(_ensure_native().decode_rig(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Rig":
-        """Read a `.krsr` file into a :class:`Rig`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

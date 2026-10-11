@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 _EMPTY_HASH = b"\x00" * 32
 
@@ -30,7 +31,12 @@ class MaterialBinding:
 
 
 @dataclass
-class Look:
+class Look(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.look` pair from the compiled extension."""
+        return native.encode_look, native.decode_look
+
     """Materials and textures bound into a model's material slots."""
 
     name: str
@@ -72,24 +78,6 @@ class Look:
             )
         return cls(name=data["name"], bindings=bindings)
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsz`` container (bytes)."""
-        native = _ensure_native()
-        return native.encode_look(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this look to a ``.krsz`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Look":
-        """Decode a ``.krsz`` container into a :class:`Look`."""
-        native = _ensure_native()
-        return cls.from_dict(json.loads(native.decode_look(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Look":
-        """Read a ``.krsz`` file into a :class:`Look`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

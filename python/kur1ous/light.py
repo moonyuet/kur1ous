@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 
 @dataclass
@@ -23,7 +24,12 @@ class Light:
 
 
 @dataclass
-class LightRig:
+class LightRig(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.light` pair from the compiled extension."""
+        return native.encode_light, native.decode_light
+
     """A provisional light rig."""
 
     name: str
@@ -50,24 +56,6 @@ class LightRig:
             ],
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsx`` container (bytes, provisional schema)."""
-        native = _ensure_native()
-        return native.encode_light(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this rig to a ``.krsx`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "LightRig":
-        """Decode a ``.krsx`` container into a :class:`LightRig`."""
-        native = _ensure_native()
-        return cls.from_dict(json.loads(native.decode_light(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "LightRig":
-        """Read a ``.krsx`` file into a :class:`LightRig`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

@@ -18,10 +18,16 @@ from typing import Any, Dict, Optional
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 
 @dataclass
-class Material:
+class Material(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.material` pair from the compiled extension."""
+        return native.encode_material, native.decode_material
+
     """A material: canonical channel values plus texture references."""
 
     name: str
@@ -57,25 +63,9 @@ class Material:
             textures=dict(getattr(definition, "textures", {}) or {}),
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsmt`` container (bytes)."""
-        return _ensure_native().encode_material(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this material to a ``.krsmt`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Material":
-        """Decode a ``.krsmt`` container into a :class:`Material`."""
-        return cls.from_dict(json.loads(_ensure_native().decode_material(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Material":
-        """Read a ``.krsmt`` file into a :class:`Material`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())
 
     @property
     def address(self) -> str:

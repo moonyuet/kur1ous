@@ -8,12 +8,18 @@ from typing import Any, Dict, List
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 _EMPTY_HASH = b"\x00" * 32
 
 
 @dataclass
-class Model:
+class Model(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.model` pair from the compiled extension."""
+        return native.encode_model, native.decode_model
+
     """A look target: geometry plus the ordered material slots a look fills."""
 
     name: str
@@ -42,24 +48,6 @@ class Model:
             geometry_size=int(geometry.get("size", 0)),
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsm`` container (bytes)."""
-        native = _ensure_native()
-        return native.encode_model(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this model to a ``.krsm`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Model":
-        """Decode a ``.krsm`` container into a :class:`Model`."""
-        native = _ensure_native()
-        return cls.from_dict(json.loads(native.decode_model(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Model":
-        """Read a ``.krsm`` file into a :class:`Model`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

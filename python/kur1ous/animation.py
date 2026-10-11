@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 #: What a key's ``interpolation`` may say. ``bezier`` is carried, not honoured; see the module note.
 INTERPOLATIONS = ("linear", "constant", "bezier")
@@ -98,7 +99,12 @@ class Track:
 
 
 @dataclass
-class Clip:
+class Clip(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.animation` pair from the compiled extension."""
+        return native.encode_animation, native.decode_animation
+
     """A clip: named tracks over a span of seconds."""
 
     name: str
@@ -143,22 +149,6 @@ class Clip:
             tracks=[Track.from_dict(raw) for raw in data.get("tracks", [])],
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsa`` container (bytes)."""
-        return _ensure_native().encode_animation(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this clip to a ``.krsa`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Clip":
-        """Decode a ``.krsa`` container into a :class:`Clip`."""
-        return cls.from_dict(json.loads(_ensure_native().decode_animation(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Clip":
-        """Read a ``.krsa`` file into a :class:`Clip`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

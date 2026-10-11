@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 # 4x4 identity, row-major, column-vector convention (translation in 4th column).
 IDENTITY = [
@@ -58,7 +59,12 @@ class LayoutNode:
 
 
 @dataclass
-class Layout:
+class Layout(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.layout` pair from the compiled extension."""
+        return native.encode_layout, native.decode_layout
+
     """A static scene layout: named placements of models in a parent hierarchy."""
 
     name: str
@@ -78,24 +84,6 @@ class Layout:
             nodes=[LayoutNode.from_dict(n) for n in data.get("nodes", [])],
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsly`` container (bytes)."""
-        native = _ensure_native()
-        return native.encode_layout(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this layout to a ``.krsly`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "Layout":
-        """Decode a ``.krsly`` container into a :class:`Layout`."""
-        native = _ensure_native()
-        return cls.from_dict(json.loads(native.decode_layout(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "Layout":
-        """Read a ``.krsly`` file into a :class:`Layout`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())

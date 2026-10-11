@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from . import _ensure_native
 from ._json import payload
+from ._member import MemberFile
 
 #: Three floats per vertex.
 COMPONENTS_PER_VERTEX = 3
@@ -47,7 +48,12 @@ class Shape:
 
 
 @dataclass
-class BlendSet:
+class BlendSet(MemberFile):
+    @staticmethod
+    def native_functions(native):
+        """The `.blend` pair from the compiled extension."""
+        return native.encode_blend, native.decode_blend
+
     """A blend shape set: the shapes one mesh can be driven by."""
 
     name: str
@@ -89,22 +95,6 @@ class BlendSet:
             shapes=[Shape.from_dict(raw) for raw in data.get("shapes", [])],
         )
 
-    def encode(self) -> bytes:
-        """Encode into a ``.krsb`` container (bytes)."""
-        return _ensure_native().encode_blend(payload(self.to_dict()))
 
-    def save(self, path: str) -> None:
-        """Write this set to a ``.krsb`` file."""
-        with open(path, "wb") as fh:
-            fh.write(self.encode())
 
-    @classmethod
-    def decode(cls, data: bytes) -> "BlendSet":
-        """Decode a ``.krsb`` container into a :class:`BlendSet`."""
-        return cls.from_dict(json.loads(_ensure_native().decode_blend(data)))
 
-    @classmethod
-    def load(cls, path: str) -> "BlendSet":
-        """Read a ``.krsb`` file into a :class:`BlendSet`."""
-        with open(path, "rb") as fh:
-            return cls.decode(fh.read())
