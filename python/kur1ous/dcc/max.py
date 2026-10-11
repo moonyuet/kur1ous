@@ -1024,6 +1024,82 @@ class MaxPlugin(DccPlugin):
             )
         return Rig(name or "rig", joints)
 
+    def _skin_modifier(self, mesh):
+        """The Skin modifier bound to this mesh, if there is one.
+
+        `isKindOf` rather than a class-name comparison: `rt.classOf` prints as `Skin` while being a
+        wrapper, which is the same trap that made bone selection match nothing.
+        """
+        rt = _require_pymxs()
+        for modifier in mesh.modifiers or []:
+            if rt.isKindOf(modifier, rt.Skin):
+                return modifier
+        return None
+
+    def read_weights(self, mesh, skeleton=None):
+        """Read a mesh's skin weights.
+
+        Probed: Max binds through a Skin modifier that lists bones per vertex, so this reads
+        `getVertexWeight` for each vertex and bone in turn. The joint names travel, as in every
+        other host, and `getBoneName` takes three arguments - the skin, the 1-based bone index, and
+        a flag. The vertex and bone arguments are 1-based; the payload is 0-based, so the indices
+        are shifted here rather than in the format.
+        """
+        rt = _require_pymxs()
+        modifier = self._skin_modifier(mesh)
+        if modifier is None:
+            return {"joints": [], "indices": [], "weights": [], "influences": 0}
+
+        influences = int(rt.skinOps.getNumberBones(modifier))
+        joints = [
+            str(rt.skinOps.getBoneName(modifier, index, True))
+            for index in range(1, influences + 1)
+        ]
+        indices = []
+        weights = []
+        for vertex in range(1, int(rt.getNumVerts(mesh)) + 1):
+            for bone in range(1, influences + 1):
+                indices.append(bone - 1)
+                weights.append(float(rt.skinOps.getVertexWeight(modifier, vertex, bone)))
+        return {"joints": joints, "indices": indices, "weights": weights, "influences": influences}
+
+    def write_weights(self, mesh, weights, skeleton=None):
+        """Apply skin weights to a mesh, binding it if it is not bound yet.
+
+        Probed: a bind needs a **BoneGeometry** - `rt.Bone()` produces an object no Skin accepts,
+        and `addBone` returns True for it while binding nothing - and the write is
+        `setVertexWeights`, one call per vertex carrying every influence, since each call replaces
+        the vertex's whole weight list.
+        """
+        rt = _require_pymxs()
+        joints = list(weights.get("joints") or [])
+        influences = int(weights.get("influences") or 0)
+        indices = list(weights.get("indices") or [])
+        values = list(weights.get("weights") or [])
+        if not joints or influences <= 0:
+            return mesh
+
+        modifier = self._skin_modifier(mesh)
+        if modifier is None:
+            bones = []
+            for name in joints:
+                node = rt.getNodeByName(name)
+                if node is None:
+                    raise ValueError("cannot bind silently: no object called " + name)
+                bones.append(node)
+            modifier = rt.Skin()
+            rt.addModifier(mesh, modifier)
+            modifier = mesh.modifiers[0]
+            for bone in bones:
+                rt.skinOps.addBone(modifier, bone, 0)
+
+        for vertex in range(1, int(rt.getNumVerts(mesh)) + 1):
+            start = (vertex - 1) * influences
+            bone_array = rt.Array(*[int(indices[start + slot]) + 1 for slot in range(influences)])
+            weight_array = rt.Array(*[float(values[start + slot]) for slot in range(influences)])
+            rt.skinOps.setVertexWeights(modifier, vertex, bone_array, weight_array)
+        return mesh
+
     def scene_targets(self, selection=None):
         rt = _require_pymxs()
         return [
