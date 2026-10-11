@@ -1016,7 +1016,7 @@ class MaxPlugin(DccPlugin):
         joints = []
         for node in self.iter_skeletons(nodes) or list(nodes):
             parent = node.parent
-            if parent is not None and not rt.isKindOf(parent, rt.Bone):
+            if parent is not None and not (rt.isKindOf(parent, rt.Bone) or rt.isKindOf(parent, rt.BoneGeometry)):
                 parent = None
             world = _flat_matrix(node.transform)
             # Max transforms are world matrices, so a joint's local transform is the
