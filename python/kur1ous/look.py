@@ -32,12 +32,11 @@ class MaterialBinding:
 
 @dataclass
 class Look(MemberFile):
+    """Materials and textures bound into a model's material slots."""
     @staticmethod
     def native_functions(native):
         """The `.look` pair from the compiled extension."""
         return native.encode_look, native.decode_look
-
-    """Materials and textures bound into a model's material slots."""
 
     name: str
     bindings: List[MaterialBinding] = field(default_factory=list)

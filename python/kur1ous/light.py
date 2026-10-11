@@ -25,12 +25,11 @@ class Light:
 
 @dataclass
 class LightRig(MemberFile):
+    """A provisional light rig."""
     @staticmethod
     def native_functions(native):
         """The `.light` pair from the compiled extension."""
         return native.encode_light, native.decode_light
-
-    """A provisional light rig."""
 
     name: str
     hdri: Optional[bytes] = None  # 32-byte SHA-256, if any

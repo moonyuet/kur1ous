@@ -23,12 +23,11 @@ from ._member import MemberFile
 
 @dataclass
 class Material(MemberFile):
+    """A material: canonical channel values plus texture references."""
     @staticmethod
     def native_functions(native):
         """The `.material` pair from the compiled extension."""
         return native.encode_material, native.decode_material
-
-    """A material: canonical channel values plus texture references."""
 
     name: str
     shader: str = ""

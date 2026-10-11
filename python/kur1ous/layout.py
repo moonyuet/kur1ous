@@ -60,12 +60,11 @@ class LayoutNode:
 
 @dataclass
 class Layout(MemberFile):
+    """A static scene layout: named placements of models in a parent hierarchy."""
     @staticmethod
     def native_functions(native):
         """The `.layout` pair from the compiled extension."""
         return native.encode_layout, native.decode_layout
-
-    """A static scene layout: named placements of models in a parent hierarchy."""
 
     name: str
     nodes: List[LayoutNode] = field(default_factory=list)

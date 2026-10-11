@@ -49,12 +49,11 @@ class Shape:
 
 @dataclass
 class BlendSet(MemberFile):
+    """A blend shape set: the shapes one mesh can be driven by."""
     @staticmethod
     def native_functions(native):
         """The `.blend` pair from the compiled extension."""
         return native.encode_blend, native.decode_blend
-
-    """A blend shape set: the shapes one mesh can be driven by."""
 
     name: str
     vertex_count: int = 0

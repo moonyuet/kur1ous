@@ -100,12 +100,11 @@ class Track:
 
 @dataclass
 class Clip(MemberFile):
+    """A clip: named tracks over a span of seconds."""
     @staticmethod
     def native_functions(native):
         """The `.animation` pair from the compiled extension."""
         return native.encode_animation, native.decode_animation
-
-    """A clip: named tracks over a span of seconds."""
 
     name: str
     tracks: List[Track] = field(default_factory=list)

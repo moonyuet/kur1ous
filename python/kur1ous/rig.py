@@ -46,12 +46,11 @@ class Joint:
 
 @dataclass
 class Rig(MemberFile):
+    """A skeleton: an ordered list of joints."""
     @staticmethod
     def native_functions(native):
         """The `.rig` pair from the compiled extension."""
         return native.encode_rig, native.decode_rig
-
-    """A skeleton: an ordered list of joints."""
 
     name: str
     joints: List[Joint] = field(default_factory=list)
