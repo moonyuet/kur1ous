@@ -96,8 +96,10 @@ def canonical(host: str, point, scale: float = 1.0):
     """A host's world point in canonical space: Y-up, right-handed, metres."""
     x, y, z = (float(value) / scale for value in point)
     if host == "max":
-        # Z-up to Y-up: canonical Y is Max Z, and canonical Z is negative Max Y.
-        return (x, -z, y)
+        # Z-up to Y-up, the standard rotation about X: canonical Y is Max Z and canonical Z is
+        # negative Max Y. The other sign - canonical Z positive Max Y - left posed corners differing
+        # from Maya's by the sign of one axis, which is what blender-versus-max was measuring.
+        return (x, z, -y)
     return (x, y, z)
 
 
