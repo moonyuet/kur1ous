@@ -1134,6 +1134,67 @@ class HoudiniPlugin(DccPlugin):
         )
         return camera
 
+    def iter_skeletons(self, selection=None):
+        hou = _require_hou()
+        nodes = list(selection) if selection else (hou.selectedNodes() or [])
+        if not nodes:
+            # A skeleton is the node carrying the joint attributes, wherever it lives.
+            nodes = [child for obj in hou.node("/obj").children() for child in obj.children()]
+        found = []
+        for node in nodes:
+            if node.type().name() != "python":
+                continue
+            names = {attribute.name() for attribute in node.geometry().pointAttribs()}
+            if {"name", "transform"} <= names:
+                found.append(node)
+        return found
+
+    def open_skeleton(self, name=None):
+        """A geometry node holding the Python SOP that builds the joints.
+
+        Probed: the SOP's geometry cannot be edited from outside, so the joints are its code and
+        materialise when it cooks. The handle is an accumulator for that reason.
+        """
+        hou = _require_hou()
+        container = hou.node("/obj").createNode("geo", name or "kur1ous_rig")
+        builder = container.createNode("python", "joints")
+        return {"node": builder, "joints": []}
+
+    def create_joint(self, joint, parent=None, skeleton=None):
+        container = skeleton if isinstance(skeleton, dict) else self.open_skeleton()
+        container["joints"].append(
+            {
+                "name": joint.name,
+                "parent": joint.parent or "",
+                # Houdini is Y-up with the translation in the last row, which is the plugin's
+                # own convention, so this is the matrix the attribute carries.
+                "transform": list(self.rig_scene_transform(joint)),
+            }
+        )
+        node = container["node"]
+        node.parm("python").set(_joint_sop_code(container["joints"]))
+        return node
+
+    def read_skeleton(self, nodes, name=None):
+        from kur1ous.rig import Joint, Rig
+
+        joints = []
+        for node in self.iter_skeletons(nodes) or list(nodes):
+            for point in node.geometry().points():
+                parent = str(point.attribValue("parent"))
+                joints.append(
+                    Joint(
+                        name=str(point.attribValue("name")),
+                        parent=parent or None,
+                        # The write side converted to Houdini's convention and the attribute
+                        # holds exactly that, so this is the inverse of the same conversion.
+                        transform=self.rig_canonical_transform(
+                            list(point.attribValue("transform"))
+                        ),
+                    )
+                )
+        return Rig(name or "rig", joints)
+
     def scene_targets(self, selection=None):
         hou = _require_hou()
         targets = []
@@ -1156,6 +1217,39 @@ def export_camera(path, selection=None, name=None):
 def export_look(path, selection=None, name=None, texture_directory=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
     return _PLUGIN.export_look(path, selection, name, texture_directory)
+
+
+def _joint_sop_code(entries):
+    """The Python SOP source that builds these joints as points.
+
+    Probed: an SOP's geometry is read-only from the outside, so joints cannot be added one at a
+    time - they are written as the node's own code and appear when it cooks. That is also why
+    this takes the whole list rather than one joint.
+    """
+    lines = [
+        "import hou",
+        "g = hou.pwd().geometry()",
+        'name = g.addAttrib(hou.attribType.Point, "name", "")',
+        'parent = g.addAttrib(hou.attribType.Point, "parent", "")',
+        'transform = g.addAttrib(hou.attribType.Point, "transform", (0.0,) * 16)',
+    ]
+    for entry in entries:
+        values = ", ".join(repr(float(value)) for value in entry["transform"])
+        lines.append("point = g.createPoint()")
+        lines.append("point.setAttribValue(name, %r)" % entry["name"])
+        lines.append("point.setAttribValue(parent, %r)" % entry["parent"])
+        lines.append("point.setAttribValue(transform, (%s,))" % values)
+    return "\n".join(lines) + "\n"
+
+
+def import_rig(path):
+    """Create every joint a `.krsr` describes — see `DccPlugin.import_rig`."""
+    return _PLUGIN.import_rig(path)
+
+
+def export_rig(path, selection=None, name=None):
+    """Write the selected skeleton as a `.krsr` — see `DccPlugin.export_rig`."""
+    return _PLUGIN.export_rig(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.
