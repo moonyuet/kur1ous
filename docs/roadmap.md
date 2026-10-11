@@ -15,16 +15,34 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **format done** — member, binding, Python API, sampling, one format for joints and shape keys; no DCC capture yet |
+| Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | — | — | **not started** |
 | Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
 
 ## Layer 1 — assets (content of one thing)
 
-### Mesh — done
-Nothing outstanding. Geometry is content-addressed on its canonical binary form, so ASCII and
-binary agree; new data has been added as **append-only sections** twice already (corner UVs,
-face slots), which is the mechanism every later layer should reuse.
+### Mesh — done, with a third section designed
+
+Geometry is content-addressed on its canonical binary form, so ASCII and binary agree; new data has
+been added as **append-only sections** twice already (corner UVs, face slots), which is the
+mechanism every later layer reuses.
+
+**Skin weights are the third section, and its design is settled** (implementation next):
+
+- Flag **bit 2**, appended last, following `face_slots`. The decoder's flag mask widens from
+  `!0b11` to `!0b111` so *this* reader accepts a weighted mesh — and a reader built before weights
+  **refuses** the file rather than dropping the skinning. Refusing beats misreading; the existing
+  test simulates an older reader by clearing the bit and truncating the section, and that stays the
+  way an older reader is modelled.
+- `weights: Option<Weights>` holding **joint names**, not indices into a rig: a mesh can then be
+  bound without the rig present, and `.krsm`'s optional `rig` reference stays a hint rather than a
+  dependency. Four influences per vertex as `indices: Vec<u16>` and `weights: Vec<f32>`.
+- Validation on both sides: `indices.len() == weights.len() == 4 x vertex_count`, every index in
+  range, every weight finite. These are exactly the "do the counts still match?" checks the
+  section design exists to make possible.
+- `normalized()` drops an all-zero set, the way it drops all-zero `face_slots`: it states what
+  absent states.
 
 ### Material — done
 Everything on this list landed: `.krsmt` payloads, the store-backed resolver, textures by
@@ -293,7 +311,7 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | `0x0B` | `.krsf` | FX cache manifest | proposed |
 | `0x0C` | `.krspt` | Point cloud | proposed |
 | `0x0D` | `.krsmt` | Material payload | **taken** |
-| `0x0E` | `.krsb` | Blend shapes | proposed — a named set of per-vertex deltas |
+| `0x0E` | `.krsb` | Blend shapes | **taken** |
 
 `0x05` (Combo) and `0x06` (Library) stay reserved for their bundles.
 
@@ -303,19 +321,25 @@ Ordered by dependency, not by size:
 
 1. ~~**Skeleton host integration.**~~ **Done** — all four hosts, with `tests/dcc/rig_roundtrip.py`
    as the standing suite and the probe-before-primitives rule recorded above.
-2. **Blend shapes (`.krsb`) and skin weights — in progress.** Weights go in `.krsgeo` as an
-   append-only section beside the vertices, not a member: they are per-vertex, and a separate file
-   would have to be kept in step with a mesh it describes. Blend shapes are their own member
-   because a named set of deltas is authored once and referenced by many meshes. The acceptance
-   test is the real one: **deformed vertex positions matching across hosts** for a few poses,
-   which is the analogue of the transform suite. Max binding goes through `rt.skinOps`, not the
-   modifier — probed: a Skin modifier exposes only envelope and paint settings.
+2. **Blend shapes (`.krsb`) — done.** Member, kind `0x0E`, binding, Python API and a committed
+   `hero_blend` fixture held by the byte-for-byte test. Its one design decision: offsets are three
+   floats per vertex in the mesh's vertex order, and `vertex_count` is carried so a loader can tell
+   whether a set belongs to the mesh in front of it *before* deforming anything. `encode` refuses a
+   set whose shapes disagree — the macro's `no_encode` form, doing for a count what `.krscam` does
+   for its cameras.
+3. **Skin weights — design settled, implementation next.** The section is specified under *Mesh*
+   above: flag bit 2, joint **names**, four influences, counts validated on both sides. Then
+   `.krsm` gains its optional `rig` reference, and Max binding goes through `rt.skinOps` rather
+   than the modifier (probed: a Skin modifier exposes only envelope and paint settings).
+4. **The test that actually matters** — **deformed vertex positions matching across hosts** for a
+   few poses. Everything before it proves the formats are self-consistent; only this proves
+   skinning works, and it is the analogue of the transform suite.
 3. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
    decision the format is waiting on. Shape-key animation already has a home: a track's target is
    a string, so it can name a shape key as easily as a joint.
-4. **FX cache** (`.krsf`) — needs canonical time and the compression decision.
-5. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-6. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
+5. **FX cache** (`.krsf`) — needs canonical time and the compression decision.
+6. **Light rig** — the stub becomes real; natural companion to camera/shot work.
+7. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 
 ## Decisions that block work
 
