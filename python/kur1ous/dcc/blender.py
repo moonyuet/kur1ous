@@ -758,29 +758,39 @@ class BlenderPlugin(DccPlugin):
         for vertex in mesh.data.vertices:
             entries = sorted(
                 (
-                    (names[element.group], float(element.weight))
+                    (element.group, names[element.group], float(element.weight))
                     for element in vertex.groups
                     if element.weight > 0.0
                 ),
-                key=lambda pair: pair[1],
-                reverse=True,
+                # By group index, not by weight. Slot k of a vertex has to mean the same joint as
+                # slot k of the payload, and every other host reports them in joint-list order;
+                # sorting by weight instead round-tripped perfectly inside Blender and reordered
+                # every entry against Maya, 3ds Max and Houdini.
+                key=lambda entry: entry[0],
             )
-            for name, _weight in entries:
+            for _index, name, _weight in entries:
                 if name not in joints:
                     joints.append(name)
             per_vertex.append(entries)
             influences = max(influences, len(entries))
 
+        # The joint list is the mesh's own vertex-group order, because that is the order
+        # `write_weights` created them in - so a payload read back is the payload that was written,
+        # and every host is comparing the same thing. Building this list from the order weights are
+        # encountered instead reordered the whole payload by weight: it round-tripped perfectly
+        # inside Blender, and differed from Maya and 3ds Max on every entry.
+        joints = [group.name for group in mesh.vertex_groups]
+
         if influences == 0:
-            return {"joints": [], "indices": [], "weights": [], "influences": 0}
+            return {"joints": joints, "indices": [], "weights": [], "influences": 0}
 
         indices = []
         weights = []
         for entries in per_vertex:
             for slot in range(influences):
                 if slot < len(entries):
-                    indices.append(joints.index(entries[slot][0]))
-                    weights.append(entries[slot][1])
+                    indices.append(joints.index(entries[slot][1]))
+                    weights.append(entries[slot][2])
                 else:
                     # Padded to the rectangle. Index 0 with weight 0 is a real, in-range entry.
                     indices.append(0)

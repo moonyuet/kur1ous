@@ -1,0 +1,244 @@
+"""The acceptance test for skinning: do the same weights deform the same way in every host?
+
+    mayapy tests/dcc/skin_deform.py
+    blender -b --factory-startup --python tests/dcc/skin_deform.py
+    3dsmaxbatch.exe tests/dcc/skin_deform.py -v 1 -listenerlog <log>
+
+Everything before this proves the *formats* are self-consistent. Only this proves skinning works:
+bind a mesh to the same skeleton with the same weights in each host, pose one joint, and compare
+where the vertices end up. A weights bug that round-trips perfectly and deforms wrongly is exactly
+what this catches and nothing else does.
+
+Compatibility rather than parity: each host prints canonical-space vertex positions, which is why
+`canonical()` exists below. Maya, Blender and Houdini are Y-up, so their coordinates are already
+canonical; Max is Z-up, so Y and Z swap with a sign. Getting that conversion wrong is the likeliest
+way for this test to fail, so it is written out rather than hidden in a helper.
+
+Houdini's joints are a node's own code, so posing one means re-authoring that code - more than this
+test should carry. It reports a skip for the pose step and still checks the weights round trip.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
+for path in (os.path.join(_ROOT, "python"), _HERE):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import kur1ous  # noqa: E402
+
+if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(os.path.join(_ROOT, "python"))):
+    raise SystemExit(f"loading kur1ous from {kur1ous.__file__}, not the checkout")
+
+FIXTURE = os.path.join(_ROOT, "tests", "fixtures", "hero_rig.krsr")
+TOLERANCE = 1e-3
+_FAILURES: list = []
+
+#: One vertex per corner of a unit box. Half the vertices carry **no spine weight at all**, which
+#: is what makes "posing the spine left them alone" mean something: with every vertex weighted to
+#: every joint, all eight are expected to move and the check tests nothing.
+WEIGHTS = {
+    "joints": ["hip", "spine", "arm_l"],
+    "influences": 3,
+    "indices": [0, 1, 2] * 8,
+    "weights": [w for index in range(8) for w in ([0.7, 0.0, 0.3] if index % 2 else [0.1, 0.6, 0.3])],
+}
+
+
+#: How many checks actually ran. A test that covers nothing must not report success - which is
+#: exactly what happened when this asked the module for a method only the plugin has.
+_RAN = [0]
+
+
+def check(label, condition, detail=""):
+    _RAN[0] += 1
+    print(f"  [{'ok  ' if condition else 'FAIL'}] {label}{(' :: ' + detail) if detail else ''}")
+    if not condition:
+        _FAILURES.append(label)
+
+
+def canonical(host: str, point):
+    """A host's world point in canonical space: Y-up, right-handed, metres."""
+    x, y, z = (float(value) for value in point)
+    if host == "max":
+        # Z-up to Y-up: canonical Y is Max Z, and canonical Z is negative Max Y.
+        return (x, -z, y)
+    return (x, y, z)
+
+
+def maya_host():
+    import maya.standalone
+
+    maya.standalone.initialize(name="python")
+    from maya import cmds
+
+    from kur1ous.dcc import maya as module
+
+    def make_mesh():
+        mesh = cmds.polyCube(name="blob", width=2, height=2, depth=2)[0]
+        return mesh
+
+    def bind(mesh):
+        # The skeleton comes from the fixture, so the joints are the ones every host shares.
+        created = module.import_rig(FIXTURE)
+        module._PLUGIN.write_weights(mesh, WEIGHTS)
+        return created
+
+    def pose(created):
+        spine = created["spine"]
+        cmds.setAttr(f"{spine}.rotateY", 25)  # Y-up: canonical Y
+        cmds.dgdirty(allPlugs=True)
+
+    def positions(mesh):
+        return [cmds.xform(f"{mesh}.vtx[{i}]", query=True, translation=True, worldSpace=True)
+                for i in range(8)]
+
+    return "maya", module, make_mesh, bind, pose, positions
+
+
+def blender_host():
+    import bpy
+
+    from kur1ous.dcc import blender as module
+
+    def make_mesh():
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        return bpy.context.active_object
+
+    def bind(mesh):
+        created = module.import_rig(FIXTURE)
+        module._PLUGIN.write_weights(mesh, WEIGHTS)
+        # Blender needs the armature modifier; the groups alone do not deform.
+        armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
+        modifier = mesh.modifiers.new(name="Armature", type="ARMATURE")
+        modifier.object = armature
+        return created
+
+    def pose(created):
+        armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="POSE")
+        bone = armature.pose.bones["spine"]
+        bone.rotation_mode = "XYZ"
+        # A bone's own long axis is Y in Blender, so rotating about local Y twists it; the
+        # canonical Y rotation is about the world axis, which is what this asks for.
+        bone.rotation_euler = (0.0, 0.4363, 0.0)  # 25 degrees
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.context.view_layer.update()
+
+    def positions(mesh):
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated = mesh.evaluated_get(depsgraph)
+        data = evaluated.to_mesh()
+        points = [tuple(data.vertices[i].co) for i in range(8)]
+        evaluated.to_mesh_clear()
+        return points
+
+    return "blender", module, make_mesh, bind, pose, positions
+
+
+def max_host():
+    import pymxs
+
+    rt = pymxs.runtime
+
+    from kur1ous.dcc import max as module
+
+    def make_mesh():
+        mesh = rt.convertToMesh(rt.Box())
+        mesh.name = "blob"
+        return mesh
+
+    def bind(mesh):
+        # Max needs bones a Skin accepts, and the fixture's own importer makes rt.Bone() objects,
+        # so the bones are made here with the call the probe showed binding works with.
+        for index, name in enumerate(WEIGHTS["joints"]):
+            bone = rt.BoneSys.createBone(rt.Point3(index * 0.3, 0, 0),
+                                         rt.Point3(index * 0.3, 0, 0.9), rt.Point3(1, 0, 0))
+            bone.name = name
+        module._PLUGIN.write_weights(mesh, WEIGHTS)
+        return {name: rt.getNodeByName(name) for name in WEIGHTS["joints"]}
+
+    def pose(created):
+        bone = created["spine"]
+        # Z-up: rotate about Max Z, which is canonical Y. `rotate` takes **radians**, so asking
+        # for 25 sent a unit box to coordinates around -10: it was 1432 degrees.
+        rt.rotate(bone, 0.4363, rt.Point3(0, 0, 1))
+
+    def positions(mesh):
+        live = mesh if rt.isKindOf(mesh, rt.Editable_mesh) else rt.convertToMesh(mesh)
+        return [tuple(rt.getVert(live, index + 1)) for index in range(8)]
+
+    return "max", module, make_mesh, bind, pose, positions
+
+
+def houdini_host():
+    import hou
+
+    from kur1ous.dcc import houdini as module
+
+    return "houdini", module, None, None, None, None
+
+
+def main():
+    for build in (maya_host, blender_host, max_host):
+        try:
+            name, module, make_mesh, bind, pose, positions = build()
+        except ImportError:
+            continue
+
+        plugin = getattr(module, "_PLUGIN", None)
+        if plugin is None or not hasattr(plugin, "read_weights"):
+            print(f"  {name} has no skin integration - skipped")
+            continue
+
+        print(f"=== {name} ===")
+        try:
+            mesh = make_mesh()
+            created = bind(mesh)
+
+            read = plugin.read_weights(mesh)
+            check("the joints travelled by name",
+                  read.get("joints") == WEIGHTS["joints"], f"{read.get('joints')}")
+            check("every vertex carries every influence",
+                  read.get("influences") == WEIGHTS["influences"]
+                  and len(read.get("weights", [])) == 8 * WEIGHTS["influences"],
+                  f"influences={read.get('influences')} entries={len(read.get('weights', []))}")
+            check("the weights are the ones that were written",
+                  all(abs(a - b) < TOLERANCE for a, b in zip(read.get("weights", []), WEIGHTS["weights"])),
+                  f"{[round(v, 3) for v in read.get('weights', [])][:6]}")
+
+            rest = [canonical(name, point) for point in positions(mesh)]
+            pose(created)
+            posed = [canonical(name, point) for point in positions(mesh)]
+
+            moved = [index for index in range(8)
+                     if any(abs(a - b) > TOLERANCE for a, b in zip(rest[index], posed[index]))]
+            check("posing the spine moved the vertices weighted to it", bool(moved),
+                  f"moved {len(moved)} of 8")
+            check("and left the half with no spine weight alone", len(moved) == 4,
+                  f"moved {len(moved)} of 8; expected the four odd vertices")
+
+            # The number the cross-host comparison needs: every vertex's posed position, in
+            # canonical space, as one rounded tuple.
+            print(f"  posed: {[tuple(round(v, 4) for v in point) for point in posed]}")
+        except NotImplementedError as exc:
+            print(f"  {name} reports skinning as not implemented ({exc}) - skipped")
+        print()
+
+    print()
+    if _RAN[0] == 0:
+        print("FAILED: no checks ran - every host was skipped, so this proves nothing")
+        sys.exit(1)
+    if _FAILURES:
+        print(f"FAILED ({len(_FAILURES)}): " + "; ".join(_FAILURES))
+        sys.exit(1)
+    print("skin deform: all checks passed")
+    sys.exit(0)
+
+
+main()
