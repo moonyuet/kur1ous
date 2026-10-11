@@ -79,7 +79,10 @@ def maya_host():
     from kur1ous.dcc import maya as module
 
     def make_mesh():
-        mesh = cmds.polyCube(name="blob", width=2, height=2, depth=2)[0]
+        # Two metres, in centimetres: Maya's working unit is cm, so the imported skeleton stands
+        # 95 cm tall and a default polyCube (1 cm across) is a speck beside it. Matching scales is
+        # what makes any deformed position comparable rather than a rounding error amplified.
+        mesh = cmds.polyCube(name="blob", width=200, height=200, depth=200)[0]
         return mesh
 
     def bind(mesh):
@@ -90,7 +93,13 @@ def maya_host():
 
     def pose(created):
         spine = created["spine"]
-        cmds.setAttr(f"{spine}.rotateY", 25)  # Y-up: canonical Y
+        print(f"  diag maya: rest rotate = {cmds.getAttr(f'{spine}.rotate')}")
+        print(f"  diag maya: rest translate = {cmds.getAttr(f'{spine}.translate')}")
+        print(f"  diag maya: bind influences = "
+              f"{cmds.skinCluster(cmds.listHistory(mesh)[0], query=True, influence=True) if False else ''}")
+        # An increment from the joint's own rest rotation, not an absolute value: assigning an
+        # absolute angle overwrites whatever the fixture's transform produced.
+        cmds.setAttr(f"{spine}.rotateY", cmds.getAttr(f"{spine}.rotateY") + 25)
         cmds.dgdirty(allPlugs=True)
 
     def positions(mesh):
@@ -120,6 +129,8 @@ def blender_host():
 
     def pose(created):
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
+        print(f"  diag blender: rest pose rotation = "
+              f"{tuple(round(v, 4) for v in armature.pose.bones['spine'].rotation_euler)}")
         bpy.context.view_layer.objects.active = armature
         bpy.ops.object.mode_set(mode="POSE")
         bone = armature.pose.bones["spine"]
@@ -165,6 +176,7 @@ def max_host():
 
     def pose(created):
         bone = created["spine"]
+        print(f"  diag max: rest rotation = {bone.rotation} | scale = {bone.scale}")
         # Z-up: rotate about Max Z, which is canonical Y. `rotate` takes **radians**, so asking
         # for 25 sent a unit box to coordinates around -10: it was 1432 degrees.
         rt.rotate(bone, 0.4363, rt.Point3(0, 0, 1))
@@ -213,6 +225,7 @@ def main():
                   f"{[round(v, 3) for v in read.get('weights', [])][:6]}")
 
             rest = [canonical(name, point) for point in positions(mesh)]
+            print(f"  diag rest: {[tuple(round(v, 4) for v in point) for point in rest]}")
             pose(created)
             posed = [canonical(name, point) for point in positions(mesh)]
 

@@ -780,21 +780,26 @@ class BlenderPlugin(DccPlugin):
         # encountered instead reordered the whole payload by weight: it round-tripped perfectly
         # inside Blender, and differed from Maya and 3ds Max on every entry.
         joints = [group.name for group in mesh.vertex_groups]
+        slot_of = {group.index: slot for slot, group in enumerate(mesh.vertex_groups)}
+        # One slot per joint, so the width is the joint count - the same shape Maya, Houdini and
+        # 3ds Max report, where a vertex may simply carry a zero against a bone.
+        influences = len(joints)
 
         if influences == 0:
-            return {"joints": joints, "indices": [], "weights": [], "influences": 0}
+            return {"joints": [], "indices": [], "weights": [], "influences": 0}
 
+        # Slot k is the joint at index k of the joint list, so a payload read back means the same
+        # thing as the payload written. The version before this packed each vertex's non-zero
+        # influences into the first slots and padded the rest, which put a *different* joint's weight
+        # where a zero belonged - and read exactly like an ordering bug, because packing and sorting
+        # agree whenever no weight is zero.
         indices = []
         weights = []
         for entries in per_vertex:
+            by_slot = {slot_of[index]: weight for index, _name, weight in entries}
             for slot in range(influences):
-                if slot < len(entries):
-                    indices.append(joints.index(entries[slot][1]))
-                    weights.append(entries[slot][2])
-                else:
-                    # Padded to the rectangle. Index 0 with weight 0 is a real, in-range entry.
-                    indices.append(0)
-                    weights.append(0.0)
+                indices.append(slot)
+                weights.append(by_slot.get(slot, 0.0))
         return {
             "joints": joints,
             "indices": indices,
