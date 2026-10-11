@@ -26,37 +26,48 @@ Nothing outstanding. Geometry is content-addressed on its canonical binary form,
 binary agree; new data has been added as **append-only sections** twice already (corner UVs,
 face slots), which is the mechanism every later layer should reuse.
 
-### Material — the gap is the store, not Houdini
+### Material — store landed, five things left
+
 Material *application* is finished in all four DCCs, Houdini included: slots come from
 `shop_materialpath`, per-polygon assignment from `face_slots`, import rebuilds a Material SOP
-plus Principled Shaders, and the suite covers it (14 checks). The probe also confirmed every
-texture parm I mapped exists, including the four I had inferred.
+plus Principled Shaders, and the suite covers it. The probe also confirmed every texture parm I
+had mapped exists, including the four I had inferred, and Houdini's shader backend is a
+pluggable profile — Principled by default, MaterialX available per call.
 
-**Settled 2026-10-11.** Material definitions now have a serialised form: `.krsmt`
-(`0x0D`), whose content address *is* the hash a `.krsz` binding carries, plus
-`kur1ous.store.MaterialStore`, which indexes payloads by address and drops into
-`import_look(look, store)` with no adapter. The paragraphs below record why it mattered.
+**Landed 2026-10-11 — the store.** `.krsmt` (`0x0D`) gives a material definition a serialised
+form whose content address **is** the hash a `.krsz` binding carries. `container_hash` in the
+binding is the generic address reader that made `material_hash` computable at all, and
+`kur1ous.store.MaterialStore` indexes payloads by address and drops into
+`import_look(look, store)` with no adapter, because `resolve_material` now normalises a
+payload-shaped answer. That closed the hole where a look travelled but its materials did not.
 
-What *was* genuinely missing is that **material definitions have no serialised form**. A `.krsz`
-binds `material_hash` values, but nothing in the family can *produce* one: today the caller
-hands `import_look` a hand-written resolver mapping hash → `MaterialDef`. So a look travels,
-but the materials it points at do not.
+**To do, in order:**
 
-To do:
-1. **A material payload member** (proposed: `.krsmt`, `Kind::Material`, `0x0D`) carrying a
-   material definition — the canonical channels plus texture references. `.krsz` bindings
-   then resolve against real files rather than a host-supplied map.
-2. **A store-backed resolver**: address → file on disk (or in a pack), replacing the
-   hand-written mapping without touching any DCC integration, because the resolver seam is
-   already in place.
-3. **Texture payloads**: KTX2, and content-addressed texture files.
-4. **Houdini shader backend**: keep `principledshader::2.0` as the default, make the backend
-   a profile (type name + channel→parm map + texture strategy) so MaterialX
-   (`mtlxstandard_surface`) can be added for Karma/Solaris without a rewrite. It expresses
-   `specular`, which Principled cannot.
-5. **Decisions**: where `specular` goes on Principled (`reflect` recommended over dropping
-   it); whether `import_look` may overwrite an existing material of the same name (it does
-   today, in Maya and Houdini alike).
+1. **A bound look fixture.** The committed `hero_day.krsz` binds placeholder patterns
+   (`[0x22; 32]` and `[0x55; 32]` in `kur1ous-fixtures`), not addresses, so no store can resolve
+   it. Generate `skin`/`cloth`/`eyes` payloads in the fixtures crate, rebuild the look so its
+   bindings are the real addresses, and add a test that a `MaterialStore` over `tests/fixtures/`
+   finds nothing missing for it. *Accept:* `store.missing(...)` is empty for the fixture look,
+   the fixture-bytes test still passes, and the five places that hard-code `"22" * 32` /
+   `"55" * 32` — `tests/test_look_plan.py` and the four look-apply suites — read the address
+   from the fixture instead.
+2. **Texture payloads.** `textures` holds a path today; give it an address — a KTX2 payload
+   member, or content-addressed texture files — so a material's textures travel with it.
+   *Accept:* a material whose colour texture is content-addressed resolves through the store and
+   applies in one DCC with the texture set on the material.
+3. **A payload producer on the way out.** Nothing writes `.krsmt` while authoring: a look
+   exported from a scene still needs its materials written by hand. Add the export-side capture,
+   so a look taken from one DCC arrives in another with its materials beside it. *Accept:*
+   export a look plus its materials from one host and apply it in another with no hand-written
+   map.
+4. **Make `shader` mean something.** The payload carries a free-form `shader` hint
+   (`principled`, `materialx`, …) and no integration reads it yet — Houdini's profile is chosen
+   per call. Decide whether the hint selects the profile, and how a host with no such shader
+   should report that. *Accept:* a documented rule with a test for the mismatch case.
+5. **Decisions still open.** Where `specular` really goes per host (Principled maps it onto
+   `reflect` and says so; MaterialX leaves it unset), whether `import_look` may overwrite an
+   existing material of the same name (it does today, in Maya and Houdini alike), and whether a
+   store should ever write *into* a scene's materials or only create beside them.
 
 ### Camera — format done, integration next
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
