@@ -108,6 +108,20 @@ class Clip(MemberFile):
 
     name: str
     tracks: List[Track] = field(default_factory=list)
+    #: What the clip was sampled at, and over what span - metadata, because the keys are in
+    #: canonical seconds. USD calls these timeCodesPerSecond, StartTimeCode and EndTimeCode, and a
+    #: host needs the first of them to turn a key's time into one of its own frames.
+    fps: Optional[float] = None
+    start: Optional[float] = None
+    end: Optional[float] = None
+
+    def frame_of(self, time: float) -> Optional[float]:
+        """The frame a canonical time lands on, when the clip records its rate.
+
+        `None` when the clip has no fps: a host cannot invent one, and guessing the scene's rate is
+        how two hosts record different animation from the same clip.
+        """
+        return None if self.fps is None else time * float(self.fps)
 
     def duration(self) -> float:
         """The clip's span: the last key in any track."""
@@ -139,13 +153,23 @@ class Clip(MemberFile):
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the JSON interchange form expected by the Rust core."""
-        return {"name": self.name, "tracks": [track.to_dict() for track in self.tracks]}
+        return {
+            "name": self.name,
+            "tracks": [track.to_dict() for track in self.tracks],
+            # Written only when set, so an untimed clip produces the same payload as before.
+            **({"fps": self.fps} if self.fps is not None else {}),
+            **({"start": self.start} if self.start is not None else {}),
+            **({"end": self.end} if self.end is not None else {}),
+        }
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Clip":
         return cls(
             name=data["name"],
             tracks=[Track.from_dict(raw) for raw in data.get("tracks", [])],
+            fps=data.get("fps"),
+            start=data.get("start"),
+            end=data.get("end"),
         )
 
 
