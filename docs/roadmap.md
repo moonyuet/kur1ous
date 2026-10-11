@@ -330,13 +330,30 @@ Ordered by dependency, not by size:
    whether a set belongs to the mesh in front of it *before* deforming anything. `encode` refuses a
    set whose shapes disagree — the macro's `no_encode` form, doing for a count what `.krscam` does
    for its cameras.
-3. **Skin weights — design settled, implementation next.** The section is specified under *Mesh*
-   above: flag bit 2, joint **names**, four influences, counts validated on both sides. Then
-   `.krsm` gains its optional `rig` reference, and Max binding goes through `rt.skinOps` rather
-   than the modifier (probed: a Skin modifier exposes only envelope and paint settings).
-4. **The test that actually matters** — **deformed vertex positions matching across hosts** for a
-   few poses. Everything before it proves the formats are self-consistent; only this proves
-   skinning works, and it is the analogue of the transform suite.
+3. **Skin weights — done in all four hosts.** The section is in `.krsgeo` (flag bit 2, joint
+   **names**, counts validated on both sides) and `.krsm` carries an optional `rig` reference, by
+   name, so a bound mesh reads without its skeleton present.
+   Every host keys weights off joint **names in vertex order**, which is exactly what the section
+   carries, and each one was found by probe rather than assumed:
+   **Maya** `skinCluster.weightList`; **Blender** vertex groups, named after the bones;
+   **Houdini** a `boneCapture` point attribute of `(index, weight)` pairs, with names from the
+   skeleton's point order; **3ds Max** `skinOps.getVertexWeight`/`setVertexWeights`.
+   The one that resisted: `rt.Bone()` produces an object **no Skin accepts** — `addBone` returns
+   True for it and binds nothing, with `getNumberBones` staying 0 — while
+   `rt.BoneSys.createBone` binds first try. Max's `create_joint` still uses `rt.Bone()`, which is
+   fine for skeletons and means a skeleton our own importer makes cannot be bound by our own
+   `write_weights` yet.
+4. **The cross-host deformed-vertex test — written, and failing for understood reasons.**
+   `tests/dcc/skin_deform.py` binds the same payload in each host, poses a joint and compares
+   canonical-space vertex positions. Its first real run found two ordering bugs in Blender, both of
+   which round-tripped perfectly *inside* Blender: the joint list came back weight-sorted, then
+   each vertex's influences did. It also proved the test itself was passing **vacuously** at first —
+   it asked the module for `write_weights` when only the plugin has it, so every host was skipped
+   and it still reported success. It now fails when no checks run.
+   Two test-side faults remain: each host's **pose** is applied as an absolute value rather than an
+   increment from the joint's rest transform (so a ±1 unit box lands ~8 units away), and the pose
+   must be the *same world-space rotation* in every host before the numbers are comparable across
+   hosts rather than only within one.
 3. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
    decision the format is waiting on. Shape-key animation already has a home: a track's target is
    a string, so it can name a shape key as easily as a joint.
