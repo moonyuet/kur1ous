@@ -1,0 +1,19 @@
+#!/bin/sh
+# Refuse to push a red tree.
+#
+# Committed under .githooks (enable with `git config core.hooksPath .githooks`) because several
+# pushes in this project went out with a failing gate, and a failing remote is worse than a slow
+# push. This is the fast half: the workspace tests and the DCC-free suites. The four hosts' suites
+# need a DCC each, so they stay a deliberate manual step.
+set -e
+
+echo "pre-push: cargo test --workspace"
+cargo test --workspace --quiet || { echo "pre-push: cargo tests failed, not pushing"; exit 1; }
+
+for suite in test_rig test_camera test_material_store test_python_api test_layout_apply \
+             test_look_plan test_assigner test_geometry_codec test_recursive_export; do
+    ./.venv/Scripts/python.exe "tests/$suite.py" >/dev/null \
+        || { echo "pre-push: tests/$suite.py failed, not pushing"; exit 1; }
+done
+
+echo "pre-push: green"
