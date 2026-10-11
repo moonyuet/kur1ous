@@ -25,3 +25,6 @@ tmp/
 
 # Houdini HDA backups written on every asset save (also excluded from the wheel)
 python/kur1ous/dcc/backup/
+# Built by scripts/build_wheel.ps1 (maturin); it drifted behind the crates once and
+# silently dropped a field from the Python API, so it is produced, not committed.
+python/kur1ous/_native.pyd
