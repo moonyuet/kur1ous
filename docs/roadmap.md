@@ -91,13 +91,11 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
 5. ~~**Decisions still open.**~~ **Resolved 2026-10-11.** *Specular*: Principled applies it
    to `reflect` with a note, MaterialX reports it as unexpressible — documented per profile
    rather than dropped. *Overwriting*: Houdini takes `reuse_existing`, and `False` builds beside
-   the artist's material (`skin_2`) instead of replacing it; **still to do** is the same flag in
-   Maya, which reuses a shader of the slot's name — Blender cannot collide (it renames duplicates
-   itself) and 3ds Max replaces a sub-material *within* a multi-material, which is a different
-   question. *Store writes*: a store and `import_look` touch only the slots a look names; a
+   the artist's material (`skin_2`) instead of replacing it — the half of this that is still owed
+   is the same flag in Maya, written up under *Later to-do* below. *Store writes*: a store and `import_look` touch only the slots a look names; a
    material for an unmentioned slot is left alone, which the unbound-slot checks already assert.
 
-### Camera — format done, integration next
+### Camera — done, all four hosts
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
 in place and tested. Outstanding:
 1. ~~**DCC import/export.**~~ **Done 2026-10-11 in all four hosts.** The
@@ -211,6 +209,16 @@ follow the new names.
 ### Combo (`.krsc`) and Library (`.krsl`)
 Reserved. A combo is model + look + light (+ later rig/cache); a library is a collection of
 looks/lights/presets. Both get easier once materials have a payload form.
+
+### Later to-do (before services and tooling)
+
+- **The overwrite flag in Maya.** Material item 5 settled overwriting as an explicit choice, and
+  Houdini implements it: `reuse_existing=False` builds `skin_2` beside the artist's material
+  rather than replacing it. **Maya is the one host where the flag still means something** — it
+  reuses a shader of the slot's name, so a look that should build beside the artist's shader
+  replaces it instead; `tests/dcc/maya_look_apply.py` is where the check belongs. Blender cannot
+  collide (it renames duplicates itself) and 3ds Max replaces a sub-material *within* a
+  multi-material, which is a different question, so neither needs one.
 
 ## Layer 3 — services and tooling
 
