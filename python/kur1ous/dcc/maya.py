@@ -17,6 +17,7 @@ layer) exports every mesh underneath it, one ``.krsm`` per mesh.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from array import array
@@ -53,6 +54,19 @@ _SET_TYPES = ("objectSet", "shadingEngine", "displayLayer", "renderLayer")
 
 # Tolerance (in UV space) used when welding coincident UVs on import.
 _UV_WELD_TOLERANCE = 1e-6
+
+
+def quaternion_from_euler(x, y, z):
+    """An XYZ euler rotation in radians as `(w, x, y, z)` - Maya's default rotation order."""
+    cx, sx = math.cos(x / 2.0), math.sin(x / 2.0)
+    cy, sy = math.cos(y / 2.0), math.sin(y / 2.0)
+    cz, sz = math.cos(z / 2.0), math.sin(z / 2.0)
+    return (
+        cx * cy * cz + sx * sy * sz,
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+    )
 
 
 def _require_cmds():
@@ -804,6 +818,39 @@ class MayaPlugin(DccPlugin):
             if (cmds.listRelatives(joint, parent=True) or [None])[0] is None
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
+
+    def read_animation(self, selection=None):
+        """Read this scene's joint animation as canonical scalar channels.
+
+        Probed: `keyframe` reports keys in **frames** and `currentUnit` reports the scene's rate, so
+        the frames are divided by the rate to reach the canonical seconds a clip stores. Joints key
+        euler angles and a clip carries quaternions, so each key is converted - pointwise, which is
+        valid because a keyed value is a sample rather than a curve.
+        """
+        cmds = _require_cmds()
+        rates = {"film": 24.0, "pal": 25.0, "ntsc": 30.0, "game": 15.0, "show": 48.0}
+        unit = cmds.currentUnit(query=True, time=True)
+        fps = rates.get(str(unit), 24.0)
+
+        channels = {}
+        components = ("qw", "qx", "qy", "qz")
+        for node in self.iter_skeletons(selection):
+            read = self.read_skeleton([node], name="probe")
+            if not read.joints:
+                continue
+            target = read.joints[0].name
+            # One entry per keyed attribute, so six channels replay each frame six times:
+            # the frames are a set, not a list.
+            for frame in sorted(set(cmds.keyframe(node, query=True, timeChange=True) or [])):
+                time = float(frame) / fps
+                for axis, channel in zip("XYZ", ("x", "y", "z")):
+                    value = cmds.getAttr("{}.translate{}".format(node, axis), time=frame)
+                    channels.setdefault((target, "translations." + channel), []).append((time, value))
+                euler = [cmds.getAttr("{}.rotate{}".format(node, axis), time=frame) for axis in "XYZ"]
+                quaternion = quaternion_from_euler(*[math.radians(value) for value in euler])
+                for component, value in zip(components, quaternion):
+                    channels.setdefault((target, "rotations." + component), []).append((time, value))
+        return fps, channels
 
     def key_transform(self, node, frame):
         """Key this joint's channels at `frame`.

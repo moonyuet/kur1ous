@@ -154,7 +154,26 @@ class DccPlugin(ABC):
         stored in world space need in order to compose the parent's world in.
         """
 
-    @abstractmethod
+    def key_transform(self, node, frame):
+        """Key whatever `set_local_transform` wrote, at a **frame**.
+
+        A frame rather than a time: the clip carries its own fps, so the conversion from canonical
+        seconds happens once, from the data. A host that used its scene's rate would produce
+        different animation in different hosts from the same clip. A host that cannot animate says
+        so - and it must say so here rather than at the call site, which is what an omitted
+        primitive costs: an AttributeError instead of a clear refusal.
+        """
+        raise NotImplementedError(f"animation is not implemented for {self.name} yet")
+
+    def read_animation(self, selection=None):
+        """Read this scene's joint animation as `(fps, {(target, channel): [(seconds, value)]})`.
+
+        Canonical seconds and scalar channels, so what this returns is the same kind of thing a
+        `.krsa` holds and `import_animation` applies - the two are inverses. A host that cannot
+        report its own animation says so.
+        """
+        raise NotImplementedError(f"animation capture is not implemented for {self.name} yet")
+
     def iter_targets(self, selection=None):
         """``[(target name, slot names)]`` for the nodes a look would apply to."""
 
@@ -443,6 +462,28 @@ class DccPlugin(ABC):
             )
             created[entry.name] = node
         return created
+
+    def export_animation(self, path, selection=None, name=None):
+        """Write this scene's animation as a `.krsa`; returns the `~kur1ous.animation.Clip`.
+
+        Reading is the host's job, because a host decides where a channel value lives - and its own
+        frame rate, which is what turns its frames back into the canonical seconds a clip stores.
+        Everything the format needs is done here: the tracks and the span.
+        """
+        from kur1ous.animation import Clip, Key, Track
+
+        fps, channels = self.read_animation(selection)
+        tracks = [
+            Track(target, channel, [Key(time, value) for time, value in keys])
+            for (target, channel), keys in sorted(channels.items())
+        ]
+        clip = Clip(name or os.path.splitext(os.path.basename(path))[0], tracks)
+        clip.fps = float(fps) if fps else None
+        span = [time for keys in channels.values() for time, _ in keys]
+        if span:
+            clip.start, clip.end = min(span), max(span)
+        clip.save(path)
+        return clip
 
     def import_animation(self, path, selection=None):
         """Key every joint a `.krsa` describes; returns the `~kur1ous.animation.Clip`.
