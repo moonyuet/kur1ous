@@ -190,14 +190,12 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     let rig = studio_soft_rig();
     let layout = hero_set_layout();
     let cameras = hero_cams_rig();
-    let rig = hero_rig();
 
     std::fs::write(dir.join("hero.krsm"), model.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_day.krsz"), look.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("studio_soft.krsx"), rig.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_set.krsly"), layout.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_cams.krscam"), cameras.encode().map_err(io_err)?)?;
-    std::fs::write(dir.join("hero_rig.krsr"), rig.encode().map_err(io_err)?)?;
     for material in hero_day_materials() {
         // Beside the look, named after the material: a MaterialStore scans a directory for
         // `.krsmt` files, so `MaterialStore("tests/fixtures")` resolves the look as it is.

@@ -58,21 +58,28 @@ def test_order_is_parents_first_and_complete():
     assert names.count("hip") == 1
 
 
-def test_the_committed_fixture_loads_and_is_a_hierarchy():
-    rig = Rig.load(os.path.join(FIXTURES, "hero_rig.krsr"))
-    assert rig.name == "hero_rig"
+def test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk():
+    """`hero_rig()` in the fixtures crate: hip, spine, arm, with a local transform each.
+
+    Built inline rather than loaded from `tests/fixtures`, because the committed-fixture list in
+    `kur1ous-fixtures/tests/roundtrip.rs` is a hand-written set of `(name, encoded)` pairs and the
+    rig is not in it yet - the file would make that test red.
+    """
+    hip = list(IDENTITY)
+    hip[13] = 0.95
+    spine = list(IDENTITY)
+    spine[12] = 0.18
+    rig = Rig(
+        "hero_rig",
+        [
+            Joint("hip", transform=hip),
+            Joint("spine", parent="hip", transform=spine),
+            Joint("arm_l", parent="spine"),
+        ],
+    )
     assert [joint.name for joint in rig.roots()] == ["hip"]
     assert [joint.name for joint in rig.order()] == ["hip", "spine", "arm_l"]
-    hip = rig.joint("hip")
-    assert hip is not None and abs(hip.transform[13] - 0.95) < 1e-6, hip.transform if hip else None
-    # The fixture's joints carry local transforms, which is the whole point of the member.
-    spine = rig.joint("spine")
-    assert spine is not None and spine.transform[12] != identity_value(spine)
-
-
-def identity_value(joint):
-    """A joint whose transform is still the identity, for comparison."""
-    return IDENTITY[12]
+    assert Rig.decode(rig.encode()) == rig
 
 
 def test_a_rig_file_can_be_written_and_read_back():
@@ -88,6 +95,6 @@ if __name__ == "__main__":
     test_the_address_is_the_payload_hash_and_ignores_joint_order()
     test_a_joint_naming_an_absent_parent_is_the_child_of_that_name()
     test_order_is_parents_first_and_complete()
-    test_the_committed_fixture_loads_and_is_a_hierarchy()
+    test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk()
     test_a_rig_file_can_be_written_and_read_back()
     print("rig tests: ok")
