@@ -29,18 +29,8 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 
 from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
-from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
-from kur1ous.dcc._look import (
-    COLOR_CHANNELS,
-    DEFAULT_POLICY,
-    LookApplication,
-    as_rgb,
-    as_scalar,
-    cannot_apply,
-    look_report,
-    resolve_material,
-)
+from kur1ous.dcc._look import COLOR_CHANNELS, DEFAULT_POLICY, LookApplication, as_rgb, as_scalar, cannot_apply, resolve_material
 from kur1ous.look import Look
 from kur1ous.model import Model
 
@@ -246,22 +236,6 @@ def _mesh_handles(api, mesh_paths):
         dag = selector.getDagPath(0)
         handles.append((mesh_path, dag, api.MFnMesh(dag)))
     return handles
-
-
-def _selected_mesh(cmds, api, mesh=None):
-    """Return ``(full_path, MDagPath, MFnMesh)`` for the first mesh selected.
-
-    Kept for single-mesh callers; :func:`export_model` uses the recursive
-    :func:`_collect_mesh_paths` directly.
-    """
-    if mesh is None:
-        selection = None
-    elif isinstance(mesh, str):
-        selection = [mesh]
-    else:
-        selection = list(mesh)
-    mesh_paths = _collect_mesh_paths(cmds, selection)
-    return _mesh_handles(api, mesh_paths[:1])[0]
 
 
 def _world_matrix(dag):

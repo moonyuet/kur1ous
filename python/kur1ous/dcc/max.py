@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import os
 import sys
-import math
 from array import array
 
 # Allow this file to be used as a standalone 3ds Max script: expose the
@@ -29,17 +28,7 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 
 from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
-from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair
-from kur1ous.dcc._look import (
-    COLOR_CHANNELS,
-    DEFAULT_POLICY,
-    LookApplication,
-    as_rgb,
-    as_scalar,
-    cannot_apply,
-    look_report,
-    resolve_material,
-)
+from kur1ous.dcc._look import DEFAULT_POLICY, LookApplication, as_rgb, as_scalar, cannot_apply, look_report, resolve_material
 from kur1ous.look import Look
 from kur1ous.model import Model
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
@@ -193,15 +182,6 @@ def _collect_geometry_nodes(rt, node=None):
         described = ", ".join(f"{_node_name(item)!r}" for item in selected[:5])
         raise ValueError(f"no meshes found under the selection: {described}")
     return ordered
-
-
-def _selected_node(rt, node=None):
-    """Return the first selected object (or the one named by ``node``).
-
-    Kept for single-object callers; :func:`export_model` uses the recursive
-    :func:`_collect_geometry_nodes` directly.
-    """
-    return _selected_nodes(rt, node)[0]
 
 
 def _world_matrix(node):
@@ -378,27 +358,6 @@ def _apply_corner_uvs(rt, obj, tris, tri_uvs, corner_uvs, tolerance=1e-6):
         meshop.setMapVert(obj, 1, i + 1, rt.point3(u, v, 0.0))
     for face, ids in enumerate(face_map):
         meshop.setMapFace(obj, 1, face + 1, rt.point3(*ids))
-
-
-def _rotate_verts(verts, rx, ry, rz):
-    """Rotate a flat ``x y z x y z ...`` float array by Euler degrees.
-
-    Applies Z, then Y, then X (extrinsic). For single-axis 90-degree rotations
-    the order is irrelevant. Returns a new ``array('f')``.
-    """
-    if not (rx or ry or rz):
-        return verts
-    cx, sx = math.cos(math.radians(rx)), math.sin(math.radians(rx))
-    cy, sy = math.cos(math.radians(ry)), math.sin(math.radians(ry))
-    cz, sz = math.cos(math.radians(rz)), math.sin(math.radians(rz))
-    out = array("f")
-    for i in range(0, len(verts), 3):
-        x, y, z = verts[i], verts[i + 1], verts[i + 2]
-        x, y = cz * x - sz * y, sz * x + cz * y
-        x, z = cy * x + sy * z, -sy * x + cy * z
-        y, z = cx * y - sx * z, sx * y + cx * z
-        out.extend((x, y, z))
-    return out
 
 
 def export_model(path, encoding="ascii", node=None, layout=None, bake=None):

@@ -20,7 +20,6 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 
 from kur1ous import _ensure_native  # noqa: E402
 from kur1ous.assigner import AssignmentReport, MatchPolicy  # noqa: E402
-from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair  # noqa: E402
 from kur1ous.dcc._look import (  # noqa: E402
     COLOR_CHANNELS,
     DEFAULT_POLICY,

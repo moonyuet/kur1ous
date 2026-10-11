@@ -28,7 +28,6 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 
 from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
-from kur1ous.dcc._export import plan_output_paths, require_polygons, write_pair
 from kur1ous.dcc._look import (
     DEFAULT_POLICY,
     LookApplication,
@@ -250,16 +249,6 @@ def _collect_geometries(hou, selection=None):
         )
         raise ValueError(f"no geometry found under the selection: {described}")
     return ordered
-
-
-def _selected_geometry(hou, node=None):
-    """Return ``(sop_node, obj_parent, hou.Geometry)`` for the first geometry.
-
-    Kept for single-node callers; :func:`export_model` uses the recursive
-    :func:`_collect_geometries` directly.
-    """
-    sop, obj, geo = _collect_geometries(hou, node)[0]
-    return sop, obj, geo
 
 
 def _world_matrix(obj):

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from kur1ous.assigner import AssignmentReport, MatchPolicy, SlotAssignment, plan_assignments
+from kur1ous.assigner import AssignmentReport, MatchPolicy, plan_assignments
 from kur1ous.look import Look
 from kur1ous.model import Model
 
@@ -220,12 +220,3 @@ def cannot_apply(dcc: str, extra: Optional[str] = None) -> NotImplementedError:
     if extra:
         message = f"{message} {extra}"
     return NotImplementedError(message)
-
-
-def unresolved_error(dcc: str, missing: Sequence[SlotAssignment], target: str) -> ValueError:
-    """Build the error for materials a resolver did not cover."""
-    addresses = ", ".join(entry.material for entry in missing)
-    return ValueError(
-        f"{dcc}: the resolver has no material for {addresses} (target {target!r}); "
-        "add them to the resolver mapping or call with strict=False to skip them"
-    )

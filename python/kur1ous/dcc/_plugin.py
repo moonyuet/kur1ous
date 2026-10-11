@@ -22,7 +22,7 @@ import importlib
 import os
 from abc import ABC, abstractmethod
 from array import array
-from typing import Dict, List, Optional, Sequence, Tuple, Type
+from typing import Dict, List, Optional, Sequence, Type
 
 from kur1ous.dcc._export import layout_path_for, plan_output_paths, require_polygons, write_pair
 from kur1ous.dcc._layout import (
