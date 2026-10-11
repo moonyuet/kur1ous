@@ -678,6 +678,66 @@ class BlenderPlugin(DccPlugin):
         )
         return camera
 
+    def scene_materials(self, selection=None):
+        """Read this file's materials back out: `(slot, Material)` pairs.
+
+        The reverse of `_apply_material_def`. Blender keeps a channel on a Principled BSDF input
+        socket, so a value is that socket's default and a texture is the Image Texture node wired
+        into it — the image's path is what the payload carries. A material with no Principled node
+        is skipped rather than guessed at, and one the scene does not use is still captured: a
+        look is about materials, not about what happens to be assigned.
+        """
+        bpy = _require_bpy()
+        from kur1ous.material import Material
+
+        captured = []
+        for material in sorted(bpy.data.materials, key=lambda item: item.name):
+            tree = getattr(material, "node_tree", None)
+            if tree is None:
+                continue
+            bsdf = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None:
+                continue
+
+            values = {}
+            textures = {}
+            for channel, names in _BLENDER_CHANNELS.items():
+                socket = _find_socket(bsdf, names)
+                if socket is None:
+                    continue
+                # A wired texture wins over the socket default, which is what the write side
+                # does too: it links a node for that channel and leaves the default alone.
+                source = next(
+                    (link.from_node for link in tree.links if link.to_socket == socket), None
+                )
+                if source is not None and getattr(source, "type", "") == "TEX_IMAGE":
+                    path = getattr(getattr(source, "image", None), "filepath", "")
+                    if path:
+                        textures[channel] = str(path)
+                        continue
+                default = getattr(socket, "default_value", None)
+                if default is None:
+                    continue
+                if hasattr(default, "__len__"):
+                    values[channel] = [float(component) for component in list(default)[:3]]
+                else:
+                    values[channel] = float(default)
+
+            captured.append(
+                (
+                    material.name,
+                    Material(
+                        name=material.name,
+                        # Blender has one material type, so the hint names it and is a no-op
+                        # on hosts without a matching profile.
+                        shader="principled",
+                        values=values,
+                        textures=textures,
+                    ),
+                )
+            )
+        return captured
+
     def scene_targets(self, selection=None):
         return [
             (mesh.name, [slot.name for slot in mesh.material_slots])
@@ -693,6 +753,11 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def export_look(path, selection=None, name=None, texture_directory=None):
+    """Capture the file's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
+    return _PLUGIN.export_look(path, selection, name, texture_directory)
 
 
 #: The plugin the module-level functions delegate to.

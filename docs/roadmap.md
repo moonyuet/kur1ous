@@ -57,7 +57,11 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    stays an address rather than vanishing. What remains here is cosmetic: the committed
    fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
    needs a real image file to hash; the mechanism is tested with a generated PNG instead.
-3. **A payload producer on the way out — the shared side and Houdini done 2026-10-11; three hosts owed.**
+3. **A payload producer on the way out — the shared side, Houdini and Blender done 2026-10-11; Maya and 3ds Max owed.**
+   **Blender** implements `scene_materials` too: a channel is a Principled BSDF input
+   socket's default, a texture is the Image Texture node wired into it, and a material with no
+   Principled node is skipped rather than guessed at. `tests/dcc/blender_look_export.py` checks
+   it against the writer the same way Houdini's does.
    `DccPlugin.export_look(path)` is the export-side entry point: it writes the look, a
    `.krsmt` per material to `<look>_materials/`, and returns the store, so a look captured in
    one host can be applied in another with no hand-written map. **Houdini implements
