@@ -114,11 +114,33 @@ impl Track {
 pub struct Clip {
     pub name: String,
     pub tracks: Vec<Track>,
+    /// Frames per second this clip was recorded at, when it came from a timeline.
+    ///
+    /// Canonical time is seconds, so this is metadata for round-tripping rather than the unit the
+    /// keys are stored in: USD calls the same idea `timeCodesPerSecond`, FBX calls it `TimeMode`.
+    /// `None` means the clip did not come from a frame-based source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f32>,
+    /// The span the clip was recorded over, in canonical seconds.
+    ///
+    /// An **explicit** range rather than a scene playback range, which is what lets two hosts
+    /// record the same clip from one rig. USD carries the same pair as `StartTimeCode` and
+    /// `EndTimeCode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f32>,
 }
 
 impl Clip {
     pub fn new(name: impl Into<String>, tracks: Vec<Track>) -> Self {
-        Self { name: name.into(), tracks }
+        Self {
+            name: name.into(),
+            tracks,
+            fps: None,
+            start: None,
+            end: None,
+        }
     }
 
     /// The clip's span: the last key in any track.
@@ -157,6 +179,20 @@ impl Clip {
 }
 
 // `encode`, `decode`, `address` and the `Member` impl, from the one macro every member shares.
+impl Default for Clip {
+    /// Everything empty, so a literal can say `..Default::default()` and keep compiling as the
+    /// format grows. `Clip` had no constructor: every test built it field by field.
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            tracks: Vec::new(),
+            fps: None,
+            start: None,
+            end: None,
+        }
+    }
+}
+
 kur1ous_index::member_impl!(Clip, RecordKind::Animation, VERSION);
 
 #[cfg(test)]
