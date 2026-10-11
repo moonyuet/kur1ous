@@ -47,6 +47,30 @@ bl_info = {
 _registered_classes = []
 
 
+def posed_armature_matrix(parent_matrix, flat):
+    """A joint's canonical local transform as an armature-space pose, parent composed.
+
+    This is the arithmetic `create_joint` uses to place an edit bone, which is the only Blender bone
+    code in this project a test has passed. A pose bone's `matrix` is the same quantity as an edit
+    bone's, so placement and animation are one expression - and nothing is conjugated by hand,
+    because Blender decomposes the assignment itself. The earlier version did conjugate, and the
+    stress probe showed the result was in the wrong frame: the rig is Z-up, so an asserted "armature
+    y of one metre" was the wrong expectation in the first place.
+    """
+    from mathutils import Matrix
+
+    return parent_matrix @ Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
+
+
+def local_from_armature_matrix(parent_matrix, matrix):
+    """The inverse: an armature-space pose as the joint's canonical local transform.
+
+    The composition `read_skeleton` already makes for a child, and the same one `read_animation`
+    needs: one expression, used by both readers.
+    """
+    return parent_matrix.inverted() @ matrix
+
+
 def _require_bpy():
     try:
         import bpy  # type: ignore
