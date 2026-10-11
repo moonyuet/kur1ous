@@ -162,7 +162,9 @@ def blender_host():
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
         modifier = mesh.modifiers.new(name="Armature", type="ARMATURE")
         modifier.object = armature
-        return created
+        # The armature rather than import_rig's edit bones: read_skeleton takes the object, and
+        # nothing here uses the bones directly - pose and scale_of each find the armature.
+        return armature
 
     def pose(created):
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
@@ -186,7 +188,7 @@ def blender_host():
         local = module._PLUGIN.rig_scene_transform(posed)
         bone.matrix = armature.pose.bones["hip"].matrix @ Matrix(
             [local[0:4], local[4:8], local[8:12], local[12:16]]
-        )
+        ).transposed()
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
 
@@ -219,6 +221,10 @@ def max_host():
 
     def make_mesh():
         mesh = rt.convertToMesh(rt.Box(length=2, width=2, height=2))
+        # Max's Box sits on the ground plane where every other host's cube is centred on the
+        # origin, so it is lifted by half its height. Leaving it was a whole unit of the
+        # cross-host difference - with identical posed spines on both sides.
+        mesh.pos = rt.Point3(0, 0, -1)
         mesh.name = "blob"
         return mesh
 
@@ -311,6 +317,17 @@ def main():
             rest = [canonical(name, point, factor) for point in positions(mesh)]
             print(f"  diag rest: {[tuple(round(v, 4) for v in point) for point in rest]}")
             pose(created)
+            # What the pose actually set, in canonical space and independent of the mesh: if three
+            # hosts agree here and their vertices differ, the fault is in the bind rather than the
+            # pose, and those are different fixes.
+            try:
+                posed_joint = plugin.read_skeleton(
+                    list(created.values()), name="spine"
+                ).joint("spine")
+                print(f"  diag posed spine local: "
+                      f"{[round(posed_joint.transform[i], 4) for i in (3, 7, 11)]}")
+            except Exception as exc:
+                print(f"  diag posed spine local: unreadable ({type(exc).__name__})")
             posed = [canonical(name, point, factor) for point in positions(mesh)]
 
             moved = [index for index in range(8)
