@@ -14,7 +14,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
-| Animation | `.krsa` | `0x0A` | **format done** — member, binding, Python API, sampling, one format for joints and shape keys; no DCC capture yet |
+| Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya and Blender |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | — | — | **not started** |
 | Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
@@ -157,6 +157,26 @@ the joint list.
 - Houdini's pose is an honest skip: its joints are a Python SOP's code, so posing means
   re-authoring that code.
 - `.krsa` and `.krsb` have formats, bindings, Python APIs and fixtures but no host capture or apply.
+
+### Skin deform in Blender — the last cross-host difference
+
+Maya and Max agree on every posed corner to four decimals, and `blender-versus-max` has collapsed
+onto `blender-versus-maya`: one host, one number, about 2.30 m. Blender's **rest** positions agree
+exactly with the other two, so the difference is in the pose rather than the bind.
+
+The write path is not the suspect. **Blender's animation suite passes** through the same
+`set_local_transform` on a pose bone, with heights verified as canonical metres - so the plugin
+writes a pose bone correctly. What differs is who computes the transform that gets written: the
+animation flow uses `_plugin.posed_transform`, while the deform test hand-rolls its own `pose_local`
+as `ROTATION @ rest`. Two arithmetics for one idea is the inconsistency every refactor in this
+document has been removing.
+
+**Next:** pose the deform test through the flow's arithmetic, then run the three hosts and read the
+number. If it does not move, assert an **absolute** armature-space value rather than a round trip: a
+canonical +1 m along Y must land at the fixture's rest plus one in the armature's own up-axis, which
+is `0.95 + 1 = 1.95` in z. The conjugation helper measured `1.0`, which is neither the expected
+value nor an obvious mapping. A round trip cannot catch that, because a systematic error cancels on
+the way back - which is why the helper passed its own stress test while this difference stayed put.
 
 ### Animation — all four hosts capture, two apply
 
