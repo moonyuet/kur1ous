@@ -10,6 +10,7 @@ from __future__ import annotations
 
 __version__ = "0.1.0"
 __all__ = [
+    "animation",
     "assigner",
     "camera",
     "layout",
@@ -38,4 +39,15 @@ def _ensure_native():
 
 
 # Import submodules last: they import `_ensure_native` from this package.
-from . import assigner, camera, layout, light, look, material, model, store  # noqa: E402
+from . import (  # noqa: E402
+    animation,
+    assigner,
+    camera,
+    layout,
+    light,
+    look,
+    material,
+    model,
+    rig,
+    store,
+)
