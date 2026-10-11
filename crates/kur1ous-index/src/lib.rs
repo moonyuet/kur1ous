@@ -10,7 +10,7 @@ pub mod mmap;
 pub mod record;
 
 pub use header::{Header, CONTAINER_MAGIC, HEADER_SIZE};
-pub use member::{decode_member, encode_member, Member, MemberError};
+pub use member::{decode_member, encode_member, member_address, Member, MemberError};
 pub use mmap::MappedFile;
 pub use record::{KRSRecord, RecordKind, MAGIC, RECORD_SIZE};
 

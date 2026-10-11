@@ -83,6 +83,15 @@ pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
     Ok(serde_json::from_slice(payload)?)
 }
 
+/// The content address of a member: the SHA-256 of its canonical payload.
+///
+/// This is the value a `.krsz` binding stores and a store indexes by, so the rule lives here
+/// beside the encoder that already computes it, rather than being repeated by every caller
+/// that needs an address without the container around it.
+pub fn member_address<T: Member>(value: &T) -> Result<[u8; 32], MemberError> {
+    Ok(kur1ous_hash::sha256(&serde_json::to_vec(value)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -140,7 +140,9 @@ dependencies = [
  "kur1ous-layout",
  "kur1ous-light",
  "kur1ous-look",
+ "kur1ous-material",
  "kur1ous-model",
+ "serde_json",
 ]
 
 [[package]]

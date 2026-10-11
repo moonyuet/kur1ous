@@ -5,6 +5,9 @@
 
 use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
+use kur1ous_material::Material;
+
+use serde_json::json;
 use kur1ous_light::{Light, LightRig};
 use kur1ous_look::{Look, MaterialBinding, TextureRef};
 use kur1ous_model::{Model, PayloadRef};
@@ -22,13 +25,28 @@ pub fn hero_model() -> Model {
 }
 
 /// The canonical `.krsz` look fixture: `hero_day`.
+///
+/// Its bindings carry the **real** addresses of [`hero_day_materials`], so a
+/// `kur1ous.store.MaterialStore` over this directory resolves the fixture with nothing
+/// missing. Texture references are still placeholder hashes: texture payloads are the next
+/// member, and the field already accepts an address.
 pub fn hero_day_look() -> Look {
+    let materials = hero_day_materials();
+    let address = |name: &str| -> [u8; 32] {
+        materials
+            .iter()
+            .find(|material| material.name == name)
+            .expect("the fixture material exists")
+            .address()
+            .expect("the fixture material hashes")
+    };
+
     Look::new(
         "hero_day",
         vec![
             MaterialBinding {
                 slot: "skin".into(),
-                material_hash: [0x22u8; 32],
+                material_hash: address("skin"),
                 textures: vec![
                     TextureRef {
                         channel: "albedo".into(),
@@ -42,7 +60,7 @@ pub fn hero_day_look() -> Look {
             },
             MaterialBinding {
                 slot: "eyes".into(),
-                material_hash: [0x55u8; 32],
+                material_hash: address("eyes"),
                 textures: vec![TextureRef {
                     channel: "albedo".into(),
                     texture_hash: [0x66u8; 32],
@@ -50,6 +68,33 @@ pub fn hero_day_look() -> Look {
             },
         ],
     )
+}
+
+/// The canonical `.krsmt` materials the `hero_day` look binds.
+///
+/// Three, because the model fixture has three slots: a look may leave one unbound, but a store
+/// that holds all three lets that be the artist's choice rather than a missing file.
+pub fn hero_day_materials() -> Vec<Material> {
+    vec![
+        Material::new("skin")
+            .with_shader("principled")
+            .with_value("color", json!([0.80, 0.62, 0.55]))
+            .with_value("roughness", 0.35)
+            .with_value("metallic", 0.0)
+            .with_texture("color", "skin_albedo.png"),
+        Material::new("cloth")
+            .with_shader("principled")
+            .with_value("color", json!([0.20, 0.24, 0.32]))
+            .with_value("roughness", 0.75)
+            .with_value("metallic", 0.0)
+            .with_texture("color", "cloth_albedo.png"),
+        Material::new("eyes")
+            .with_shader("principled")
+            .with_value("color", json!([0.10, 0.14, 0.22]))
+            .with_value("roughness", 0.15)
+            .with_value("metallic", 0.0)
+            .with_texture("color", "eye_albedo.png"),
+    ]
 }
 
 /// The canonical `.krsx` light rig fixture: `studio_soft` (provisional).
@@ -126,6 +171,14 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(dir.join("studio_soft.krsx"), rig.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_set.krsly"), layout.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_cams.krscam"), cameras.encode().map_err(io_err)?)?;
+    for material in hero_day_materials() {
+        // Beside the look, named after the material: a MaterialStore scans a directory for
+        // `.krsmt` files, so `MaterialStore("tests/fixtures")` resolves the look as it is.
+        std::fs::write(
+            dir.join(format!("{}.krsmt", material.name)),
+            material.encode().map_err(io_err)?,
+        )?;
+    }
     Ok(())
 }
 

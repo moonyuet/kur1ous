@@ -43,14 +43,13 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
 
 **To do, in order:**
 
-1. **A bound look fixture.** The committed `hero_day.krsz` binds placeholder patterns
-   (`[0x22; 32]` and `[0x55; 32]` in `kur1ous-fixtures`), not addresses, so no store can resolve
-   it. Generate `skin`/`cloth`/`eyes` payloads in the fixtures crate, rebuild the look so its
-   bindings are the real addresses, and add a test that a `MaterialStore` over `tests/fixtures/`
-   finds nothing missing for it. *Accept:* `store.missing(...)` is empty for the fixture look,
-   the fixture-bytes test still passes, and the five places that hard-code `"22" * 32` /
-   `"55" * 32` — `tests/test_look_plan.py` and the four look-apply suites — read the address
-   from the fixture instead.
+1. ~~**A bound look fixture.**~~ **Done 2026-10-11.** `hero_day_materials()` in
+   `kur1ous-fixtures` writes `skin`/`cloth`/`eyes` `.krsmt` payloads beside the look, and
+   `hero_day.krsz` binds their real addresses — `Material::address()` over the shared
+   `member_address`. `tests/test_material_store.py` proves a `MaterialStore` over
+   `tests/fixtures` finds nothing missing for it, and the four look-apply suites read the
+   address from the fixture by slot instead of hard-coding `0x22`/`0x55`. The fixtures-bytes
+   test then demanded regenerating the committed files, which is exactly what it is for.
 2. **Texture payloads.** `textures` holds a path today; give it an address — a KTX2 payload
    member, or content-addressed texture files — so a material's textures travel with it.
    *Accept:* a material whose colour texture is content-addressed resolves through the store and

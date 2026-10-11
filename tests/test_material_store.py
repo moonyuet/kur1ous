@@ -108,12 +108,34 @@ def test_a_look_can_bind_a_real_address():
     assert reloaded.bindings[0].material_hash.hex() == address
 
 
+def test_the_committed_fixture_look_resolves():
+    """The fixture look binds real addresses, so a store over tests/fixtures answers it.
+
+    This is the point of the pair: `hero_day.krsz` and the `.krsmt` payloads beside it are one
+    coherent thing, and every DCC look-apply suite reads its addresses from it rather than
+    hard-coding them.
+    """
+    fixtures = os.path.join(os.path.dirname(__file__), "fixtures")
+    look = Look.load(os.path.join(fixtures, "hero_day.krsz"))
+    store = MaterialStore(fixtures)
+
+    assert sorted(store.names()) == ["cloth", "eyes", "skin"], store.names()
+    bound = [binding.material_hash.hex() for binding in look.bindings]
+    assert store.missing(bound) == [], store.missing(bound)
+    for binding in look.bindings:
+        resolved = resolve_material(store, binding.material_hash.hex(), binding.slot)
+        assert resolved is not None, binding.slot
+        assert resolved.name == binding.slot, (resolved.name, binding.slot)
+    assert store.by_name("skin").values["roughness"] == 0.35
+
+
 if __name__ == "__main__":
     try:
         test_round_trip_and_address_stability()
         test_a_store_writes_reads_and_resolves()
         test_the_store_is_the_resolver_the_integrations_take()
         test_a_look_can_bind_a_real_address()
+        test_the_committed_fixture_look_resolves()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)

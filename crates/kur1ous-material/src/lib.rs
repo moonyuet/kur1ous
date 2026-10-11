@@ -52,8 +52,11 @@ impl Material {
     }
 
     /// Set a canonical channel value.
-    pub fn with_value(mut self, channel: impl Into<String>, value: Value) -> Self {
-        self.values.insert(channel.into(), value);
+    ///
+    /// Takes anything that converts into a JSON value, so a fixture can write `0.35` where a
+    /// caller with an existing `Value` can pass that instead.
+    pub fn with_value(mut self, channel: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.values.insert(channel.into(), value.into());
         self
     }
 
@@ -77,6 +80,14 @@ impl Material {
     /// Decode a `.krsmt` container.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         decode_member(bytes)
+    }
+
+    /// The material's content address — the value a `.krsz` binding carries for it.
+    ///
+    /// Available without building a container, because a look fixture or a capture path wants
+    /// the address itself rather than a file.
+    pub fn address(&self) -> Result<[u8; 32], DecodeError> {
+        kur1ous_index::member_address(self)
     }
 }
 
