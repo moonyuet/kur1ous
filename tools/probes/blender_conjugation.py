@@ -61,6 +61,17 @@ round_trip([math.cos(angle), 0.0, -math.sin(angle), 0.0,
             math.sin(angle), 0.0, math.cos(angle), 0.0,
             0.0, 0.0, 0.0, 1.0], "rotation survives the round trip")
 
+# The path the animation flow actually takes: set_local_transform on a pose bone, read back through
+# the inverse. Canonical in, canonical out - the earlier version compared against a scene matrix.
+CANONICAL = [1, 0, 0, 0, 0, 1, 0, 1.0, 0, 0, 1, 0, 0, 0, 0, 1]
+plugin.set_local_transform(bone, plugin.rig_scene_transform(Joint("hip", transform=CANONICAL)), None)
+bpy.context.view_layer.update()
+read_back = plugin.rig_canonical_transform(
+    [float(module.local_from_armature_matrix(IDENTITY, bone.matrix)[r][c]) for r in range(4) for c in range(4)]
+)
+check("set_local_transform on a pose bone survives the round trip",
+      [round(v, 4) for v in read_back], [round(v, 4) for v in CANONICAL], 1e-3)
+
 print("CHECK-OK" if not FAILURES else "CHECK-FAILED: " + "; ".join(FAILURES))
 print("PROBE-OK" if not FAILURES else "PROBE-FAILED")
 sys.exit(0 if not FAILURES else 1)

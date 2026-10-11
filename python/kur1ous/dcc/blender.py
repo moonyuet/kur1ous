@@ -638,8 +638,19 @@ class BlenderPlugin(DccPlugin):
     def set_local_transform(self, node, matrix, parent=None):
         from mathutils import Matrix
 
+        flat = list(matrix)
+        if hasattr(node, "bone"):
+            # A pose bone: `matrix` is armature-space, the same quantity `create_joint` assigns to
+            # an edit bone, so the placement arithmetic applies unchanged. The decomposition below
+            # would be wrong here - a pose bone's `location` is rest-relative and in the bone's own
+            # space, so a canonical transform written into it lands in the wrong frame, which the
+            # stress probe measured as location (0, 0, 1) for a metre along canonical Y.
+            parent_matrix = parent.matrix if parent is not None else Matrix.Identity(4)
+            node.matrix = posed_armature_matrix(parent_matrix, flat)
+            return
+
         translation, rotation, scale = Matrix(
-            [matrix[0:4], matrix[4:8], matrix[8:12], matrix[12:16]]
+            [flat[0:4], flat[4:8], flat[8:12], flat[12:16]]
         ).decompose()
         # Location/rotation/scale rather than a matrix: those are unambiguously local to the
         # parent, whereas matrix_world is derived and lags until a depsgraph evaluation.
