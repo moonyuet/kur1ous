@@ -841,6 +841,91 @@ class MayaPlugin(DccPlugin):
                 )
         return Rig(name or "rig", joints)
 
+    def _skin_cluster(self, mesh):
+        """The `skinCluster` bound to this mesh, if there is one.
+
+        Probed: `listConnections` finds nothing here - a bound mesh reports its deformer through
+        `listHistory`, which is what this walks.
+        """
+        cmds = _require_cmds()
+        for node in cmds.listHistory(mesh, pruneDagObjects=True) or []:
+            if cmds.objectType(node) == "skinCluster":
+                return node
+        return None
+
+    def read_weights(self, mesh):
+        """Read this mesh's skin weights.
+
+        Probed: a `skinCluster` keeps a `weightList` indexed by vertex, and each entry's `weights`
+        indexed by influence - so the read is one indexed `getAttr` per value rather than a query
+        per vertex, which would be unusable on a real mesh. It is already the rectangle the payload
+        wants, so no padding is needed here.
+        """
+        cmds = _require_cmds()
+        cluster = self._skin_cluster(mesh)
+        if cluster is None:
+            return {"joints": [], "indices": [], "weights": [], "influences": 0}
+
+        joints = list(cmds.skinCluster(cluster, query=True, influence=True) or [])
+        influences = len(joints)
+        vertex_count = cmds.polyEvaluate(mesh, vertex=True)
+        if not joints or not vertex_count:
+            return {"joints": joints, "indices": [], "weights": [], "influences": influences}
+
+        indices = []
+        values = []
+        for vertex in range(vertex_count):
+            for influence in range(influences):
+                value = float(
+                    cmds.getAttr("{}.weightList[{}].weights[{}]".format(cluster, vertex, influence))
+                )
+                indices.append(influence)
+                values.append(value)
+        return {
+            "joints": joints,
+            "indices": indices,
+            "weights": values,
+            "influences": influences,
+        }
+
+    def write_weights(self, mesh, weights):
+        """Apply skin weights to a mesh, binding it if it is not bound yet.
+
+        Maya needs the joints present to bind at all, which is why the payload carries names: the
+        bind and the weights arrive together.
+        """
+        cmds = _require_cmds()
+        joints = list(weights.get("joints") or [])
+        influences = int(weights.get("influences") or 0)
+        indices = list(weights.get("indices") or [])
+        values = list(weights.get("weights") or [])
+        if not joints or influences <= 0:
+            return mesh
+
+        cluster = self._skin_cluster(mesh)
+        if cluster is None:
+            present = [name for name in joints if cmds.objExists(name)]
+            if len(present) != len(joints):
+                raise ValueError(
+                    "cannot bind silently: these joints do not exist: "
+                    + ", ".join(name for name in joints if name not in present)
+                )
+            cluster = cmds.skinCluster(
+                *(present + [mesh]), toSelectedBones=True, name="{}_skin".format(mesh)
+            )[0]
+
+        for vertex in range(len(values) // influences if influences else 0):
+            for influence in range(influences):
+                offset = vertex * influences + influence
+                if offset >= len(indices) or offset >= len(values):
+                    break
+                attribute = "{}.weightList[{}].weights[{}]".format(cluster, vertex, influence)
+                if cmds.objExists(attribute) or cmds.attributeQuery(
+                    "weightList[{}]".format(vertex), node=cluster, exists=True
+                ):
+                    cmds.setAttr(attribute, float(values[offset]))
+        return mesh
+
     def scene_materials(self, selection=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
