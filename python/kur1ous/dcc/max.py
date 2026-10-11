@@ -856,6 +856,70 @@ class MaxPlugin(DccPlugin):
             # model-less placement is a Dummy and errors there.
             rt.update(node)
 
+    def iter_cameras(self, selection=None):
+        rt = _require_pymxs()
+        nodes = list(selection) if selection else self.selection()
+        return [node for node in nodes if rt.isKindOf(node, rt.camera)]
+
+    def create_camera(self, camera, name=None):
+        from kur1ous.dcc._layout import canonical_matrix_to_scene
+        from kur1ous.dcc.camera import fov_from_focal
+
+        rt = _require_pymxs()
+        unit = self.metres_per_unit()
+        node = rt.Freecamera()
+        node.name = name or camera.name or "kur1ous_camera"
+        # Max drives field of view rather than focal length, measured against the render
+        # aperture — probed: a camera has no film-back property at all.
+        node.fov = fov_from_focal(float(camera.focal_length), _render_aperture_mm(rt))
+        node.nearrange = float(camera.near_clip) / unit
+        node.farrange = float(camera.far_clip) / unit
+        if str(camera.kind).lower().startswith("ortho") and rt.isProperty(node, "orthoProjection"):
+            node.orthoProjection = True
+        flat = canonical_matrix_to_scene(camera.transform, "Z", unit, row_vector=True)
+        # Max is Z-up, and its transform is a world matrix of four rows with the translation
+        # in the last one.
+        node.transform = rt.Matrix3(
+            rt.Point3(flat[0], flat[1], flat[2]),
+            rt.Point3(flat[4], flat[5], flat[6]),
+            rt.Point3(flat[8], flat[9], flat[10]),
+            rt.Point3(flat[12], flat[13], flat[14]),
+        )
+        return node
+
+    def read_camera(self, node):
+        from kur1ous.camera import Camera
+        from kur1ous.dcc._layout import scene_matrix_to_canonical
+        from kur1ous.dcc.camera import focal_from_fov
+
+        rt = _require_pymxs()
+        unit = self.metres_per_unit()
+        aperture = _render_aperture_mm(rt)
+        ortho = bool(rt.getProperty(node, "orthoProjection")) if rt.isProperty(
+            node, "orthoProjection"
+        ) else False
+        camera = Camera(
+            name=str(node.name),
+            kind="orthographic" if ortho else "perspective",
+            focal_length=focal_from_fov(float(node.fov), aperture),
+            sensor_width=aperture,
+            near_clip=float(node.nearrange) * unit,
+            far_clip=float(node.farrange) * unit,
+        )
+        matrix = node.transform
+        camera.transform = scene_matrix_to_canonical(
+            [
+                matrix.row1.x, matrix.row1.y, matrix.row1.z, 0.0,
+                matrix.row2.x, matrix.row2.y, matrix.row2.z, 0.0,
+                matrix.row3.x, matrix.row3.y, matrix.row3.z, 0.0,
+                matrix.row4.x, matrix.row4.y, matrix.row4.z, 1.0,
+            ],
+            "Z",
+            unit,
+            row_vector=True,
+        )
+        return camera
+
     def scene_targets(self, selection=None):
         rt = _require_pymxs()
         return [
@@ -865,4 +929,28 @@ class MaxPlugin(DccPlugin):
 
 
 #: The plugin the module-level functions delegate to.
+def import_camera(path):
+    """Create every camera a `.krscam` describes — see `DccPlugin.import_camera`."""
+    return _PLUGIN.import_camera(path)
+
+
+def export_camera(path, selection=None, name=None):
+    """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
+    return _PLUGIN.export_camera(path, selection, name)
+
+
+def _render_aperture_mm(rt):
+    """Max's film back: the render aperture width in millimetres.
+
+    A Max camera has no film-back property — the probe enumerated its properties and there is
+    none — so the focal/FOV pair is measured against the render aperture, which defaults to
+    36 mm and is what Max itself uses.
+    """
+    try:
+        value = float(rt.GetRendApertureWidth())
+    except Exception:
+        return 36.0
+    return value if value > 0.0 else 36.0
+
+
 _PLUGIN = MaxPlugin()

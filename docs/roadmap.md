@@ -84,7 +84,7 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
 ### Camera — format done, integration next
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
 in place and tested. Outstanding:
-1. **DCC import/export — Maya, Blender and Houdini done 2026-10-11; 3ds Max owed.** The
+1. ~~**DCC import/export.**~~ **Done 2026-10-11 in all four hosts.** The
    contract is `iter_cameras`/`create_camera`/`read_camera` plus shared `import_camera` and
    `export_camera`, non-abstract so an unported host raises a named `NotImplementedError`
    instead of breaking. Conversion table, as probed rather than assumed: Maya's film aperture is
@@ -92,7 +92,10 @@ in place and tested. Outstanding:
    sensor with clips in scene units; **Houdini's `aperture` is millimetres, not inches** — its
    41.4214 default with a 50 mm focal is a ~45 degree view, where inches would make it 169 — and
    it carries `projection`, not `ortho`. Blender's `matrix_world` is stale until the depsgraph
-   runs, so reading it back needs a `view_layer.update()` first. Max is the one left: it drives
+   runs, so reading it back needs a `view_layer.update()` first. Max drives **FOV**, has no
+   film-back property at all — the pair measures against the render aperture width from
+   `GetRendApertureWidth` — and its system unit is **inches** by default, so `nearrange`,
+   `farrange` and the transform translation are not metres. Max is the one left: it drives
    **FOV**, which `dcc/camera.py` already converts and tests.
 2. ~~**Field review.**~~ **Decided 2026-10-11:** the v0.1 set stands, and sensor height,
    lens shift, shutter, focus distance and anamorphic squeeze are a deliberate v0.2 addition,

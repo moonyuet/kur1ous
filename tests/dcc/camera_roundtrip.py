@@ -69,11 +69,22 @@ def host():
     except ImportError:
         pass
 
-    import hou
+    try:
+        import hou
 
-    from kur1ous.dcc import houdini as module
+        from kur1ous.dcc import houdini as module
 
-    return "houdini", module, lambda nodes: [node.setSelected(True) for node in nodes]
+        return "houdini", module, lambda nodes: [node.setSelected(True) for node in nodes]
+    except ImportError:
+        pass
+
+    import pymxs
+
+    rt = pymxs.runtime
+
+    from kur1ous.dcc import max as module
+
+    return "max", module, lambda nodes: rt.select(list(nodes))
 
 
 def main():
@@ -124,10 +135,18 @@ def main():
             ortho is not None and ortho.kind == "orthographic",
             f"{ortho.kind if ortho else None}",
         )
+        # By name, not by index: a host is free to return its cameras in any order, and Max
+        # does not match the order the rig was written in.
+        reloaded = CameraRig.load(read_back)
+        reloaded_by_stem = {
+            "".join(ch for ch in camera.name if not ch.isdigit()): camera
+            for camera in reloaded.cameras
+        }
         check(
             "the written rig loads again",
-            CameraRig.load(read_back).cameras[0].focal_length == rig.cameras[0].focal_length,
-            "a .krscam written by the host round-trips",
+            reloaded_by_stem.get("hero_shot") is not None
+            and abs(reloaded_by_stem["hero_shot"].focal_length - 35.0) < 1e-3,
+            f"{[round(c.focal_length, 3) for c in reloaded.cameras]}",
         )
     finally:
         shutil.rmtree(root, ignore_errors=True)
