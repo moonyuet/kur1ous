@@ -1195,6 +1195,45 @@ class HoudiniPlugin(DccPlugin):
                 )
         return Rig(name or "rig", joints)
 
+    def set_frame(self, frame):
+        """Move Houdini's playbar, which is what makes a procedural rig re-cook."""
+        _require_hou().setFrame(int(round(frame)))
+
+    def read_animation(self, selection=None):
+        """Read this scene's animation as canonical channels, by stepping the frames.
+
+        Houdini's joints are a SOP's *cooked points* rather than nodes, so there is nothing to key
+        and no per-joint handle to ask for channels. The only honest read is a bake: set the frame,
+        let the SOP cook, and read the skeleton it produced - which is what per-frame sampling means
+        and the same shape as a baked `UsdSkel.Animation`. Capturing is therefore possible here and
+        applying is not, and the contract says so by raising for `animation_targets`.
+        """
+        hou = _require_hou()
+        nodes = list(selection) if selection else self.iter_skeletons()
+        first, last = hou.playbar.frameRange()
+        fps = float(hou.fps())
+
+        channels = {}
+        for frame in range(int(round(first)), int(round(last)) + 1):
+            hou.setFrame(frame)
+            time = frame / fps
+            for joint in self.read_skeleton(nodes).joints:
+                transform = list(joint.transform)
+                translation = (transform[3], transform[7], transform[11])
+                scale = (
+                    _length(transform[0:3]), _length(transform[4:7]), _length(transform[8:11])
+                )
+                quaternion = _quaternion_from_matrix(transform, scale)
+                for channel, value in (
+                    ("translations.x", translation[0]), ("translations.y", translation[1]),
+                    ("translations.z", translation[2]),
+                    ("rotations.qw", quaternion[0]), ("rotations.qx", quaternion[1]),
+                    ("rotations.qy", quaternion[2]), ("rotations.qz", quaternion[3]),
+                    ("scales.x", scale[0]), ("scales.y", scale[1]), ("scales.z", scale[2]),
+                ):
+                    channels.setdefault((joint.name, channel), []).append((time, float(value)))
+        return fps, channels
+
     def read_weights(self, mesh, skeleton=None):
         """Read a mesh's `boneCapture` weights.
 
@@ -1302,6 +1341,39 @@ def _joint_sop_code(entries):
         lines.append("point.setAttribValue(parent, %r)" % entry["parent"])
         lines.append("point.setAttribValue(transform, (%s,))" % values)
     return "\n".join(lines) + "\n"
+
+
+def _length(values):
+    """The magnitude of a three-vector, for a matrix column's scale."""
+    return sum(float(value) * float(value) for value in values) ** 0.5
+
+
+def _quaternion_from_matrix(flat, scale):
+    """A canonical row-major matrix's rotation as `(w, x, y, z)`.
+
+    The columns are unit-scaled first, so a scaled joint does not turn into a rotation. Houdini
+    carries the matrix rather than a quaternion, and a clip's vocabulary is quaternions.
+    """
+    columns = [
+        [float(flat[column]) / (scale[0] or 1.0) for column in (0, 4, 8)],
+        [float(flat[column]) / (scale[1] or 1.0) for column in (1, 5, 9)],
+        [float(flat[column]) / (scale[2] or 1.0) for column in (2, 6, 10)],
+    ]
+    m00, m01, m02 = columns[0]
+    m10, m11, m12 = columns[1]
+    m20, m21, m22 = columns[2]
+    trace = m00 + m11 + m22
+    if trace > 0.0:
+        root = (trace + 1.0) ** 0.5 * 2.0
+        return (0.25 * root, (m21 - m12) / root, (m02 - m20) / root, (m10 - m01) / root)
+    if m00 > m11 and m00 > m22:
+        root = (1.0 + m00 - m11 - m22) ** 0.5 * 2.0
+        return ((m21 - m12) / root, 0.25 * root, (m01 + m10) / root, (m02 + m20) / root)
+    if m11 > m22:
+        root = (1.0 + m11 - m00 - m22) ** 0.5 * 2.0
+        return ((m02 - m20) / root, (m01 + m10) / root, 0.25 * root, (m12 + m21) / root)
+    root = (1.0 + m22 - m00 - m11) ** 0.5 * 2.0
+    return ((m10 - m01) / root, (m02 + m20) / root, (m12 + m21) / root, 0.25 * root)
 
 
 def _capture_sop_code(influences, payload):
