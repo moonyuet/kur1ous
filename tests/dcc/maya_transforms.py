@@ -42,7 +42,30 @@ from maya import cmds  # noqa: E402
 from maya.api import OpenMaya as api  # noqa: E402
 
 from kur1ous import _ensure_native  # noqa: E402
-from kur1ous.dcc.maya import _scene_unit_scale, export_model, import_model  # noqa: E402
+from kur1ous.dcc.maya import export_model, import_model  # noqa: E402
+
+# Maya transforms are *attributes*, and attribute values are in the scene's display unit,
+# while the API itself is always centimetres. Reading a transform back therefore needs the
+# display unit, which is why this parse lives with the test rather than in the module.
+_LINEAR_UNITS = {
+    "mm": 0.001,
+    "cm": 0.01,
+    "m": 1.0,
+    "km": 1000.0,
+    "in": 0.0254,
+    "ft": 0.3048,
+    "yd": 0.9144,
+}
+
+
+def _metres_per_unit(cmds) -> float:
+    """Metres in Maya's display linear unit for the current scene."""
+    try:
+        unit = cmds.currentUnit(query=True, linear=True)
+    except (AttributeError, RuntimeError):
+        return 0.01
+    return _LINEAR_UNITS.get(str(unit).lower(), 0.01)
+
 
 UP_AXIS = "Y"
 # Maya's internal linear unit. Verified at runtime through exactWorldBoundingBox.
@@ -113,7 +136,7 @@ def main():
         for unit in ("cm", "m", "mm"):
             cmds.file(new=True, force=True)
             cmds.currentUnit(linear=unit)
-            current_unit_scale = _scene_unit_scale(cmds)
+            current_unit_scale = _metres_per_unit(cmds)
             print(
                 f"\n== Maya scene units: {unit} "
                 f"(exporter unit factor {current_unit_scale}) =="
@@ -128,7 +151,7 @@ def main():
                 cmds.file(new=True, force=True)
                 # A new scene resets the linear unit to Maya's default (cm).
                 cmds.currentUnit(linear=unit)
-                current_unit_scale = _scene_unit_scale(cmds)
+                current_unit_scale = _metres_per_unit(cmds)
 
                 transform, _fn = make_tetra("probe")
 
@@ -204,7 +227,7 @@ def handoff_export(directory):
     cases = {}
     for case, kwargs in probe.CASES:
         cmds.file(new=True, force=True)
-        unit_scale = _scene_unit_scale(cmds)  # transform attributes use display units
+        unit_scale = _metres_per_unit(cmds)  # transform attributes use display units
         transform, _fn = make_tetra("probe")
         set_case(transform, kwargs, unit_scale)
         cmds.select(transform, replace=True)

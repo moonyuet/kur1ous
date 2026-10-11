@@ -39,16 +39,6 @@ UP_AXIS = "Y"
 UNITS = "meters"
 
 # Meters per Maya linear unit. Maya defaults to centimeters.
-_LINEAR_UNITS = {
-    "mm": 0.001,
-    "cm": 0.01,
-    "m": 1.0,
-    "km": 1000.0,
-    "in": 0.0254,
-    "ft": 0.3048,
-    "yd": 0.9144,
-}
-
 # Maya's API always works in Maya's internal linear unit — the centimetre —
 # regardless of the scene's display unit: ``MFnMesh.getPoints`` and
 # ``MDagPath.inclusiveMatrix`` both return centimetres. Geometry conversion must
@@ -79,19 +69,6 @@ def _require_api():
     except ImportError as exc:  # pragma: no cover - only inside Maya
         raise RuntimeError("maya.api.OpenMaya is only available inside Maya") from exc
     return api
-
-
-def _scene_unit_scale(cmds) -> float:
-    """Meters per Maya *display* linear unit in the current scene (0.01 for cm).
-
-    Informational only: Maya's API does not use display units. Convert geometry
-    with :data:`_INTERNAL_METERS_PER_UNIT` instead.
-    """
-    try:
-        unit = cmds.currentUnit(query=True, linear=True)
-    except (AttributeError, RuntimeError):
-        return 0.01
-    return _LINEAR_UNITS.get(str(unit).lower(), 0.01)
 
 
 def _node_name(name) -> str:

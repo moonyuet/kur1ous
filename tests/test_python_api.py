@@ -113,21 +113,6 @@ def test_maya_transform_matrix():
     assert _apply_matrix(y_up, 0.0, 0.0, 0.0) == (0.01, 0.02, 0.03)
 
 
-def test_maya_scene_unit_scale():
-    from kur1ous.dcc import maya
-
-    class _FakeCmds:
-        def __init__(self, unit):
-            self.unit = unit
-
-        def currentUnit(self, query=False, linear=False):
-            return self.unit
-
-    assert maya._scene_unit_scale(_FakeCmds("cm")) == 0.01
-    assert maya._scene_unit_scale(_FakeCmds("m")) == 1.0
-    assert maya._scene_unit_scale(_FakeCmds("mm")) == 0.001
-
-
 def test_houdini_helpers():
     from kur1ous.dcc import houdini
 
@@ -231,7 +216,6 @@ if __name__ == "__main__":
     test_light_schema()
     test_assigner()
     test_maya_transform_matrix()
-    test_maya_scene_unit_scale()
     test_houdini_helpers()
     test_max_helpers()
     test_nuke_helpers()
