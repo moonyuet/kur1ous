@@ -171,38 +171,6 @@ def _gather_meshes(bpy, target):
     return ordered
 
 
-def _transform_matrix(obj, scale: float, world=None):
-    """Row-major 4x4 mapping object-local space to canonical Y-up meters.
-
-    ``world`` overrides the object's own world matrix. Passing the canonical identity
-    leaves the geometry in object space, which is what a captured layout needs — the
-    placement then lives in the layout instead of being baked twice.
-    """
-    np = _numpy()
-    if world is None:
-        # Build the world matrix explicitly from ``matrix_world`` rows. Converting a
-        # mathutils.Matrix via ``np.asarray`` follows the buffer protocol, which
-        # exposes column-major data and can yield the transpose (pushing the
-        # translation into the bottom row, which the Rust core ignores).
-        array = np.array(
-            [[obj.matrix_world[i][j] for j in range(4)] for i in range(4)],
-            dtype=np.float32,
-        )
-    else:
-        array = np.array(world, dtype=np.float32).reshape(4, 4)
-    axis = np.array(
-        [
-            [1,  0, 0, 0],
-            [0,  0, 1, 0],
-            [0, -1, 0, 0],
-            [0,  0, 0, 1],
-        ],
-        dtype=np.float32,
-    )
-
-    return axis @ (scale * array)
-
-
 def _extract_geometry(obj):
     """Pull positions, polygon topology and active UVs via foreach_get."""
     np = _numpy()

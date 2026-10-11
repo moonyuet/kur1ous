@@ -94,25 +94,6 @@ def _scene_unit_scale(cmds) -> float:
     return _LINEAR_UNITS.get(str(unit).lower(), 0.01)
 
 
-def _transform_matrix(scene_up: str, scale: float, world):
-    """Row-major 4x4 mapping object-local space to canonical Y-up meters.
-
-    ``world`` is the mesh's world matrix as a flat, row-major 4x4 in
-    column-vector convention (translation in the 4th column), matching what
-    the Rust core applies to object-space vertices.
-    """
-    scaled = [scale * value for value in world]
-    if scene_up == "Y":
-        return scaled
-    # Z-up source: (x, y, z) -> (x, z, -y), i.e. swap and negate rows 1 and 2.
-    return [
-        scaled[0], scaled[1], scaled[2], scaled[3],
-        scaled[8], scaled[9], scaled[10], scaled[11],
-        -scaled[4], -scaled[5], -scaled[6], -scaled[7],
-        scaled[12], scaled[13], scaled[14], scaled[15],
-    ]
-
-
 def _node_name(name) -> str:
     """Strip any component suffix: ``|group|pCubeShape1.f[0:5]`` -> the node."""
     return str(name).split(".")[0]
