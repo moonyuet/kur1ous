@@ -692,6 +692,21 @@ class BlenderPlugin(DccPlugin):
         bpy.ops.object.mode_set(mode="EDIT")
         return node
 
+    def animation_targets(self, selection=None):
+        """`{bone name: pose bone}` - Blender's joints are bones, not nodes.
+
+        Probed: a pose bone is only reachable once the armature has left edit mode, the same
+        requirement read_skeleton has and the same reason the skin pose needed it.
+        """
+        bpy = _require_bpy()
+        if getattr(bpy.context, "mode", "OBJECT") != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        targets = {}
+        for armature in self.iter_skeletons(selection):
+            for bone in armature.pose.bones:
+                targets[bone.name] = bone
+        return targets
+
     def key_transform(self, node, frame):
         """Key this handle's channels at `frame`.
 

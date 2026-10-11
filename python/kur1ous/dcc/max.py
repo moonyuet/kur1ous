@@ -978,6 +978,15 @@ class MaxPlugin(DccPlugin):
             )
         return captured
 
+    def animation_targets(self, selection=None):
+        """`{joint name: node}` - in Max a bone is a node, so it animates itself."""
+        targets = {}
+        for node in self.iter_skeletons(selection):
+            read = self.read_skeleton([node], name="probe")
+            if read.joints:
+                targets[read.joints[0].name] = node
+        return targets
+
     def iter_skeletons(self, selection=None):
         rt = _require_pymxs()
         nodes = list(selection) if selection else self.selection()
