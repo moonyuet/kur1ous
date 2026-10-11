@@ -57,7 +57,7 @@ def pose_local(rest):
     return _matmul_4x4(ROTATION, list(rest))
 TOLERANCE = 1e-3
 
-from kur1ous.rig import Joint  # noqa: E402
+from kur1ous.rig import Joint, Rig  # noqa: E402
 _FAILURES: list = []
 
 #: One vertex per corner of a box. Half are weighted to **hip alone**, and hip is the spine's
@@ -86,9 +86,15 @@ def check(label, condition, detail=""):
         _FAILURES.append(label)
 
 
-def canonical(host: str, point):
+#: Where the fixture puts the hip, in canonical metres: a host's own hip position divided by this
+#: is that host's unit factor. Derived rather than tabulated, which is how a 1 cm mesh once ended up
+#: beside a 95 cm skeleton.
+HIP_HEIGHT = 0.95
+
+
+def canonical(host: str, point, scale: float = 1.0):
     """A host's world point in canonical space: Y-up, right-handed, metres."""
-    x, y, z = (float(value) for value in point)
+    x, y, z = (float(value) / scale for value in point)
     if host == "max":
         # Z-up to Y-up: canonical Y is Max Z, and canonical Z is negative Max Y.
         return (x, -z, y)
@@ -133,7 +139,11 @@ def maya_host():
         return [cmds.xform(f"{mesh}.vtx[{i}]", query=True, translation=True, worldSpace=True)
                 for i in range(8)]
 
-    return "maya", module, make_mesh, bind, pose, positions
+    def scale_of(created):
+        hip = cmds.xform(created["hip"], query=True, translation=True, worldSpace=True)
+        return sum(value * value for value in hip) ** 0.5 / HIP_HEIGHT
+
+    return "maya", module, make_mesh, bind, pose, positions, scale_of
 
 
 def blender_host():
@@ -180,7 +190,16 @@ def blender_host():
         evaluated.to_mesh_clear()
         return points
 
-    return "blender", module, make_mesh, bind, pose, positions
+    def scale_of(created):
+        armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
+        # data.bones is empty until the armature leaves edit mode - the same trap the pose hit.
+        bpy.context.view_layer.objects.active = armature
+        if armature.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        head = armature.matrix_world @ armature.data.bones["hip"].head_local
+        return sum(value * value for value in head) ** 0.5 / HIP_HEIGHT
+
+    return "blender", module, make_mesh, bind, pose, positions, scale_of
 
 
 def max_host():
@@ -191,19 +210,30 @@ def max_host():
     from kur1ous.dcc import max as module
 
     def make_mesh():
-        mesh = rt.convertToMesh(rt.Box())
+        mesh = rt.convertToMesh(rt.Box(length=2, width=2, height=2))
         mesh.name = "blob"
         return mesh
 
     def bind(mesh):
-        # Max needs bones a Skin accepts, and the fixture's own importer makes rt.Bone() objects,
-        # so the bones are made here with the call the probe showed binding works with.
-        for index, name in enumerate(WEIGHTS["joints"]):
-            bone = rt.BoneSys.createBone(rt.Point3(index * 0.3, 0, 0),
-                                         rt.Point3(index * 0.3, 0, 0.9), rt.Point3(1, 0, 0))
-            bone.name = name
-        module._PLUGIN.write_weights(mesh, WEIGHTS)
-        return {name: rt.getNodeByName(name) for name in WEIGHTS["joints"]}
+        # The fixture's skeleton, with bones a Skin accepts: rt.Bone() produces objects addBone
+        # reports success for and binds nothing, so import_rig's own cannot be used here. Placement
+        # goes through the route import_rig and create_joint use, which is what makes the host's
+        # joint positions - and the unit factor derived from them - mean the fixture rather than a
+        # skeleton this test invented.
+        plugin = module._PLUGIN
+        bones = {}
+        for joint in Rig.load(FIXTURE).order():
+            bone = rt.BoneSys.createBone(
+                rt.Point3(0, 0, 0), rt.Point3(0, 0, 1), rt.Point3(1, 0, 0)
+            )
+            bone.name = joint.name
+            parent = bones.get(joint.parent)
+            if parent is not None:
+                bone.parent = parent
+            plugin.set_local_transform(bone, plugin.rig_scene_transform(joint), parent)
+            bones[joint.name] = bone
+        plugin.write_weights(mesh, WEIGHTS)
+        return bones
 
     def pose(created):
         plugin = module._PLUGIN
@@ -219,7 +249,11 @@ def max_host():
         live = mesh if rt.isKindOf(mesh, rt.Editable_mesh) else rt.convertToMesh(mesh)
         return [tuple(rt.getVert(live, index + 1)) for index in range(8)]
 
-    return "max", module, make_mesh, bind, pose, positions
+    def scale_of(created):
+        hip = created["hip"].transform.row4
+        return (hip.x ** 2 + hip.y ** 2 + hip.z ** 2) ** 0.5 / HIP_HEIGHT
+
+    return "max", module, make_mesh, bind, pose, positions, scale_of
 
 
 def houdini_host():
@@ -233,7 +267,7 @@ def houdini_host():
 def main():
     for build in (maya_host, blender_host, max_host):
         try:
-            name, module, make_mesh, bind, pose, positions = build()
+            name, module, make_mesh, bind, pose, positions, scale_of = build()
         except ImportError:
             continue
 
@@ -243,6 +277,12 @@ def main():
             continue
 
         print(f"=== {name} ===")
+        # Clear only this host's file. Clearing every host's made each run delete the others', so
+        # the comparison was left with nothing; leaving a stale one let it read a failed run's
+        # numbers, which is how it once reported a difference belonging to a different pose.
+        stale = os.path.join(tempfile.gettempdir(), f"kur1ous_skin_{name}.json")
+        if os.path.exists(stale):
+            os.remove(stale)
         try:
             mesh = make_mesh()
             created = bind(mesh)
@@ -258,10 +298,12 @@ def main():
                   all(abs(a - b) < TOLERANCE for a, b in zip(read.get("weights", []), WEIGHTS["weights"])),
                   f"{[round(v, 3) for v in read.get('weights', [])][:6]}")
 
-            rest = [canonical(name, point) for point in positions(mesh)]
+            factor = scale_of(created)
+            print(f"  diag scale: 1 canonical metre is {factor:.6g} host units")
+            rest = [canonical(name, point, factor) for point in positions(mesh)]
             print(f"  diag rest: {[tuple(round(v, 4) for v in point) for point in rest]}")
             pose(created)
-            posed = [canonical(name, point) for point in positions(mesh)]
+            posed = [canonical(name, point, factor) for point in positions(mesh)]
 
             moved = [index for index in range(8)
                      if any(abs(a - b) > TOLERANCE for a, b in zip(rest[index], posed[index]))]
@@ -272,7 +314,10 @@ def main():
 
             # The number the cross-host comparison needs: every vertex's posed position, in
             # canonical space, as one rounded tuple.
-            rounded = [tuple(round(v, 4) for v in point) for point in posed]
+            # Sorted, because the three hosts' primitives order their vertices differently: an
+            # index-by-index comparison measures that ordering rather than the deformation. Sorted
+            # positions are the same statement - where the eight corners ended up.
+            rounded = sorted(tuple(round(v, 4) for v in point) for point in posed)
             print(f"  posed: {rounded}")
             # Written out so the cross-host comparison is a diff of files, not a reading of four
             # separate transcripts.
