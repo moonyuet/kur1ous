@@ -673,6 +673,70 @@ class BlenderPlugin(DccPlugin):
         )
         return camera
 
+    def iter_skeletons(self, selection=None):
+        bpy = _require_bpy()
+        candidates = list(selection) if selection else list(bpy.data.objects)
+        return [obj for obj in candidates if obj.type == "ARMATURE"]
+
+    def open_skeleton(self, name=None):
+        """One armature object to hold the bones, entered in edit mode.
+
+        Probed: `edit_bones` only exists in edit mode, and entering it needs the object active.
+        """
+        bpy = _require_bpy()
+        armature = bpy.data.armatures.new(name or "kur1ous_rig")
+        node = bpy.data.objects.new(name or "kur1ous_rig", armature)
+        collection = getattr(bpy.context, "collection", None) or bpy.context.scene.collection
+        collection.objects.link(node)
+        bpy.context.view_layer.objects.active = node
+        bpy.ops.object.mode_set(mode="EDIT")
+        return node
+
+    def create_joint(self, joint, parent=None, skeleton=None):
+        from mathutils import Matrix
+
+        armature = skeleton if skeleton is not None else self.open_skeleton()
+        bone = armature.data.edit_bones.new(joint.name)
+        # Probed: a child bone's `matrix` is armature-space, not parent-relative, so the local
+        # transform has to compose the parent's matrix.
+        parent_matrix = parent.matrix if parent is not None else Matrix.Identity(4)
+        if parent is not None:
+            bone.parent = parent
+            bone.use_connect = False
+        flat = self.rig_scene_transform(joint)
+        bone.matrix = parent_matrix @ Matrix(
+            [flat[0:4], flat[4:8], flat[8:12], flat[12:16]]
+        )
+        return bone
+
+    def read_skeleton(self, nodes, name=None):
+        from kur1ous.rig import Joint, Rig
+
+        bpy = _require_bpy()
+        # Bones are only readable outside edit mode.
+        if getattr(bpy.context, "mode", "OBJECT") != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        joints = []
+        for armature in self.iter_skeletons(nodes) or list(nodes):
+            for bone in armature.data.bones:
+                parent = bone.parent
+                # `matrix_local` is armature-space, so a joint's local transform is the
+                # parent-relative product - the same composition the write side makes.
+                local = bone.matrix_local
+                if parent is not None:
+                    local = parent.matrix_local.inverted() @ local
+                joints.append(
+                    Joint(
+                        name=bone.name,
+                        parent=parent.name if parent is not None else None,
+                        transform=self.rig_canonical_transform(
+                            [local[i][j] for i in range(4) for j in range(4)]
+                        ),
+                    )
+                )
+        return Rig(name or "rig", joints)
+
     def scene_materials(self, selection=None):
         """Read this file's materials back out: `(slot, Material)` pairs.
 
@@ -753,6 +817,16 @@ def export_camera(path, selection=None, name=None):
 def export_look(path, selection=None, name=None, texture_directory=None):
     """Capture the file's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
     return _PLUGIN.export_look(path, selection, name, texture_directory)
+
+
+def import_rig(path):
+    """Create every joint a `.krsr` describes — see `DccPlugin.import_rig`."""
+    return _PLUGIN.import_rig(path)
+
+
+def export_rig(path, selection=None, name=None):
+    """Write the selected skeleton as a `.krsr` — see `DccPlugin.export_rig`."""
+    return _PLUGIN.export_rig(path, selection, name)
 
 
 #: The plugin the module-level functions delegate to.

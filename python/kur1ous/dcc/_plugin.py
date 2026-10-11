@@ -366,8 +366,17 @@ class DccPlugin(ABC):
         """Every skeleton under ``selection`` (or the current selection), in walk order."""
         raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
 
-    def create_joint(self, joint, parent=None):
-        """Create one joint at its **local** transform, parented to ``parent`` when given."""
+    def open_skeleton(self, name=None):
+        """Open the container a host hangs joints on, or ``None`` when it needs none.
+
+        Maya's joints are free-standing nodes, so it needs nothing; Blender's bones live inside
+        one armature object, so creating any joint means having that object first. Returning a
+        handle keeps that difference in the host instead of in shared state.
+        """
+        return None
+
+    def create_joint(self, joint, parent=None, skeleton=None):
+        """Create one joint at its **local** transform, under ``skeleton`` and ``parent``."""
         raise NotImplementedError(f"skeleton import is not implemented for {self.name} yet")
 
     def read_skeleton(self, nodes, name=None):
@@ -407,9 +416,10 @@ class DccPlugin(ABC):
 
         rig = Rig.load(path)
         created = {}
+        skeleton = self.open_skeleton(rig.name)
         for joint in rig.order():
             parent = created.get(joint.parent) if joint.parent else None
-            created[joint.name] = self.create_joint(joint, parent)
+            created[joint.name] = self.create_joint(joint, parent, skeleton)
         return created
 
     def export_rig(self, path, selection=None, name=None):

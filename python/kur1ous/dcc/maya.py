@@ -805,7 +805,7 @@ class MayaPlugin(DccPlugin):
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
 
-    def create_joint(self, joint, parent=None):
+    def create_joint(self, joint, parent=None, skeleton=None):
         cmds = _require_cmds()
         node = cmds.joint(name=joint.name)
         if parent is not None:
