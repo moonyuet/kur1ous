@@ -126,9 +126,9 @@ mod tests {
 
     fn hero_rig() -> Rig {
         let mut hip = IDENTITY;
-        hip[13] = 0.95;
+        hip[7] = 0.95;
         let mut spine = IDENTITY;
-        spine[12] = 0.18;
+        spine[3] = 0.18;
         Rig::new(
             "hero_rig",
             vec![
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn a_different_rig_is_a_different_address() {
         let mut other = hero_rig();
-        other.joints[0].transform[13] = 1.2;
+        other.joints[0].transform[7] = 1.2;
         assert_ne!(hero_rig().address().unwrap(), other.address().unwrap());
     }
 

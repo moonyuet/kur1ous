@@ -66,9 +66,9 @@ def test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk():
     rig is not in it yet - the file would make that test red.
     """
     hip = list(IDENTITY)
-    hip[13] = 0.95
+    hip[7] = 0.95
     spine = list(IDENTITY)
-    spine[12] = 0.18
+    spine[3] = 0.18
     rig = Rig(
         "hero_rig",
         [
@@ -88,7 +88,7 @@ def test_the_committed_fixture_loads():
     assert rig.name == "hero_rig"
     assert [joint.name for joint in rig.order()] == ["hip", "spine", "arm_l"]
     hip = rig.joint("hip")
-    assert hip is not None and abs(hip.transform[13] - 0.95) < 1e-6, hip.transform if hip else None
+    assert hip is not None and abs(hip.transform[7] - 0.95) < 1e-6, hip.transform if hip else None
 
 
 def test_a_rig_file_can_be_written_and_read_back():

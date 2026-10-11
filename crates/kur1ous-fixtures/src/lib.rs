@@ -165,12 +165,12 @@ pub fn hero_cams_rig() -> CameraRig {
 /// with a real local transform on every joint, and small enough to read.
 pub fn hero_rig() -> Rig {
     let mut hip = IDENTITY;
-    hip[13] = 0.95;
+    hip[7] = 0.95;
     let mut spine = IDENTITY;
-    spine[12] = 0.18;
+    spine[3] = 0.18;
     let mut arm = IDENTITY;
-    arm[12] = 0.42;
-    arm[13] = 0.10;
+    arm[3] = 0.42;
+    arm[7] = 0.10;
     Rig::new(
         "hero_rig",
         vec![
