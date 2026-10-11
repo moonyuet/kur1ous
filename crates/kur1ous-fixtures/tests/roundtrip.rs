@@ -57,6 +57,12 @@ fn the_canonical_fixtures_are_still_written_byte_for_byte() {
                 .encode()
                 .expect("encode cameras"),
         ),
+        (
+            "hero_rig.krsr",
+            kur1ous_fixtures::hero_rig()
+                .encode()
+                .expect("encode rig"),
+        ),
     ] {
         let committed =
             std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));

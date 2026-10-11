@@ -196,6 +196,12 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(dir.join("studio_soft.krsx"), rig.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_set.krsly"), layout.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_cams.krscam"), cameras.encode().map_err(io_err)?)?;
+    // Inline on purpose: `rig` above is the light rig, and shadowing it once wrote the
+    // skeleton into studio_soft.krsx — the byte-for-byte test caught exactly that.
+    std::fs::write(
+        dir.join("hero_rig.krsr"),
+        hero_rig().encode().map_err(io_err)?,
+    )?;
     for material in hero_day_materials() {
         // Beside the look, named after the material: a MaterialStore scans a directory for
         // `.krsmt` files, so `MaterialStore("tests/fixtures")` resolves the look as it is.

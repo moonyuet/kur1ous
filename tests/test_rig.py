@@ -82,6 +82,15 @@ def test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk():
     assert Rig.decode(rig.encode()) == rig
 
 
+def test_the_committed_fixture_loads():
+    """`tests/fixtures/hero_rig.krsr` is the same rig every binding shares."""
+    rig = Rig.load(os.path.join(FIXTURES, "hero_rig.krsr"))
+    assert rig.name == "hero_rig"
+    assert [joint.name for joint in rig.order()] == ["hip", "spine", "arm_l"]
+    hip = rig.joint("hip")
+    assert hip is not None and abs(hip.transform[13] - 0.95) < 1e-6, hip.transform if hip else None
+
+
 def test_a_rig_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_rig_")
     path = os.path.join(directory, "hero_rig.krsr")
@@ -96,5 +105,6 @@ if __name__ == "__main__":
     test_a_joint_naming_an_absent_parent_is_the_child_of_that_name()
     test_order_is_parents_first_and_complete()
     test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk()
+    test_the_committed_fixture_loads()
     test_a_rig_file_can_be_written_and_read_back()
     print("rig tests: ok")
