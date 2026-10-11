@@ -124,18 +124,22 @@ To do:
 
 ## Layer 2 — assembly
 
-### Layout — half done
-Import works in four DCCs. Outstanding, and blocked on one decision:
-1. **Capture (DCC → `.krsly`)**: `export_model(..., layout=...)` writing one node per mesh,
-   `parent` from the DAG/collection/container hierarchy, `model` = the `.krsm` stem, and a
-   shared `scene_matrix_to_canonical` inverse of the existing conversion.
-2. **The blocker**: geometry blobs currently bake the **world** transform, so local
-   transforms in a layout would double-transform on import. §3.1 already prescribes the fix —
-   record the local transform *instead of* baking — but it changes what a `.krsm` contains
-   when exported with a layout, so it needs a decision.
-3. **Then**: the two-DCC nested-group round trip (§3.1's own acceptance test) and wiring
-   `assigner.plan_for_layout` so one look can be fanned across a whole set from a DCC session.
-4. Model-less nodes (pure transforms) now import correctly as empties in all four DCCs.
+### Layout — done, both directions
+
+`export_model(..., layout=True)` captures the hierarchy as a `.krsly` beside the fan-out — one
+node per mesh, `model` = the `.krsm` stem, `parent` = the parent's node name when that parent
+is in the set, and the **local** transform in canonical space. Placement then leaves the
+geometry and lives in the layout (`bake="world"` restores the old behaviour and is the default
+with no layout). `import_layout` applies it, parents first, creating an empty for a node with
+no model, and `plan_look_for_layout` fans one look across every placement keyed by node name.
+Verified by `tests/dcc/cross_layout_roundtrip.py` (capture in Maya, apply in Blender) plus a
+capture → re-import check in each of the four DCCs.
+
+Two small things remain. Imported objects are named after their **model**, so node names do not
+survive a second capture — positions, structure and the layout itself do; the fix is one line
+per DCC in `import_layout`. And a `reuse_existing=False` material import re-points the Material
+SOP, which **renames the scene's slots** (`skin` → `skin_2`), so a later look import has to
+follow the new names.
 
 ### Combo (`.krsc`) and Library (`.krsl`)
 Reserved. A combo is model + look + light (+ later rig/cache); a library is a collection of
@@ -151,6 +155,7 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | Payload compression | not started | prerequisite for caches |
 | Canonical time | not started | prerequisite for animation and caches |
 | Nuke parity | stub | excluded from build/deploy by decision |
+| Plugin architecture | 4 near-copies + 1 stub, no base class | refactor to a base class + registry — itemised in `python/kur1ous/dcc/todo_list.md` |
 | CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
 | `docs/architecture.md` | **stale** | missing Max/Nuke, missing the geometry/layout/camera/fixtures crates, claims KTX2 and zip store-mode, says Python 3.9+ (the wheel is `abi3-py311`) |
 
@@ -197,5 +202,10 @@ Ordered by dependency, not by size:
    reference VDB rather than embedding it.
 6. **Material store shape** — a material payload member plus on-disk resolution
    (recommended), or keep host-supplied resolvers indefinitely.
-7. **Houdini shader backend** — third-party timing: Principled now, MaterialX when
-   Karma/Solaris is on the table.
+7. **Houdini shader backend** — *settled*: implemented as pluggable profiles, Principled by
+   default, with MaterialX (`mtlxstandard_surface`, textures wired as `mtlximage` nodes)
+   available per call. The only open question is **when MaterialX becomes the default**,
+   which is a Karma/Solaris timing decision.
+8. **Plugin API stability** — treat the DCC base class as a documented extension point for
+   third-party plugins, with a conformance suite any new DCC must pass (recommended), or keep
+   it internal and refactor for our own four only.

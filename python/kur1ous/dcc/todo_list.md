@@ -1,6 +1,85 @@
 # kur1ous — dev backlog
 
-## Recently closed (nothing open here)
+## Open — for your attention
+
+- [ ] **Refactor the DCC integrations onto a plugin base class, and the Rust members onto
+      one trait.** Goal: consistency, readability, and a base to optimise from.
+
+      **Evidence (measured 2026-10-11).** Five DCC modules, 3,914 lines: `houdini.py` 1,102,
+      `max.py` 958, `maya.py` 895, `blender.py` 742, `nuke.py` 217. Thirteen functions exist
+      in two or more of them, and roughly **1,300 of those lines are copies** of a function
+      that already exists in a sibling: `export_model` ×5 (34–111 lines each), `import_look`
+      ×5, `import_model` ×5, `_transform_matrix` ×5, `import_layout` ×4, `plan_look` ×4,
+      `_apply_material_def` ×4, `_extract_geometry` ×4, `_scene_unit_scale` ×4,
+      `_world_matrix` ×3, `_assign_materials` ×2, `_node_name` ×2. One of them,
+      `plan_look_for_layout`, is **byte-identical in all four** integrations.
+
+      **Python design — a plugin contract plus template methods.**
+      * `kur1ous/dcc/_plugin.py`: `DccPlugin`, an ABC whose *abstract* methods are only the
+        primitives a host can provide — `name`, `up_axis`, `metres_per_unit()`,
+        `iter_meshes(selection)`, `extract_geometry(mesh)`, `world_matrix(mesh)` (in the
+        host's own convention), `parent_name(mesh)`, `create_empty(name)`,
+        `set_local_transform(node, matrix)`, `set_parent(child, parent)`,
+        `create_mesh(model)`, `material_slots(node)`, `apply_material(node, definition)`,
+        `selection()`, `select(nodes)`.
+      * The *concrete* methods are the shared orchestration, written once: `export_model`
+        (including the `layout=` capture block), `import_model`, `import_layout`,
+        `plan_look_for_layout`, `plan_look`, `import_look`, `_transform_matrix`, and the
+        node-naming helper that currently differs per DCC.
+      * Each DCC becomes a child class — `MayaPlugin`, `BlenderPlugin`, `MaxPlugin`,
+        `HoudiniPlugin`, `NukePlugin` — holding only what is genuinely host-specific, plus a
+        registry (`register`/`load`) that picks the plugin for the running host instead of
+        callers importing four modules by name. Adding a DCC becomes one child class rather
+        than a fifth copy.
+      * The present module-level functions stay as thin wrappers over a singleton, so
+        `kur1ous.dcc.maya.export_model(...)` and every existing test keep working.
+
+      **What must stay in the child class** — the refactor must not paper these over: Max's
+      world-space `snapshotAsMesh` and its world-matrix `.transform`; Blender's depsgraph
+      staleness and Z-up axis; Houdini's HDA install, `shop_materialpath` and OBJ-input
+      parenting, and its `/mat` shader profiles; Maya's centimetre internal units and
+      selection-based API; and each host's own row- vs column-vector matrix convention.
+
+      **Rust design — one trait, one error, one macro.**
+      * `kur1ous-index`: a `Member` trait (`KIND`, `VERSION`, payload serialisation) with one
+        `encode_member`/`decode_member` pair, so `.krsm`, `.krsz`, `.krsx`, `.krsly` and
+        `.krscam` stop repeating `to_payload`/`encode`/`decode`.
+      * One shared `DecodeError`/`EncodeError` instead of the **eight** near-identical
+        `Display` + `Error` + `From<serde_json::Error>` blocks across six crates (`camera`
+        and `geometry` have two each).
+      * `kur1ous-py`: a macro for the `encode_X`/`decode_X` pairs — six of them today, all
+        mechanically identical — leaving the geometry buffer functions as the special case
+        they are.
+
+      **Acceptance.** Every suite green after each step; nothing public removed
+      (`kur1ous.dcc.<dcc>.<fn>` and the binding names unchanged); a new **conformance suite**
+      (`tests/dcc/plugin_conformance.py`) running the same checks against every registered
+      plugin, so a new DCC is verified by construction; and a measured drop in the DCC
+      package (target: under 2,600 lines) with the duplicated-function count at zero.
+
+      **Sequencing.** (1) Extract the identical pieces first — `plan_look_for_layout`, the
+      capture block, the `_transform_matrix` axis branch — no API change, lowest risk.
+      (2) Add `_plugin.py` and port **Maya** only, with the conformance suite.
+      (3) Port Blender, Max, Houdini and Nuke one at a time, suites green after each.
+      (4) Rust: the `Member` trait and shared error first, then the binding macro.
+      (5) Document the contract as a plugin guide and update `docs/architecture.md`, whose
+      stack diagram has no plugin layer at all today.
+
+      **Optimisation — measure, don't feel.** A micro-benchmark harness first (export/import
+      of a 100k-polygon mesh, a multi-material mesh, a 100-node layout), then the wins the
+      refactor makes visible:
+      * the PyO3 payload path serialises twice (Python `json.dumps`, then a Rust re-encode)
+        where the geometry path already uses the buffer protocol — give the JSON members the
+        same treatment;
+      * Houdini's `import_layout` decodes each sidecar a second time to recover `face_slots`,
+        so one decode per model would do;
+      * per-node host calls repeated inside loops (`listRelatives`, `view_layer.update()`,
+        `worldTransform()`) collapse to one pass per export;
+      * `_layout.py` re-loads and re-hashes each `.krsm` per node — cache by path;
+      * the resolver seam still leaves the caller supplying a look's material payloads; the
+        store-backed resolver (see `docs/roadmap.md`) removes that work entirely.
+
+## Recently closed
 
 Deferred to a later patch, by decision: a store-backed material resolver (a material
 payload addressed by `material_hash` plus the KTX2 texture store, replacing the
