@@ -28,8 +28,19 @@ from kur1ous.model import Model  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
-SKIN = bytes([0x22] * 32)
-EYES = bytes([0x55] * 32)
+def _slot_hash_from_fixture(slot):
+    """The address the fixture look binds for `slot`, so nothing here hard-codes one."""
+    from kur1ous.look import Look
+
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "hero_day.krsz")
+    for binding in Look.load(path).bindings:
+        if binding.slot == slot:
+            return bytes(binding.material_hash)
+    raise SystemExit(f"the fixture look has no {slot!r} binding")
+
+
+SKIN = _slot_hash_from_fixture("skin")
+EYES = _slot_hash_from_fixture("eyes")
 
 
 def fixture_model():
