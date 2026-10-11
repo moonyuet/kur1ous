@@ -14,7 +14,9 @@ materials, and no caller has to invent a hash or write a map by hand.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
 from typing import Dict, Iterable, Iterator, List, Optional
 
 from .material import Material
@@ -30,6 +32,93 @@ def _hex(address) -> str:
     return str(address).lower()
 
 
+class TextureStore:
+    """A directory of texture files, indexed by the SHA-256 of their bytes.
+
+    A texture's content address is the hash of the file, so the same image is the same address
+    wherever it came from and however it was named. That is what lets a material's ``textures``
+    map carry an address instead of a path, and this turns the address back into a path — which
+    is all a DCC integration needs in order to set a texture.
+
+    Deliberately not a KTX2 codec: any file can be addressed, so a look can refer to the
+    textures an artist already has, and a KTX2 member can land later without changing this.
+    """
+
+    #: What a store will index by default. Addressing is content-based, so the list only
+    #: decides what to *look* at, never what is valid.
+    EXTENSIONS = (
+        ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".tx",
+        ".ktx2", ".hdr", ".tga", ".bmp", ".psd",
+    )
+
+    def __init__(self, directory: Optional[str] = None) -> None:
+        self.directory = directory
+        self._by_address: Dict[str, str] = {}
+        if directory:
+            self.load(directory)
+
+    def add(self, path: str, save: bool = True) -> str:
+        """Index a texture file and return its content address."""
+        address = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        # First one wins: identical bytes are the same texture, wherever they came from.
+        self._by_address.setdefault(address, path)
+        if save and self.directory and not self._inside_directory(path):
+            os.makedirs(self.directory, exist_ok=True)
+            stem, extension = os.path.splitext(os.path.basename(path))
+            shutil.copyfile(path, os.path.join(self.directory, f"{stem}_{address[:12]}{extension}"))
+        return address
+
+    def load(self, directory: Optional[str] = None) -> int:
+        """Index every texture-like file in ``directory``; returns how many were read."""
+        directory = directory or self.directory
+        if not directory or not os.path.isdir(directory):
+            return 0
+        self.directory = directory
+        found = 0
+        for name in sorted(os.listdir(directory)):
+            if os.path.splitext(name)[1].lower() in self.EXTENSIONS:
+                self.add(os.path.join(directory, name), save=False)
+                found += 1
+        return found
+
+    def resolve(self, address) -> Optional[str]:
+        """The path holding ``address``, or ``None`` when this store does not have it."""
+        return self._by_address.get(_hex(address))
+
+    def __getitem__(self, address) -> str:
+        return self._by_address[_hex(address)]
+
+    def get(self, address, default=None):
+        return self._by_address.get(_hex(address), default)
+
+    def __call__(self, address) -> Optional[str]:
+        return self.resolve(address)
+
+    def __contains__(self, address) -> bool:
+        return _hex(address) in self._by_address
+
+    def __len__(self) -> int:
+        return len(self._by_address)
+
+    def addresses(self) -> List[str]:
+        """Every address held, sorted."""
+        return sorted(self._by_address)
+
+    def paths(self) -> List[str]:
+        """Every path held, sorted."""
+        return sorted(self._by_address.values())
+
+    def missing(self, addresses: Iterable) -> List[str]:
+        """Which of ``addresses`` this store cannot answer, as hex."""
+        return [hexed for hexed in map(_hex, addresses) if hexed not in self._by_address]
+
+    def _inside_directory(self, path: str) -> bool:
+        """Whether ``path`` already lives in this store's directory."""
+        if not self.directory:
+            return False
+        return os.path.dirname(os.path.abspath(path)) == os.path.abspath(self.directory)
+
+
 class MaterialStore:
     """A directory of materials, indexed by content address.
 
@@ -37,10 +126,17 @@ class MaterialStore:
     want; give it a directory and every added material is written beside the rest.
     """
 
-    def __init__(self, directory: Optional[str] = None) -> None:
+    def __init__(self, directory: Optional[str] = None, textures=None) -> None:
         self.directory = directory
         self._by_address: Dict[str, Material] = {}
         self._by_name: Dict[str, str] = {}
+        # A texture store, or a directory to make one from. Given one, `resolve` hands back
+        # materials whose texture references have become paths, which is the only form a DCC
+        # integration can use — so nothing downstream has to know about addresses.
+        if isinstance(textures, TextureStore) or textures is None:
+            self.textures = textures
+        else:
+            self.textures = TextureStore(textures)
         if directory:
             self.load(directory)
 
@@ -82,15 +178,46 @@ class MaterialStore:
 
     # ------------------------------------- resolving: every form the seam accepts
 
-    def resolve(self, address) -> Optional[Material]:
-        """The material at ``address``, or ``None`` — the seamless "not found" answer."""
+    def raw(self, address) -> Optional[Material]:
+        """The material exactly as stored, with texture references left as addresses."""
         return self._by_address.get(_hex(address))
 
+    def resolve(self, address) -> Optional[Material]:
+        """The material at ``address``, ready for a host: ``None`` when it has nothing.
+
+        With a texture store attached, every texture reference that resolves becomes a path, so
+        a DCC integration receives something it can actually set. A reference the store cannot
+        answer is left as it is rather than dropped, so a material never silently loses a
+        channel — the application notes are where a gap should show up.
+        """
+        material = self._by_address.get(_hex(address))
+        if material is None or self.textures is None or not material.textures:
+            return material
+
+        resolved = {}
+        changed = False
+        for channel, reference in material.textures.items():
+            path = self.textures.resolve(reference)
+            if path is None:
+                resolved[channel] = reference
+            else:
+                resolved[channel] = path
+                changed = True
+        if not changed:
+            return material
+        return Material(
+            name=material.name,
+            shader=material.shader,
+            values=dict(material.values),
+            textures=resolved,
+        )
+
     def __getitem__(self, address) -> Material:
-        return self._by_address[_hex(address)]
+        return self.resolve(address)
 
     def get(self, address, default=None):
-        return self._by_address.get(_hex(address), default)
+        found = self.resolve(address)
+        return default if found is None else found
 
     def __call__(self, address) -> Optional[Material]:
         return self.resolve(address)

@@ -6,6 +6,7 @@ The point of this suite is the seam: a look binds addresses, the store answers t
 DCC integrations already accept exactly this shape of resolver, so nothing needed adapting.
 """
 
+import hashlib
 import os
 import shutil
 import sys
@@ -16,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 from kur1ous.dcc._look import MaterialDef, resolve_material  # noqa: E402
 from kur1ous.look import Look, MaterialBinding  # noqa: E402
 from kur1ous.material import Material  # noqa: E402
-from kur1ous.store import MaterialStore  # noqa: E402
+from kur1ous.store import MaterialStore, TextureStore  # noqa: E402
 
 ROOT = tempfile.mkdtemp(prefix="kur1ous_material_")
 
@@ -129,6 +130,48 @@ def test_the_committed_fixture_look_resolves():
     assert store.by_name("skin").values["roughness"] == 0.35
 
 
+#: A 1x1 transparent PNG — small, valid, and enough to prove a texture can be addressed.
+TINY_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c6300010000050001"
+    "0d0a2db40000000049454e44ae426082"
+)
+
+
+def test_textures_travel_as_addresses_and_arrive_as_paths():
+    """A material carries a texture's address; a store turns it back into a path for a host."""
+    textures_dir = os.path.join(ROOT, "textures")
+    os.makedirs(textures_dir, exist_ok=True)
+    source = os.path.join(ROOT, "skin_albedo.png")
+    with open(source, "wb") as handle:
+        handle.write(TINY_PNG)
+
+    textures = TextureStore(textures_dir)
+    address = textures.add(source)
+    assert address == hashlib.sha256(TINY_PNG).hexdigest()
+    assert textures.resolve(address) == source
+    # The same bytes under another name are the same texture.
+    copy = os.path.join(ROOT, "another_name.png")
+    with open(copy, "wb") as handle:
+        handle.write(TINY_PNG)
+    assert textures.add(copy, save=False) == address
+    assert textures.missing([address, "ff" * 32]) == ["ff" * 32]
+
+    store = MaterialStore(os.path.join(ROOT, "looks_textured"), textures=textures)
+    store.add(Material(name="skin", values={"roughness": 0.35}, textures={"color": address}))
+
+    raw = store.raw(store.addresses()[0])
+    assert raw.textures["color"] == address, "the payload keeps the address"
+
+    ready = store.resolve(store.addresses()[0])
+    assert ready.textures["color"] == source, "the host gets a path"
+
+    # A texture the store cannot answer stays an address rather than vanishing.
+    store.add(Material(name="ghost", textures={"color": "ff" * 32}))
+    ghost = store.by_name("ghost")
+    assert ghost.textures["color"] == "ff" * 32
+
+
 if __name__ == "__main__":
     try:
         test_round_trip_and_address_stability()
@@ -136,6 +179,7 @@ if __name__ == "__main__":
         test_the_store_is_the_resolver_the_integrations_take()
         test_a_look_can_bind_a_real_address()
         test_the_committed_fixture_look_resolves()
+        test_textures_travel_as_addresses_and_arrive_as_paths()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)

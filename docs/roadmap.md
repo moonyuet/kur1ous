@@ -50,10 +50,13 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    `tests/fixtures` finds nothing missing for it, and the four look-apply suites read the
    address from the fixture by slot instead of hard-coding `0x22`/`0x55`. The fixtures-bytes
    test then demanded regenerating the committed files, which is exactly what it is for.
-2. **Texture payloads.** `textures` holds a path today; give it an address — a KTX2 payload
-   member, or content-addressed texture files — so a material's textures travel with it.
-   *Accept:* a material whose colour texture is content-addressed resolves through the store and
-   applies in one DCC with the texture set on the material.
+2. ~~**Texture payloads.**~~ **Done 2026-10-11.** `kur1ous.store.TextureStore` addresses any
+   texture file by the SHA-256 of its bytes — no image encoder needed — and a `MaterialStore`
+   built with one hands hosts materials whose `textures` are **paths**, so the DCC layer is
+   unchanged and nothing downstream knows about addresses. A reference the store cannot answer
+   stays an address rather than vanishing. What remains here is cosmetic: the committed
+   fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
+   needs a real image file to hash; the mechanism is tested with a generated PNG instead.
 3. **A payload producer on the way out.** Nothing writes `.krsmt` while authoring: a look
    exported from a scene still needs its materials written by hand. Add the export-side capture,
    so a look taken from one DCC arrives in another with its materials beside it. *Accept:*
