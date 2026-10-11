@@ -143,9 +143,13 @@ still a rig. Kind `0x09`, extension `.krsr`, `encode`/`decode`/`address` through
 `Member` trait, and `encode_rig`/`decode_rig` in the binding from the same macro line every other
 member uses.
 
+A `hero_rig` fixture ships beside the others, `python/kur1ous/rig.py` is the Python API
+(including `order()`, the parents-first walk the DCC side will need), and `tests/test_rig.py`
+covers the round trip, the address, the parent rule and the fixture.
+
 What is *not* here yet: bind poses as a separate concept (a rest transform is a transform like any
-other, so nothing needed one), a `.krsr` fixture, skin weights (they belong to the mesh, not the
-skeleton), and any host integration — no DCC creates or reads a skeleton yet.
+other, so nothing needed one), skin weights (they belong to the mesh, not the skeleton), and any
+host integration — no DCC creates or reads a skeleton yet, which is where the rig work goes next.
 The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
 named joints with transforms**, which is `LayoutNode` again with bind poses.
 

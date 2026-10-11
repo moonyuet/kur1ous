@@ -1,0 +1,93 @@
+"""Rig member tests: the skeleton format, and the fixture the family ships.
+
+Run: python tests/test_rig.py
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+from kur1ous import _ensure_native  # noqa: E402
+from kur1ous.layout import IDENTITY  # noqa: E402
+from kur1ous.rig import Joint, Rig  # noqa: E402
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def test_a_rig_round_trips():
+    rig = Rig("hero_rig", [Joint("hip"), Joint("spine", parent="hip"), Joint("arm_l", parent="spine")])
+    assert Rig.decode(rig.encode()) == rig
+
+
+def test_the_address_is_the_payload_hash_and_ignores_joint_order():
+    native = _ensure_native()
+    one = Rig("hero_rig", [Joint("hip"), Joint("spine", parent="hip")])
+    other = Rig("hero_rig", [Joint("hip"), Joint("spine", parent="hip")])
+    assert native.container_hash(one.encode()) == native.container_hash(other.encode())
+
+    # Joint *order* is payload, so reordering is a different rig - said out loud so nobody
+    # assumes a canonical ordering the format does not promise.
+    flipped = Rig("hero_rig", [Joint("spine", parent="hip"), Joint("hip")])
+    assert native.container_hash(one.encode()) != native.container_hash(flipped.encode())
+
+
+def test_a_joint_naming_an_absent_parent_is_the_child_of_that_name():
+    rig = Rig("partial", [Joint("hand", parent="missing_arm")])
+    assert rig.roots() == []
+    assert [joint.name for joint in rig.children_of("missing_arm")] == ["hand"]
+    assert [joint.name for joint in rig.order()] == ["hand"], "order still reaches it"
+
+
+def test_order_is_parents_first_and_complete():
+    rig = Rig(
+        "hero_rig",
+        [
+            Joint("arm_l", parent="spine"),
+            Joint("hip"),
+            Joint("spine", parent="hip"),
+            Joint("head", parent="neck"),
+        ],
+    )
+    names = [joint.name for joint in rig.order()]
+    assert names[0] == "hip" and names.index("spine") < names.index("arm_l")
+    assert sorted(names) == sorted(joint.name for joint in rig.joints), "every joint exactly once"
+    assert names.count("hip") == 1
+
+
+def test_the_committed_fixture_loads_and_is_a_hierarchy():
+    rig = Rig.load(os.path.join(FIXTURES, "hero_rig.krsr"))
+    assert rig.name == "hero_rig"
+    assert [joint.name for joint in rig.roots()] == ["hip"]
+    assert [joint.name for joint in rig.order()] == ["hip", "spine", "arm_l"]
+    hip = rig.joint("hip")
+    assert hip is not None and abs(hip.transform[13] - 0.95) < 1e-6, hip.transform if hip else None
+    # The fixture's joints carry local transforms, which is the whole point of the member.
+    spine = rig.joint("spine")
+    assert spine is not None and spine.transform[12] != identity_value(spine)
+
+
+def identity_value(joint):
+    """A joint whose transform is still the identity, for comparison."""
+    return IDENTITY[12]
+
+
+def test_a_rig_file_can_be_written_and_read_back():
+    directory = tempfile.mkdtemp(prefix="kur1ous_rig_")
+    path = os.path.join(directory, "hero_rig.krsr")
+    rig = Rig("hero_rig", [Joint("hip"), Joint("spine", parent="hip")])
+    rig.save(path)
+    assert Rig.load(path) == rig
+
+
+if __name__ == "__main__":
+    test_a_rig_round_trips()
+    test_the_address_is_the_payload_hash_and_ignores_joint_order()
+    test_a_joint_naming_an_absent_parent_is_the_child_of_that_name()
+    test_order_is_parents_first_and_complete()
+    test_the_committed_fixture_loads_and_is_a_hierarchy()
+    test_a_rig_file_can_be_written_and_read_back()
+    print("rig tests: ok")

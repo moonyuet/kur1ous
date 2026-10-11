@@ -6,6 +6,7 @@
 use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
+use kur1ous_rig::{Joint, Rig, IDENTITY};
 
 use serde_json::json;
 use kur1ous_light::{Light, LightRig};
@@ -158,6 +159,28 @@ pub fn hero_cams_rig() -> CameraRig {
     CameraRig::new("hero_cams", vec![hero, insert])
 }
 
+/// The canonical `.krsr` rig fixture: `hero_rig`, a three-joint spine with one arm.
+///
+/// Hip at 0.95 m up, spine 0.18 m out from it, arm off the spine — enough to be a hierarchy
+/// with a real local transform on every joint, and small enough to read.
+pub fn hero_rig() -> Rig {
+    let mut hip = IDENTITY;
+    hip[13] = 0.95;
+    let mut spine = IDENTITY;
+    spine[12] = 0.18;
+    let mut arm = IDENTITY;
+    arm[12] = 0.42;
+    arm[13] = 0.10;
+    Rig::new(
+        "hero_rig",
+        vec![
+            Joint::new("hip").at(hip),
+            Joint::new("spine").under("hip").at(spine),
+            Joint::new("arm_l").under("spine").at(arm),
+        ],
+    )
+}
+
 /// Write the canonical fixtures into `dir`.
 pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -167,12 +190,14 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     let rig = studio_soft_rig();
     let layout = hero_set_layout();
     let cameras = hero_cams_rig();
+    let rig = hero_rig();
 
     std::fs::write(dir.join("hero.krsm"), model.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_day.krsz"), look.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("studio_soft.krsx"), rig.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_set.krsly"), layout.encode().map_err(io_err)?)?;
     std::fs::write(dir.join("hero_cams.krscam"), cameras.encode().map_err(io_err)?)?;
+    std::fs::write(dir.join("hero_rig.krsr"), rig.encode().map_err(io_err)?)?;
     for material in hero_day_materials() {
         // Beside the look, named after the material: a MaterialStore scans a directory for
         // `.krsmt` files, so `MaterialStore("tests/fixtures")` resolves the look as it is.

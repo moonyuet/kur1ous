@@ -6,8 +6,8 @@
 //! so the same rule layouts use reaches every joint exactly once and a partial skeleton is still
 //! a rig.
 //!
-//! The transform convention is the family's: right-handed, Y-up, metres, translation in the last
-//! row of a row-vector 4x4. A bind pose is a transform like any other, so nothing assumes a rest
+//! The transform convention is the family's: row-major 4x4, translation in the fourth column,
+//! right-handed Y-up metres. A bind pose is a transform like any other, so nothing assumes a rest
 //! pose away.
 
 use kur1ous_index::{decode_member, encode_member, member_address, Member, RecordKind};

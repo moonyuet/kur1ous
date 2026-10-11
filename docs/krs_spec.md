@@ -74,6 +74,7 @@ be iterated as a contiguous `KRSRecord` array directly over the mapped region.
 | 0x07 | Layout  |
 | 0x08 | Camera  |
 | 0x0D | Material |
+| 0x09 | Rig |
 
 ## The `.krs` JSON form
 

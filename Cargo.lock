@@ -142,6 +142,7 @@ dependencies = [
  "kur1ous-look",
  "kur1ous-material",
  "kur1ous-model",
+ "kur1ous-rig",
  "serde_json",
 ]
 

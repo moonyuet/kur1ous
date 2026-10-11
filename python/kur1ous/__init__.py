@@ -17,6 +17,7 @@ __all__ = [
     "look",
     "material",
     "model",
+    "rig",
     "store",
     "__version__",
 ]

@@ -11,6 +11,7 @@ kur1ous-look = { workspace = true }
 kur1ous-light = { workspace = true }
 kur1ous-camera = { workspace = true }
 kur1ous-material = { workspace = true }
+kur1ous-rig = { workspace = true }
 serde_json = { workspace = true }
 kur1ous-layout = { workspace = true }
 

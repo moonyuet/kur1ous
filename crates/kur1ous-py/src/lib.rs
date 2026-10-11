@@ -356,6 +356,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_layout, m)?)?;
     m.add_function(wrap_pyfunction!(encode_material, m)?)?;
     m.add_function(wrap_pyfunction!(decode_material, m)?)?;
+    // The `member_functions!` invocations above declare these; adding them here is what
+    // exposes them, and the two lists have to stay in step.
+    m.add_function(wrap_pyfunction!(encode_rig, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_rig, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
