@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import warnings
 from abc import ABC, abstractmethod
 from array import array
 from typing import Dict, List, Optional, Sequence, Type
@@ -443,6 +444,68 @@ class DccPlugin(ABC):
             created[entry.name] = node
         return created
 
+    def import_animation(self, path, selection=None):
+        """Key every joint a `.krsa` describes; returns the `~kur1ous.animation.Clip`.
+
+        The clip is stepped across its own span at its own rate and asked for a pose at each time,
+        which is a bake - what per-frame sampling means. A frame rather than a time reaches
+        `key_transform`, so the seconds-to-frames conversion happens once, from the data, instead of
+        each host substituting its scene's rate.
+        """
+        from kur1ous.animation import Clip
+        from kur1ous.rig import Joint
+
+        clip = Clip.load(path)
+        if clip.fps is None:
+            raise ValueError(
+                f"{os.path.basename(path)} records no fps, and a clip without a rate cannot say "
+                "which frame a key falls on - guessing the scene's rate is how two hosts produce "
+                "different animation from the same clip"
+            )
+
+        # Read each node on its own to learn its name, rather than pairing a filtered list with an
+        # unfiltered one by index: read_skeleton drops what it cannot read, so a zip misaligns the
+        # moment a scene holds anything that is not a joint. The whole-rig read is still what gives
+        # the format's order and the parent names.
+        nodes = list(self.iter_skeletons(selection))
+        by_name = {}
+        for node in nodes:
+            read = self.read_skeleton([node], name="probe")
+            if read.joints:
+                by_name[read.joints[0].name] = node
+        rig = self.read_skeleton(nodes)
+        parents = {joint.name: by_name.get(joint.parent) for joint in rig.joints}
+
+        start = clip.start if clip.start is not None else 0.0
+        end = clip.end if clip.end is not None else clip.duration()
+        rate = float(clip.fps)
+        # The clip's targets, in the format's order - not every joint in the scene. A clip is a
+        # statement about specific targets, and keying the joints it does not name would write
+        # "this joint does not move", which is not what it said. Rig.order() still decides the
+        # order, so a parent is posed before the children that compose against it.
+        joint_by_name = {joint.name: joint for joint in rig.joints}
+        targets = set(clip.targets())
+        for missing in sorted(targets - set(joint_by_name)):
+            warnings.warn(f"{os.path.basename(path)} names {missing!r}, which this scene has no joint for")
+
+        for step in range(int(round((end - start) * rate)) + 1):
+            time = start + step / rate
+            pose = clip.pose(time)
+            for joint in rig.order():
+                if joint.name not in targets:
+                    continue
+                node = by_name.get(joint.name)
+                if node is None:
+                    continue
+                posed = Joint(
+                    name=joint.name,
+                    parent=joint.parent,
+                    transform=posed_transform(pose, joint.name, joint.transform),
+                )
+                self.set_local_transform(node, self.rig_scene_transform(posed), parents.get(joint.name))
+                self.key_transform(node, time * rate)
+        return clip
+
     def import_rig(self, path):
         """Create every joint a `.krsr` describes; returns ``{joint name: node}``.
 
@@ -512,6 +575,48 @@ class DccPlugin(ABC):
         )
         rig.save(path)
         return rig
+
+
+def quaternion_matrix(quaternion):
+    """A canonical row-major 4x4 from `(w, x, y, z)`, translation in the fourth column."""
+    w, x, y, z = quaternion
+    return [
+        1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0.0,
+        2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0.0,
+        2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+
+
+def posed_transform(pose, target, rest):
+    """A joint's canonical local transform from a clip pose.
+
+    A channel the clip names overrides; a channel it does not comes from the joint's rest
+    translation, or rest values for rotation and scale. That matters: a clip animating only
+    `rotations.qy` must rotate the joint where it stands rather than move it to the origin.
+    """
+    def value(channel, fallback):
+        return float(pose.get((target, channel), fallback))
+
+    translation = [
+        value("translations.x", rest[3]),
+        value("translations.y", rest[7]),
+        value("translations.z", rest[11]),
+    ]
+    quaternion = (
+        value("rotations.qw", 1.0),
+        value("rotations.qx", 0.0),
+        value("rotations.qy", 0.0),
+        value("rotations.qz", 0.0),
+    )
+    scale = (value("scales.x", 1.0), value("scales.y", 1.0), value("scales.z", 1.0))
+
+    matrix = quaternion_matrix(quaternion)
+    for column in range(3):
+        for row in range(3):
+            matrix[row * 4 + column] *= scale[column]
+    matrix[3], matrix[7], matrix[11] = translation
+    return matrix
 
 
 def camera_at(camera, transform):
