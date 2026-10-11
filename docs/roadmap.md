@@ -79,21 +79,21 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    fixture's `TextureRef`s are still placeholder hashes, because addressing a fixture texture
    needs a real image file to hash; the mechanism is tested with a generated PNG instead.
 3. ~~**A payload producer on the way out.**~~ **Done 2026-10-11 in all four hosts.**
-   **Maya** implements `scene_materials` too: the slot is the shader's name (what the write
+   **Maya** implements `read_materials` too: the slot is the shader's name (what the write
    side names it), the hint is its node type — which `_MAYA_SHADERS` maps back on the way in
    — values come from the attributes `_MAYA_CHANNELS` names, and a texture is read from the
    attribute's *source* `file` node rather than its value, because a driven attribute holds no
    number worth reading. `tests/dcc/maya_look_export.py` builds its scene with the real writer
    (`_apply_material_def`), so the reader is checked against the material the write path
    actually produces.
-   **Blender** implements `scene_materials` too: a channel is a Principled BSDF input
+   **Blender** implements `read_materials` too: a channel is a Principled BSDF input
    socket's default, a texture is the Image Texture node wired into it, and a material with no
    Principled node is skipped rather than guessed at. `tests/dcc/blender_look_export.py` checks
    it against the writer the same way Houdini's does.
    `DccPlugin.export_look(path)` is the export-side entry point: it writes the look, a
    `.krsmt` per material to `<look>_materials/`, and returns the store, so a look captured in
    one host can be applied in another with no hand-written map. **Houdini implements
-   `scene_materials`**, reading `/mat` back through the same profile table that writes it —
+   `read_materials`**, reading `/mat` back through the same profile table that writes it —
    channels from their parms (a colour from three, a scalar from one), a texture from the
    texture parm, and the profile name as the payload's `shader` hint, which is what item 4
    reads. `tests/dcc/houdini_look_export.py` checks the pair against each other rather than a

@@ -144,7 +144,7 @@ class DccPlugin(ABC):
         """
 
     @abstractmethod
-    def scene_targets(self, selection=None):
+    def iter_targets(self, selection=None):
         """``[(target name, slot names)]`` for the nodes a look would apply to."""
 
     # ------------------------------------------------------------------ shared work
@@ -309,7 +309,7 @@ class DccPlugin(ABC):
         from kur1ous.dcc._look import DEFAULT_POLICY, look_report
 
         return look_report(
-            look, self.scene_targets(selection), DEFAULT_POLICY if policy is None else policy
+            look, self.iter_targets(selection), DEFAULT_POLICY if policy is None else policy
         )
 
 
@@ -446,7 +446,7 @@ class DccPlugin(ABC):
         """Apply a payload of that shape to a mesh. Returns the mesh."""
         raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
 
-    def scene_materials(self, selection=None):
+    def read_materials(self, selection=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 
         The reverse of applying a look, and the one thing that cannot be shared: a host decides
@@ -457,7 +457,7 @@ class DccPlugin(ABC):
     def export_look(self, path, selection=None, name=None, texture_directory=None):
         """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
 
-        The export-side counterpart of `import_look`: what `scene_materials` reads becomes a look
+        The export-side counterpart of `import_look`: what `read_materials` reads becomes a look
         whose bindings carry the materials' content addresses, so another host can apply it with
         no hand-written map. Payloads are written to `<look>_materials/` beside the look. Given a
         `texture_directory`, captured texture paths become content addresses, so the images travel
@@ -468,7 +468,7 @@ class DccPlugin(ABC):
         stem = os.path.splitext(os.path.basename(path))[0]
         directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
         store = MaterialStore(directory, textures=texture_directory)
-        store.write_look(path, self.scene_materials(selection), name=name, textures=store.textures)
+        store.write_look(path, self.read_materials(selection), name=name, textures=store.textures)
         return store
 
     def import_camera(self, path):

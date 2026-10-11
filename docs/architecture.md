@@ -72,7 +72,7 @@ orchestration **once** — the recursive `export_model` including its `.krsly` c
 host supplies only the primitives that need its own API: `metres_per_unit`, `selection`,
 `iter_meshes`, `mesh_name`, `node_name`, `extract_geometry`, `mesh_geometry`, `world_matrix`,
 `parent_name`, `material_slots`, `create_empty`, `import_model`, `set_parent`,
-`set_local_transform`, `scene_targets`, and optionally `transform_matrix`/`bake_matrix`.
+`set_local_transform`, `iter_targets`, and optionally `transform_matrix`/`bake_matrix`.
 
 A *mesh* is an opaque host descriptor produced by `iter_meshes`: Maya passes the
 `(path, dag, fn_mesh)` triple it already walks, Houdini the `(sop, obj, geo)` triple, so one

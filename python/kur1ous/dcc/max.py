@@ -913,7 +913,7 @@ class MaxPlugin(DccPlugin):
         )
         return camera
 
-    def scene_materials(self, selection=None):
+    def read_materials(self, selection=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A 3ds Max material is a flat property set rather
@@ -1118,7 +1118,7 @@ class MaxPlugin(DccPlugin):
             rt.skinOps.setVertexWeights(modifier, vertex, bone_array, weight_array)
         return mesh
 
-    def scene_targets(self, selection=None):
+    def iter_targets(self, selection=None):
         rt = _require_pymxs()
         return [
             (_node_name(node), _material_slots(rt, node))

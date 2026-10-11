@@ -837,7 +837,7 @@ class BlenderPlugin(DccPlugin):
                 )
         return mesh
 
-    def scene_materials(self, selection=None):
+    def read_materials(self, selection=None):
         """Read this file's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. Blender keeps a channel on a Principled BSDF input
@@ -897,7 +897,7 @@ class BlenderPlugin(DccPlugin):
             )
         return captured
 
-    def scene_targets(self, selection=None):
+    def iter_targets(self, selection=None):
         return [
             (mesh.name, [slot.name for slot in mesh.material_slots])
             for mesh in self.iter_meshes(selection)

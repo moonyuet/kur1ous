@@ -998,7 +998,7 @@ class HoudiniPlugin(DccPlugin):
     def parent_name(self, mesh):
         return _layout_parent_name(mesh[1])
 
-    def scene_materials(self, selection=None):
+    def read_materials(self, selection=None):
         """Read `/mat` back into payload form: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A slot *is* a `/mat` node's name, so the scene's
@@ -1257,7 +1257,7 @@ class HoudiniPlugin(DccPlugin):
         node.parm("python").set(_capture_sop_code(influences, payload))
         return node
 
-    def scene_targets(self, selection=None):
+    def iter_targets(self, selection=None):
         hou = _require_hou()
         targets = []
         for sop, obj, geo in _collect_geometries(hou, selection):

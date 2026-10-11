@@ -926,7 +926,7 @@ class MayaPlugin(DccPlugin):
                     cmds.setAttr(attribute, float(values[offset]))
         return mesh
 
-    def scene_materials(self, selection=None):
+    def read_materials(self, selection=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A Maya material is a shader node driving a shading
@@ -992,7 +992,7 @@ class MayaPlugin(DccPlugin):
             )
         return captured
 
-    def scene_targets(self, selection=None):
+    def iter_targets(self, selection=None):
         cmds = _require_cmds()
         api = _require_api()
         targets = []
