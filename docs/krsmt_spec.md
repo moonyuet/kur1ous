@@ -19,7 +19,7 @@ together with the materials it refers to.
 | Field      | Type                  | Notes                                                             |
 |------------|-----------------------|-------------------------------------------------------------------|
 | `name`     | string                | display name; a store indexes by it as well as by address           |
-| `shader`   | string                | free-form host hint (`principled`, `materialx`, …); empty = default |
+| `shader`   | string                | free-form host hint (`principled`, `materialx`, …); a hint the host knows selects that profile, an unknown one is reported and the default used, empty = default |
 | `textures` | map<string, string>   | canonical channel → a texture's content address, or a path while texture payloads are deferred |
 | `values`   | map<string, any>      | canonical channel → value: a colour is three numbers, the rest scalars |
 
@@ -41,6 +41,13 @@ together with the materials it refers to.
 - **Shape-compatible with the DCC layer.** `kur1ous.material.Material` carries the same four
   attributes as `MaterialDef`, and `resolve_material` normalises a payload-shaped answer into a
   `MaterialDef`, so a store drops straight into `import_look(look, store)` with no adapter.
+- **The `shader` hint is advice, not a command.** It names a host profile when the host has
+  one (`principled`, `materialx` in Houdini) and is ignored with a note when it does not, rather
+  than failing the import or passing silently. Only Houdini has profiles today; the other hosts
+  have one material type each, so a hint there is a no-op by construction.
+- **A look touches only what it names.** `import_look` plans against the slots bound in the
+  look; a material for a slot the look does not mention is left exactly as it is. That is why
+  the unbound-slot checks in the DCC suites matter.
 - **Channels** are the canonical set — `color`, `roughness`, `metallic`, `specular`,
   `emission`, `opacity`. A host that cannot express one says so in the application notes rather
   than dropping it silently (Houdini's MaterialX profile notes `specular` and `opacity`; its

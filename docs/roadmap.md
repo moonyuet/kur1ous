@@ -62,14 +62,20 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    so a look taken from one DCC arrives in another with its materials beside it. *Accept:*
    export a look plus its materials from one host and apply it in another with no hand-written
    map.
-4. **Make `shader` mean something.** The payload carries a free-form `shader` hint
-   (`principled`, `materialx`, …) and no integration reads it yet — Houdini's profile is chosen
-   per call. Decide whether the hint selects the profile, and how a host with no such shader
-   should report that. *Accept:* a documented rule with a test for the mismatch case.
-5. **Decisions still open.** Where `specular` really goes per host (Principled maps it onto
-   `reflect` and says so; MaterialX leaves it unset), whether `import_look` may overwrite an
-   existing material of the same name (it does today, in Maya and Houdini alike), and whether a
-   store should ever write *into* a scene's materials or only create beside them.
+4. ~~**Make `shader` mean something.**~~ **Done 2026-10-11.** The hint selects the host
+   profile: `profile_for_material` uses it when the host has that profile, and otherwise falls
+   back to the default **with a note**, because quietly ignoring what an artist asked for is
+   worse than saying so. The Houdini suite covers both halves — a `materialx` hint builds an
+   `mtlxstandard_surface`, a `blender_eevee` hint is reported. Only Houdini has profiles; the
+   other hosts have one material type each, so a hint there is a no-op by construction.
+5. ~~**Decisions still open.**~~ **Resolved 2026-10-11.** *Specular*: Principled applies it
+   to `reflect` with a note, MaterialX reports it as unexpressible — documented per profile
+   rather than dropped. *Overwriting*: Houdini takes `reuse_existing`, and `False` builds beside
+   the artist's material (`skin_2`) instead of replacing it; **still to do** is the same flag in
+   Maya, which reuses a shader of the slot's name — Blender cannot collide (it renames duplicates
+   itself) and 3ds Max replaces a sub-material *within* a multi-material, which is a different
+   question. *Store writes*: a store and `import_look` touch only the slots a look names; a
+   material for an unmentioned slot is left alone, which the unbound-slot checks already assert.
 
 ### Camera — format done, integration next
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all

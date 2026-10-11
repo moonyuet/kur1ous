@@ -32,11 +32,13 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
 from kur1ous import _ensure_native  # noqa: E402
 from kur1ous.dcc._look import MaterialDef  # noqa: E402
 from kur1ous.dcc.houdini import (  # noqa: E402
+    DEFAULT_PROFILE,
     MATERIALX,
     export_model,
     import_look,
     import_model,
     plan_look,
+    profile_for_material,
 )
 from kur1ous.look import Look  # noqa: E402
 
@@ -245,6 +247,29 @@ def main():
         check("an unknown shader profile is refused by name", "materialx" in str(exc), str(exc)[:50])
     else:
         check("an unknown shader profile is refused by name", False)
+
+    # The hint rule is a pure decision, so it is checked without a scene: an earlier
+    # `reuse_existing=False` import re-points the Material SOP and renames the slots, which
+    # makes any scene-level assertion here depend on the order of the checks above.
+
+    chosen, note = profile_for_material(MaterialDef(shader="materialx"))
+    check(
+        "a payload's shader hint selects the host profile",
+        chosen is MATERIALX and note is None,
+        f"{chosen.type_name}",
+    )
+    fallback, note = profile_for_material(MaterialDef(shader="blender_eevee"))
+    check(
+        "an unknown shader hint falls back to the default, and says so",
+        fallback is DEFAULT_PROFILE and "blender_eevee" in (note or ""),
+        f"{note}",
+    )
+    explicit, note = profile_for_material(MaterialDef(shader="materialx"), override="principled")
+    check(
+        "an explicit profile choice beats the payload's hint",
+        explicit is DEFAULT_PROFILE and note is None,
+        f"{explicit.type_name}",
+    )
 
     try:
         import_look(look)

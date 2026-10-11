@@ -378,6 +378,27 @@ def shader_profile(shader=None):
     return profile
 
 
+def profile_for_material(definition, override=None):
+    """The profile a material should be built with, and a note when its hint was ignored.
+
+    A payload carries a free-form `shader` hint. An explicit choice wins; otherwise a hint this
+    host recognises selects that profile, and a hint it does not recognise falls back to the
+    default *with a note* — quietly ignoring what an artist asked for is worse than saying so.
+    """
+    if override is not None:
+        return shader_profile(override), None
+    hint = getattr(definition, "shader", "") or ""
+    if not hint:
+        return DEFAULT_PROFILE, None
+    profile = PROFILES.get(str(hint).lower())
+    if profile is None:
+        return DEFAULT_PROFILE, (
+            f"material asks for shader {hint!r}, which this host has no profile for; "
+            f"using {DEFAULT_PROFILE.type_name}"
+        )
+    return profile, None
+
+
 def _material_paths(hou, geo, obj=None):
     """Return the material path assigned to each polygon, in polygon order.
 
@@ -895,7 +916,7 @@ def import_look(
     if resolver is None:
         raise cannot_apply("Houdini")
     hou = _require_hou()
-    profile = shader_profile(shader)
+    default_profile = shader_profile(shader)
 
     entries = []
     for sop, obj, geo in _collect_geometries(hou, node):
@@ -920,14 +941,17 @@ def import_look(
                     (target.model, assignment.slot, f"no material for {assignment.material}")
                 )
                 continue
+            chosen, hint_note = profile_for_material(definition, shader)
             _node, channel_notes = _apply_material_def(
-                hou, assignment.slot, definition, profile, reuse_existing
+                hou, assignment.slot, definition, chosen, reuse_existing
             )
             applied.append((target.model, assignment.slot, assignment.material))
             notes.extend((target.model, assignment.slot, note) for note in channel_notes)
+            if hint_note:
+                notes.append((target.model, assignment.slot, hint_note))
         # Point the geometry at the materials by name, keeping the scene's own slot
         # order so the per-polygon indices still line up.
-        _assign_materials(hou, sop, names, slots, profile, reuse_existing)
+        _assign_materials(hou, sop, names, slots, default_profile, reuse_existing)
 
     result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
     if strict and not result.complete:
