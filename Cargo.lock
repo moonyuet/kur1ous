@@ -229,7 +229,18 @@ dependencies = [
  "kur1ous-look",
  "kur1ous-material",
  "kur1ous-model",
+ "kur1ous-rig",
  "pyo3",
+ "serde_json",
+]
+
+[[package]]
+name = "kur1ous-rig"
+version = "0.1.0"
+dependencies = [
+ "kur1ous-hash",
+ "kur1ous-index",
+ "serde",
  "serde_json",
 ]
 

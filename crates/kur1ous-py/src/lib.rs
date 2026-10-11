@@ -14,6 +14,7 @@ use pyo3::types::PyBytes;
 
 use kur1ous_camera::CameraRig;
 use kur1ous_material::Material;
+use kur1ous_rig::Rig;
 use kur1ous_geometry::Geometry;
 use kur1ous_layout::Layout;
 use kur1ous_light::LightRig;
@@ -79,6 +80,7 @@ member_functions!(LightRig, encode_light, decode_light, ".krsx");
 member_functions!(CameraRig, encode_camera, decode_camera, ".krscam");
 member_functions!(Layout, encode_layout, decode_layout, ".krsly");
 member_functions!(Material, encode_material, decode_material, ".krsmt");
+member_functions!(Rig, encode_rig, decode_rig, ".krsr");
 
 /// The content address of a container's first record, as hex.
 ///

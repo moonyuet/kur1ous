@@ -132,7 +132,20 @@ in place and tested. Outstanding:
    host agrees on — focal/FOV for 3ds Max, inches for a film back, and the per-host table — as
    pure functions with tests, instead of four copies of the same arithmetic.
 
-### Rig — not started
+### Rig — format landed 2026-10-11
+
+`kur1ous-rig` is the third member that is *structure* rather than payload, and deliberately the
+same shape as the two before it: a joint is a name, an optional parent and a **local** transform
+in canonical space — `.krsly`'s `LayoutNode` one level down — with parents by name and the
+same rule layouts use, so a joint naming a parent the rig does not contain belongs to that name
+rather than becoming a root, iteration reaches every joint exactly once, and a partial skeleton is
+still a rig. Kind `0x09`, extension `.krsr`, `encode`/`decode`/`address` through the shared
+`Member` trait, and `encode_rig`/`decode_rig` in the binding from the same macro line every other
+member uses.
+
+What is *not* here yet: bind poses as a separate concept (a rest transform is a transform like any
+other, so nothing needed one), a `.krsr` fixture, skin weights (they belong to the mesh, not the
+skeleton), and any host integration — no DCC creates or reads a skeleton yet.
 The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
 named joints with transforms**, which is `LayoutNode` again with bind poses.
 
