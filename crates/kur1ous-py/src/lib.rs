@@ -57,6 +57,24 @@ fn read_records(path: &str) -> PyResult<Vec<(u8, u64, u64, String)>> {
 /// container out, and back — so the only things that vary are the Rust type, the
 /// Python-visible names and the extension in the doc comment. The geometry
 /// functions below exchange buffers instead and are deliberately not built here.
+/// Declare and register a member's functions, in one place.
+///
+/// These used to be two lists: `member_functions!` declared `#[pyfunction]`s and a hand-written
+/// `add_function` list registered them. A member missing from the second compiled perfectly and
+/// was invisible at runtime, which is exactly what happened to `encode_rig` - it passed its tests
+/// and `hasattr` said no. One invocation now does both.
+macro_rules! member_module {
+    ($m:expr; $( $type:ty, $encode:ident, $decode:ident, $ext:literal );+ $(;)?) => {
+        $(
+            member_functions!($type, $encode, $decode, $ext);
+        )+
+        $(
+            $m.add_function(wrap_pyfunction!($encode, $m)?)?;
+            $m.add_function(wrap_pyfunction!($decode, $m)?)?;
+        )+
+    };
+}
+
 macro_rules! member_functions {
     ($type:ty, $encode:ident, $decode:ident, $ext:literal) => {
         #[doc = concat!("Encode a ", stringify!($type), " from its JSON form into a `", $ext, "` container.")]
@@ -76,15 +94,7 @@ macro_rules! member_functions {
     };
 }
 
-member_functions!(Model, encode_model, decode_model, ".krsm");
-member_functions!(Look, encode_look, decode_look, ".krsz");
-member_functions!(LightRig, encode_light, decode_light, ".krsx");
-member_functions!(CameraRig, encode_camera, decode_camera, ".krscam");
-member_functions!(Layout, encode_layout, decode_layout, ".krsly");
-member_functions!(Material, encode_material, decode_material, ".krsmt");
-member_functions!(Rig, encode_rig, decode_rig, ".krsr");
-member_functions!(Clip, encode_animation, decode_animation, ".krsa");
-member_functions!(BlendSet, encode_blend, decode_blend, ".krsb");
+// Every member, declared and registered by the one invocation inside `_native` below.
 
 /// The content address of a container's first record, as hex.
 ///
@@ -348,26 +358,19 @@ fn value_err(err: impl std::fmt::Display) -> PyErr {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sha256_hex, m)?)?;
     m.add_function(wrap_pyfunction!(read_records, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_model, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_model, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_look, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_look, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_light, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_light, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_camera, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_camera, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_layout, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_layout, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_material, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_material, m)?)?;
-    // The `member_functions!` invocations above declare these; adding them here is what
-    // exposes them, and the two lists have to stay in step.
-    m.add_function(wrap_pyfunction!(encode_rig, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_rig, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_animation, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_animation, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_blend, m)?)?;
-    m.add_function(wrap_pyfunction!(decode_blend, m)?)?;
+    // Every member in one place: a name that is not in this list does not exist, and a member
+    // in it is declared and registered together. The pair of lists that used to drift is gone.
+    member_module!(m;
+        Model, encode_model, decode_model, ".krsm";
+        Look, encode_look, decode_look, ".krsz";
+        LightRig, encode_light, decode_light, ".krsx";
+        CameraRig, encode_camera, decode_camera, ".krscam";
+        Layout, encode_layout, decode_layout, ".krsly";
+        Material, encode_material, decode_material, ".krsmt";
+        Rig, encode_rig, decode_rig, ".krsr";
+        Clip, encode_animation, decode_animation, ".krsa";
+        BlendSet, encode_blend, decode_blend, ".krsb";
+    );
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
