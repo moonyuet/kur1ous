@@ -31,6 +31,7 @@ class LayoutNode:
     name: str
     model: Optional[str] = None
     parent: Optional[str] = None
+    camera: Optional[str] = None
     transform: List[float] = field(default_factory=lambda: list(IDENTITY))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -40,6 +41,8 @@ class LayoutNode:
             out["model"] = self.model
         if self.parent is not None:
             out["parent"] = self.parent
+        if self.camera is not None:
+            out["camera"] = self.camera
         return out
 
     @classmethod
@@ -49,6 +52,7 @@ class LayoutNode:
             name=data["name"],
             model=data.get("model"),
             parent=data.get("parent"),
+            camera=data.get("camera"),
             transform=list(transform) if transform is not None else list(IDENTITY),
         )
 

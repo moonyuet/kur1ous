@@ -100,6 +100,46 @@ def test_the_fixture_loads():
     assert CameraRig.load(path) == sample_rig()
 
 
+def test_fov_and_focal_length_agree():
+    """The pair 3ds Max needs, and the number every host should agree on."""
+    from kur1ous.dcc import camera as cam
+
+    assert round(cam.fov_from_focal(50.0), 1) == 39.6
+    assert round(cam.focal_from_fov(39.6), 1) == 50.0
+    for focal in (18.0, 35.0, 50.0, 85.0, 200.0):
+        assert abs(cam.focal_from_fov(cam.fov_from_focal(focal)) - focal) < 1e-9
+    assert cam.fov_from_focal(50.0, 24.89) < cam.fov_from_focal(50.0, 36.0)
+    for bad in (0.0, -1.0):
+        try:
+            cam.fov_from_focal(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"a focal length of {bad} was accepted")
+
+
+def test_film_back_units():
+    """Inches on the way in and out: Maya and Houdini state a film back that way."""
+    from kur1ous.dcc import camera as cam
+
+    assert round(cam.inches_to_mm(1.417), 1) == 36.0
+    assert round(cam.mm_to_inches(36.0), 3) == 1.417
+    assert cam.film_back_mm(Camera("shot", sensor_width=36.0)) == 36.0
+    assert round(cam.camera_fov(Camera("shot", focal_length=50.0)), 1) == 39.6
+
+
+def test_a_layout_node_can_reference_a_camera():
+    """The layout carries the reference; placing it is the host's camera integration."""
+    from kur1ous.layout import Layout, LayoutNode
+
+    node = LayoutNode(name="hero_shot", camera="hero_cams")
+    assert node.model is None and node.camera == "hero_cams"
+    reloaded = Layout.decode(Layout("set", [node]).encode())
+    assert reloaded.nodes[0].camera == "hero_cams", reloaded.nodes[0]
+    assert reloaded.nodes[0].model is None
+    assert "camera" not in LayoutNode(name="plain").to_dict()
+
+
 if __name__ == "__main__":
     test_round_trip_is_exact()
     test_defaults_are_a_usable_camera()
@@ -108,4 +148,7 @@ if __name__ == "__main__":
     test_bad_shot_parameters_are_refused()
     test_a_light_rig_is_not_a_camera_rig()
     test_the_fixture_loads()
+    test_fov_and_focal_length_agree()
+    test_film_back_units()
+    test_a_layout_node_can_reference_a_camera()
     print("camera tests: ok")

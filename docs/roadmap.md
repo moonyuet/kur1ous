@@ -87,13 +87,18 @@ in place and tested. Outstanding:
 1. **DCC import/export** in the four DCCs: create/read a camera and set focal length, film
    back, clip range and placement. Real conversion table needed — Maya's film aperture is in
    **inches**, Blender's sensor in mm, Max drives **FOV**, Houdini uses focal + aperture.
-2. **Field review** before anyone builds on it: sensor height, lens shift, shutter, focus
-   distance, anamorphic squeeze are all cheap now and a version bump later.
-3. **Layout interaction**: a `.krsly` node can currently only reference a `model`. If a layout
-   is to place a camera, either `LayoutNode` gains an optional `camera` field or a shot-level
-   member references both. Adding fields is safe — the Rust decoders ignore unknown fields,
-   so old readers keep working.
-4. **`python/kur1ous/dcc/camera.py`** is the 0-byte placeholder this work fills.
+2. ~~**Field review.**~~ **Decided 2026-10-11:** the v0.1 set stands, and sensor height,
+   lens shift, shutter, focus distance and anamorphic squeeze are a deliberate v0.2 addition,
+   recorded in `docs/krscam_spec.md` so the four hosts' conversions are written against a fixed
+   set.
+3. **Layout interaction — half done 2026-10-11.** `LayoutNode` carries an optional `camera`
+   on both sides (with a serde default, so an older layout still decodes), so a layout can name
+   the `.krscam` member a placement means; a node with a camera and no model becomes an empty for
+   now. **Still owed:** `import_layout` placing the referenced camera, which needs the per-host
+   create/read in item 1.
+4. ~~**`python/kur1ous/dcc/camera.py`**~~ **Done 2026-10-11.** It holds the conversions no
+   host agrees on — focal/FOV for 3ds Max, inches for a film back, and the per-host table — as
+   pure functions with tests, instead of four copies of the same arithmetic.
 
 ### Rig — not started
 The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of

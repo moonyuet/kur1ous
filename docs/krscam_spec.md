@@ -70,6 +70,22 @@ payload is JSON inside the shared container (`docs/krs_spec.md`).
   `decode(data)`, `load(path)`
 - **Binding** — `_native.encode_camera(payload_json)`, `_native.decode_camera(data)`
 
+## The field set (decided 2026-10-11)
+
+The v0.1 set is **confirmed as it stands**: `kind`, `focal_length`, `sensor_width`, `near_clip`,
+`far_clip` and the canonical transform. Deliberately excluded, and a v0.2 addition rather than an
+oversight: sensor *height* (a non-16:9 or anamorphic back needs it), lens shift, shutter, focus
+distance and anamorphic squeeze. Deciding now matters because adding a field is a version bump for
+every reader, while the hosts' conversions get written against whatever set exists.
+
+`kur1ous.dcc.camera` holds the conversions no host agrees on — focal/FOV, and inches for a film
+back — plus the per-host table. A camera's *placement* needs nothing new: it is the same canonical
+convention as `.krsly`.
+
+A `.krsly` node may carry an optional `camera` naming a `.krscam` member, for a layout that places
+a camera rather than a model. The layout carries the reference; placing it belongs to the host's
+camera integration.
+
 ## Not in this version
 
 - **DCC import/export.** `.krsx` has no DCC integration either: the camera layer is a file

@@ -130,12 +130,14 @@ pub fn hero_set_layout() -> Layout {
                 model: Some("hero".into()),
                 parent: None,
                 transform: identity(),
+                camera: None,
             },
             LayoutNode {
                 name: "hero_prop".into(),
                 model: Some("crate".into()),
                 parent: Some("hero".into()),
                 transform: prop,
+                camera: None,
             },
         ],
     )

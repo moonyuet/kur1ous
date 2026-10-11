@@ -54,6 +54,11 @@ pub struct LayoutNode {
     /// root node.
     #[serde(default = "identity")]
     pub transform: [f32; 16],
+    /// Optional camera this placement refers to: a `.krscam` member's name, for a node that
+    /// places a camera rather than a model. The layout carries the reference; placing it is
+    /// the host's camera integration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
 }
 
 impl Default for LayoutNode {
@@ -63,6 +68,7 @@ impl Default for LayoutNode {
             model: None,
             parent: None,
             transform: identity(),
+            camera: None,
         }
     }
 }
@@ -116,12 +122,14 @@ mod tests {
                     model: Some("hero".into()),
                     parent: None,
                     transform: translated(0.0, 0.0, 0.0),
+                    camera: None,
                 },
                 LayoutNode {
                     name: "hero_prop".into(),
                     model: Some("crate".into()),
                     parent: Some("hero".into()),
                     transform: translated(1.0, 0.0, 0.5),
+                    camera: None,
                 },
             ],
         );
@@ -136,6 +144,7 @@ mod tests {
             model: None,
             parent: None,
             transform: identity(),
+            camera: None,
         };
         let json = serde_json::to_string(&node).expect("json");
         assert!(!json.contains("model"));
