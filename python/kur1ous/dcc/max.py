@@ -991,6 +991,32 @@ class MaxPlugin(DccPlugin):
                 targets[read.joints[0].name] = node
         return targets
 
+    def read_animation(self, selection=None):
+        """Read this scene's animation as canonical channels, by stepping the frames.
+
+        `read_skeleton` already reads a bone's canonical transform - converting scene units and
+        composing the parent - so a bake is set the time, read the skeleton, and emit its joints.
+        That avoids Max's keyframe API entirely, which is where every other integration on this host
+        cost the most: the class-name comparisons, the Skin binding and the vertex weight lists were
+        each found by probe rather than read off a signature.
+        """
+        from ._bake import channels_for
+
+        rt = _require_pymxs()
+        nodes = list(selection) if selection else self.iter_skeletons()
+        fps = float(rt.frameRate)
+        first = int(rt.animationRange.start)
+        last = int(rt.animationRange.end)
+
+        channels = {}
+        for frame in range(first, last + 1):
+            self.set_frame(frame)
+            time = frame / fps
+            for joint in self.read_skeleton(nodes).joints:
+                for channel, value in channels_for(joint.name, list(joint.transform)):
+                    channels.setdefault((joint.name, channel), []).append((time, float(value)))
+        return fps, channels
+
     def iter_skeletons(self, selection=None):
         rt = _require_pymxs()
         nodes = list(selection) if selection else self.selection()
