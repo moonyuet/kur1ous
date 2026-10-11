@@ -199,31 +199,32 @@ pub fn hero_blend() -> BlendSet {
     )
 }
 
+/// Every canonical fixture: its filename and how to produce its bytes.
+///
+/// **One list, used by both the writer and the byte-for-byte test**, so the two cannot disagree
+/// about what the family ships. They used to keep separate copies, and the test's was a
+/// hand-written list of `(name, encoded)` pairs: a new fixture made it red until the pair was
+/// added by hand, which took three attempts for the rig. Adding a member is now one entry here
+/// and nothing else.
+pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
+    vec![
+        ("hero.krsm", hero_model().encode().map_err(io_err)),
+        ("hero_day.krsz", hero_day_look().encode().map_err(io_err)),
+        ("studio_soft.krsx", studio_soft_rig().encode().map_err(io_err)),
+        ("hero_set.krsly", hero_set_layout().encode().map_err(io_err)),
+        ("hero_cams.krscam", hero_cams_rig().encode().map_err(io_err)),
+        ("hero_rig.krsr", hero_rig().encode().map_err(io_err)),
+        ("hero_blend.krsb", hero_blend().encode().map_err(io_err)),
+    ]
+}
+
 /// Write the canonical fixtures into `dir`.
 pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
 
-    let model = hero_model();
-    let look = hero_day_look();
-    let rig = studio_soft_rig();
-    let layout = hero_set_layout();
-    let cameras = hero_cams_rig();
-
-    std::fs::write(dir.join("hero.krsm"), model.encode().map_err(io_err)?)?;
-    std::fs::write(dir.join("hero_day.krsz"), look.encode().map_err(io_err)?)?;
-    std::fs::write(dir.join("studio_soft.krsx"), rig.encode().map_err(io_err)?)?;
-    std::fs::write(dir.join("hero_set.krsly"), layout.encode().map_err(io_err)?)?;
-    std::fs::write(dir.join("hero_cams.krscam"), cameras.encode().map_err(io_err)?)?;
-    // Inline on purpose: `rig` above is the light rig, and shadowing it once wrote the
-    // skeleton into studio_soft.krsx — the byte-for-byte test caught exactly that.
-    std::fs::write(
-        dir.join("hero_rig.krsr"),
-        hero_rig().encode().map_err(io_err)?,
-    )?;
-    std::fs::write(
-        dir.join("hero_blend.krsb"),
-        hero_blend().encode().map_err(io_err)?,
-    )?;
+    for (name, encoded) in canonical_fixtures() {
+        std::fs::write(dir.join(name), encoded?)?;
+    }
     for material in hero_day_materials() {
         // Beside the look, named after the material: a MaterialStore scans a directory for
         // `.krsmt` files, so `MaterialStore("tests/fixtures")` resolves the look as it is.

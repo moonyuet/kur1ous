@@ -35,41 +35,10 @@ fn the_canonical_fixtures_are_still_written_byte_for_byte() {
         .join("tests")
         .join("fixtures");
 
-    for (name, encoded) in [
-        ("hero.krsm", hero_model().encode().expect("encode model")),
-        (
-            "hero_day.krsz",
-            hero_day_look().encode().expect("encode look"),
-        ),
-        (
-            "studio_soft.krsx",
-            studio_soft_rig().encode().expect("encode rig"),
-        ),
-        (
-            "hero_set.krsly",
-            kur1ous_fixtures::hero_set_layout()
-                .encode()
-                .expect("encode layout"),
-        ),
-        (
-            "hero_cams.krscam",
-            kur1ous_fixtures::hero_cams_rig()
-                .encode()
-                .expect("encode cameras"),
-        ),
-        (
-            "hero_rig.krsr",
-            kur1ous_fixtures::hero_rig()
-                .encode()
-                .expect("encode rig"),
-        ),
-        (
-            "hero_blend.krsb",
-            kur1ous_fixtures::hero_blend()
-                .encode()
-                .expect("encode blend"),
-        ),
-    ] {
+    // The same table the writer uses, so this test and `write_fixtures` cannot disagree about
+    // what the family ships. The list used to be written out twice, by hand.
+    for (name, encoded) in kur1ous_fixtures::canonical_fixtures() {
+        let encoded = encoded.unwrap_or_else(|e| panic!("encode {name}: {e}"));
         let committed =
             std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
         assert_eq!(committed, encoded, "{name} no longer matches its encoding");
