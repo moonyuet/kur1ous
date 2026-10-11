@@ -178,8 +178,11 @@ host needs — **nothing** for Maya and 3ds Max, an **armature object** for Blen
 **Every host needed a probe before its primitives were written, and every probe found something
 that would have shipped as a bug.** Blender: a child bone's matrix is *armature*-space, and bone
 axes run along their own Y, so a parent-relative product is canonical for a child but not for a
-root. Houdini: no `skeleton` SOP in 22.0.429, and an SOP's geometry is read-only from outside, so
-joints are the node's own code. 3ds Max: a bone's `.pos` does not inherit its parent's offset, so
+root. Houdini: an SOP's geometry is read-only from outside, so joints are the node's own code.
+That probe also reported "no `skeleton` SOP in 22.0.429", which was **wrong** - the type is
+`kinefx::skeleton`, and the probe had searched for the bare name it expected rather than reading
+the category. A later probe found it, with `kinefx::jointdeform` and the `jointcapture*` family,
+and the rule it produced is now the standing one: ask what exists, not for the name you assumed.
 the world `.transform` is the reliable path; and `rt.classOf` *prints* as `Bone` while being a
 `<helper<Bone>>` wrapper, so comparing it to a string never matched. That last one is the third
 time in this project that a value which looks right is not equal to what it looks like — the rule
