@@ -20,7 +20,7 @@ def walk() -> Clip:
         "hero_walk",
         [
             Track("hip", "tx", [Key(0.0, 0.0), Key(1.0, 0.4), Key(2.0, 0.0)]),
-            Track("hip", "ty", [Key(0.0, 0.95, "constant")]),
+            Track("hip", "ty", [Key(0.0, 0.95, "held")]),
             Track("jaw_open", "weight", [Key(0.0, 0.0), Key(1.0, 1.0)]),
         ],
     )
@@ -50,7 +50,7 @@ def test_sampling_interpolates_holds_and_clamps():
 
 
 def test_a_constant_key_does_not_drift():
-    track = Track("flag", "w", [Key(0.0, 1.0, "constant"), Key(1.0, 0.0)])
+    track = Track("flag", "w", [Key(0.0, 1.0, "held"), Key(1.0, 0.0)])
     assert track.sample(0.99) == 1.0
     assert track.sample(1.0) == 0.0
 

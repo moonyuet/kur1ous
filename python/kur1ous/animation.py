@@ -6,7 +6,7 @@ canonical seconds and values are scalars, so nothing here has to take a position
 order or Euler convention.
 
 Sampling mirrors the Rust side exactly — hold before the first key, hold after the last, a
-``constant`` key holds until the next, and a ``bezier`` key is sampled linearly because the
+``held`` key holds until the next, and a ``bezier`` key is sampled linearly because the
 tangents it would need are not stored.
 """
 
@@ -21,7 +21,7 @@ from ._json import payload
 from ._member import MemberFile
 
 #: What a key's ``interpolation`` may say. ``bezier`` is carried, not honoured; see the module note.
-INTERPOLATIONS = ("linear", "constant", "bezier")
+INTERPOLATIONS = ("linear", "held", "bezier")
 
 
 @dataclass
@@ -71,7 +71,7 @@ class Track:
         previous = first
         for key in self.keys[1:]:
             if time < key.time:
-                if previous.interpolation == "constant":
+                if previous.interpolation == "held":
                     return float(previous.value)
                 span = float(key.time) - float(previous.time)
                 if span <= 0.0:

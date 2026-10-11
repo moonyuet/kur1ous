@@ -321,7 +321,7 @@ Proposed split, following glTF (`JOINTS_0`/`WEIGHTS_0` on the mesh, skin separat
 string** — so one member carries skeleton animation (`("hip", "tx")`) and shape-key animation
 (`("jaw_open", "weight")`) instead of two formats differing only in what the target names. Time is
 canonical **seconds**, values are scalars, so the format never takes a position on quaternion
-order or Euler convention. Sampling holds before the first key and after the last, a `constant`
+order or Euler convention. Sampling holds before the first key and after the last, a `held`
 key holds until the next, and `bezier` is carried as a name but sampled linearly — it needs
 tangents this version does not store, and saying so beats a name a reader treats as something
 else. Binding, Python API (`duration`, `targets`, `track`, `pose`) and seven Rust + seven Python

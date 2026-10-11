@@ -25,7 +25,7 @@ pub use kur1ous_index::MemberError as DecodeError;
 pub const VERSION: u16 = 1;
 
 /// How a key's value is approached from the one before it.
-pub const INTERPOLATIONS: [&str; 3] = ["linear", "constant", "bezier"];
+pub const INTERPOLATIONS: [&str; 3] = ["linear", "held", "bezier"];
 
 /// One keyed value at a time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub struct Key {
     /// Seconds from the start of the clip.
     pub time: f32,
     pub value: f32,
-    /// `"linear"`, `"constant"` or `"bezier"`; see the module note about the last one.
+    /// `"linear"`, `"held"` or `"bezier"`; see the module note about the last one.
     #[serde(default = "default_interpolation")]
     pub interpolation: String,
 }
@@ -49,7 +49,7 @@ impl Key {
 
     /// A key that holds its value until the next one.
     pub fn constant(mut self) -> Self {
-        self.interpolation = "constant".into();
+        self.interpolation = "held".into();
         self
     }
 
@@ -82,7 +82,7 @@ impl Track {
     /// The value at `time`.
     ///
     /// Before the first key it holds the first value and after the last it holds the last, which
-    /// is what every host does with a clip that does not span the frame range. A `constant` key
+    /// is what every host does with a clip that does not span the frame range. A `held` key
     /// holds until the next one; a `bezier` key is sampled linearly, since the tangents it would
     /// need are not stored.
     pub fn sample(&self, time: f32) -> Option<f32> {
@@ -93,7 +93,7 @@ impl Track {
         let mut previous = first;
         for key in self.keys.iter().skip(1) {
             if time < key.time {
-                if previous.interpolation == "constant" {
+                if previous.interpolation == "held" {
                     return Some(previous.value);
                 }
                 let span = key.time - previous.time;

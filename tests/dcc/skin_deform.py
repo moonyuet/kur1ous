@@ -186,9 +186,16 @@ def blender_host():
         joint = Rig.load(FIXTURE).joint("spine")
         posed = Joint(name=joint.name, parent=joint.parent, transform=pose_local(joint.transform))
         local = module._PLUGIN.rig_scene_transform(posed)
-        bone.matrix = armature.pose.bones["hip"].matrix @ Matrix(
+        # Rest-relative, because a PoseBone's matrix assignment is decomposed against the bone's
+        # own rest orientation: an absolute armature-space matrix does not survive the write. The
+        # probe measured the assigned and read-back matrices differing by 0.578, and the rotation
+        # landing on the bone's X where canonical Y was intended - Blender bones run along their own
+        # Y, the same convention the rig's write side handles for a child's parent-relative product.
+        rest_local = module._PLUGIN.rig_scene_transform(joint)
+        rest = Matrix([rest_local[0:4], rest_local[4:8], rest_local[8:12], rest_local[12:16]])
+        bone.matrix_basis = rest.inverted() @ Matrix(
             [local[0:4], local[4:8], local[8:12], local[12:16]]
-        ).transposed()
+        )
         bpy.ops.object.mode_set(mode="OBJECT")
         bpy.context.view_layer.update()
 
