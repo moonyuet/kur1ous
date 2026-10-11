@@ -978,6 +978,10 @@ class MaxPlugin(DccPlugin):
             )
         return captured
 
+    def set_frame(self, frame):
+        """Move Max's timeline."""
+        _require_pymxs().sliderTime = int(round(frame))
+
     def animation_targets(self, selection=None):
         """`{joint name: node}` - in Max a bone is a node, so it animates itself."""
         targets = {}

@@ -819,6 +819,10 @@ class MayaPlugin(DccPlugin):
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
 
+    def set_frame(self, frame):
+        """Move Maya's timeline. `setKeyframe` already takes a time, so keying needs nothing more."""
+        _require_cmds().currentTime(frame)
+
     def animation_targets(self, selection=None):
         """`{joint name: node}` - in Maya a joint is a node, so it animates itself."""
         targets = {}

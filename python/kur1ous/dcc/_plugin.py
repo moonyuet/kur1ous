@@ -165,6 +165,16 @@ class DccPlugin(ABC):
         """
         raise NotImplementedError(f"animation is not implemented for {self.name} yet")
 
+    def set_frame(self, frame):
+        """Move this host's timeline to a frame.
+
+        Its own primitive because a frame is host-shaped and because the order matters: a host that
+        animates re-evaluates when the frame changes, so a pose set before the timeline moves is the
+        pose that gets overwritten. The flow sets the frame, then poses, then keys - and a host that
+        cannot be moved to a frame says so.
+        """
+        raise NotImplementedError(f"animation is not implemented for {self.name} yet")
+
     def animation_targets(self, selection=None):
         """`{joint name: handle}` - what this host animates, which is not always a node.
 
@@ -535,6 +545,10 @@ class DccPlugin(ABC):
 
         for step in range(int(round((end - start) * rate)) + 1):
             time = start + step / rate
+            # The timeline moves first. A host that animates re-evaluates when it does, so a pose
+            # set before this is the pose that gets overwritten - which is how a keyed bone came
+            # back reading zero on every frame.
+            self.set_frame(time * rate)
             pose = clip.pose(time)
             for joint in rig.order():
                 if joint.name not in targets:

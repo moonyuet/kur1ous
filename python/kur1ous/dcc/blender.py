@@ -711,7 +711,27 @@ class BlenderPlugin(DccPlugin):
     def iter_skeletons(self, selection=None):
         bpy = _require_bpy()
         candidates = list(selection) if selection else list(bpy.data.objects)
-        return [obj for obj in candidates if obj.type == "ARMATURE"]
+        # A selection can hold edit bones: import_rig returns them, and a bone has no `type` of its
+        # own - its armature does. Resolving instead of demanding one kind of handle is what lets a
+        # host-agnostic test hand import_rig's own return value straight back in, which is how the
+        # animation suite is written.
+        resolved, seen = [], set()
+        for candidate in candidates:
+            armature = candidate if getattr(candidate, "type", None) == "ARMATURE" else None
+            if armature is None:
+                # A bone's `id_data` is the Armature *data-block*, which has no `.type` of its own;
+                # the object that owns it is what carries a type and a pose. So the lookup goes
+                # through the scene's objects rather than the data-block.
+                owner = getattr(candidate, "id_data", None)
+                if owner is not None:
+                    for obj in bpy.data.objects:
+                        if getattr(obj, "type", None) == "ARMATURE" and obj.data is owner:
+                            armature = obj
+                            break
+            if armature is not None and armature.as_pointer() not in seen:
+                seen.add(armature.as_pointer())
+                resolved.append(armature)
+        return resolved
 
     def open_skeleton(self, name=None):
         """One armature object to hold the bones, entered in edit mode.
@@ -726,6 +746,54 @@ class BlenderPlugin(DccPlugin):
         bpy.context.view_layer.objects.active = node
         bpy.ops.object.mode_set(mode="EDIT")
         return node
+
+    def read_animation(self, selection=None):
+        """Read this scene's bone animation as canonical scalar channels.
+
+        Probed: keys live in the object's action and `scene.render.fps` is the rate, so frames become
+        canonical seconds by division. The channels are **baked** frame by frame, each bone's
+        armature-space matrix going back through the inverse of the placement arithmetic - so what
+        lands in a clip is a canonical transform, not a pose bone's rest-relative location, which is
+        in the bone's own space and would have been self-consistent while meaning something no other
+        host could apply.
+        """
+        from mathutils import Matrix
+
+        bpy = _require_bpy()
+        fps = float(bpy.context.scene.render.fps)
+        channels = {}
+
+        for armature in self.iter_skeletons(selection):
+            # pose.bones is invalid while the armature is in edit mode, and import_rig leaves it
+            # there: without this Blender segfaults rather than raising, with no traceback at all.
+            bpy.context.view_layer.objects.active = armature
+            if bpy.context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            action = armature.animation_data.action if armature.animation_data else None
+            if action is None:
+                continue
+            first, last = (int(value) for value in action.frame_range)
+            for frame in range(first, last + 1):
+                bpy.context.scene.frame_set(frame)
+                time = frame / fps
+                for bone in armature.pose.bones:
+                    parent = bone.parent.matrix if bone.parent is not None else Matrix.Identity(4)
+                    local = local_from_armature_matrix(parent, bone.matrix)
+                    canonical = self.rig_canonical_transform(
+                        [float(local[r][c]) for r in range(4) for c in range(4)]
+                    )
+                    translation, quaternion, scale = Matrix(
+                        [canonical[0:4], canonical[4:8], canonical[8:12], canonical[12:16]]
+                    ).decompose()
+                    for channel, value in (
+                        ("translations.x", translation[0]), ("translations.y", translation[1]),
+                        ("translations.z", translation[2]),
+                        ("rotations.qw", quaternion[0]), ("rotations.qx", quaternion[1]),
+                        ("rotations.qy", quaternion[2]), ("rotations.qz", quaternion[3]),
+                        ("scales.x", scale[0]), ("scales.y", scale[1]), ("scales.z", scale[2]),
+                    ):
+                        channels.setdefault((bone.name, channel), []).append((time, float(value)))
+        return fps, channels
 
     def animation_targets(self, selection=None):
         """`{bone name: pose bone}` - Blender's joints are bones, not nodes.
@@ -742,6 +810,10 @@ class BlenderPlugin(DccPlugin):
                 targets[bone.name] = bone
         return targets
 
+    def set_frame(self, frame):
+        """Move Blender's timeline, which re-evaluates the animation on every bone."""
+        _require_bpy().context.scene.frame_set(int(round(frame)))
+
     def key_transform(self, node, frame):
         """Key this handle's channels at `frame`.
 
@@ -749,8 +821,7 @@ class BlenderPlugin(DccPlugin):
         `set_local_transform` writes. Blender keys on the scene's current frame, so the frame is
         set from the clip's own rate rather than the scene's - the same rule as everywhere else.
         """
-        bpy = _require_bpy()
-        bpy.context.scene.frame_set(int(round(frame)))
+        _require_bpy()
         for path in ("location", "rotation_quaternion", "scale"):
             node.keyframe_insert(data_path=path)
 
