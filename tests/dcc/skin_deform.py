@@ -167,36 +167,23 @@ def blender_host():
         return armature
 
     def pose(created):
+        """Pose the spine through the placement arithmetic create_joint uses.
+
+        A pose bone's `matrix` is armature-space, the same quantity an edit bone's is, so the
+        expression that places a joint is the expression that poses one. The euler assignment this
+        replaces rotated about the bone's own axis, which is why Blender's posed corners differed
+        from Maya's and Max's by about two metres while the rest positions agreed exactly.
+        """
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
-        # The joints are edit bones until the armature leaves edit mode, and `pose.bones` does not
-        # exist before that - the reason this raised KeyError: 'spine' after three checks had
-        # already passed.
         bpy.context.view_layer.objects.active = armature
+        # pose.bones exists only outside edit mode, and import_rig leaves the armature in it.
         if armature.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
-        bpy.context.view_layer.objects.active = armature
-        bpy.ops.object.mode_set(mode="POSE")
-        from mathutils import Matrix
-
-        bone = armature.pose.bones["spine"]
-        # The same canonical rotation Maya and Max apply, through the convention the plugin's own
-        # set_local_transform uses: the flat list's rows become the Matrix rows with no transpose,
-        # composed with the parent's armature-space matrix. A pose bone's `matrix` is armature-space
-        # where `matrix_basis` is relative to the rest pose, so this is the absolute transform.
         joint = Rig.load(FIXTURE).joint("spine")
         posed = Joint(name=joint.name, parent=joint.parent, transform=pose_local(joint.transform))
         local = module._PLUGIN.rig_scene_transform(posed)
-        # Rest-relative, because a PoseBone's matrix assignment is decomposed against the bone's
-        # own rest orientation: an absolute armature-space matrix does not survive the write. The
-        # probe measured the assigned and read-back matrices differing by 0.578, and the rotation
-        # landing on the bone's X where canonical Y was intended - Blender bones run along their own
-        # Y, the same convention the rig's write side handles for a child's parent-relative product.
-        rest_local = module._PLUGIN.rig_scene_transform(joint)
-        rest = Matrix([rest_local[0:4], rest_local[4:8], rest_local[8:12], rest_local[12:16]])
-        bone.matrix_basis = rest.inverted() @ Matrix(
-            [local[0:4], local[4:8], local[8:12], local[12:16]]
-        )
-        bpy.ops.object.mode_set(mode="OBJECT")
+        bone = armature.pose.bones["spine"]
+        bone.matrix = module.posed_armature_matrix(armature.pose.bones["hip"].matrix, local)
         bpy.context.view_layer.update()
 
     def positions(mesh):

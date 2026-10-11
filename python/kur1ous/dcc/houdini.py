@@ -1203,10 +1203,13 @@ class HoudiniPlugin(DccPlugin):
         """Read this scene's animation as canonical channels, by stepping the frames.
 
         Houdini's joints are a SOP's *cooked points* rather than nodes, so there is nothing to key
-        and no per-joint handle to ask for channels. The only honest read is a bake: set the frame,
-        let the SOP cook, and read the skeleton it produced - which is what per-frame sampling means
-        and the same shape as a baked `UsdSkel.Animation`. Capturing is therefore possible here and
-        applying is not, and the contract says so by raising for `animation_targets`.
+        and no per-joint handle to ask for channels. The only read is a bake: set the frame, let the
+        SOP cook, and read the skeleton it produced.
+
+        **That is the accepted form for this host**, not a fallback: a cache is what Houdini's
+        animation naturally is, and a baked `UsdSkel.Animation` is the same shape. Capturing is
+        therefore supported and applying is out of scope, which the contract states by raising for
+        `animation_targets` rather than by pretending a per-joint handle exists.
         """
         hou = _require_hou()
         nodes = list(selection) if selection else self.iter_skeletons()

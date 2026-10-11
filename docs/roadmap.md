@@ -158,7 +158,26 @@ the joint list.
   re-authoring that code.
 - `.krsa` and `.krsb` have formats, bindings, Python APIs and fixtures but no host capture or apply.
 
-### Animation — the format is done, the hosts are not
+### Animation — all four hosts capture, two apply
+
+| host | capture | apply |
+| --- | --- | --- |
+| Maya | `read_animation` from `keyframe`, euler converted per key | `key_transform` + the shared flow; suite passes |
+| Blender | a bake through `read_skeleton`'s inverse | `key_transform` + the shared flow; suite passes |
+| Houdini | a **cache**: step the frames, let the SOP cook, read the skeleton | out of scope, and that is the decision below |
+| 3ds Max | a bake through `read_skeleton`, which converts its scene units | `set_frame` and `animation_targets` in; the writer is left |
+
+The vocabulary is settled and tested end to end: `translations.x|y|z`, `rotations.qw|qx|qy|qz`,
+`scales.x|y|z`, targets as names so a joint and a shape key share one format, **quaternions** rather
+than euler, an explicit span and a recorded fps, and `frame_of` refusing to guess a rate. A clip is
+keyed in Maya, exported, applied in Blender, and read back - the round trip the suite checks, with a
+sentinel on every host because Blender was once observed exiting 0 with a traceback and no result.
+
+The primitives that took the most finding were `animation_targets` (a joint is not always a node:
+Blender's are bones inside an armature, Houdini's are a SOP's code) and `set_frame` (a frame is
+host-shaped, *and* the order matters - a host re-evaluates when its timeline moves, so posing before
+setting the frame is the pose that gets overwritten, which is how every keyed height read back zero).
+
 
 `test_animation.py` covers the member, kind `0x0A`, the binding, the Python API and `Clip::sample`.
 There is **no host code at all**: a search of every `dcc/*.py` for `Clip`, `krsa` or `animation`
@@ -172,6 +191,13 @@ returns only camera clip-plane matches, so nothing captures and nothing applies.
   across hosts; the scene's range means two hosts can record different clips from the same rig.
 - **sampling** — one key per frame, or the keyed frames only. Per frame is unambiguous and larger;
   keyed frames preserve the artist's timing and need each host's curve evaluator to agree.
+
+**Decided: Houdini captures as a cache and does not apply.** Its joints are a SOP's cooked points,
+so a bake is what its animation naturally is rather than a workaround - and a baked
+`UsdSkel.Animation` is the same shape. `read_animation` steps the frames and emits canonical
+channels; `animation_targets` raises, because there is no per-joint handle to return and pretending
+otherwise would be worse than the asymmetry. Max is the same bake, through `read_skeleton`, which
+already converts its scene units.
 
 **Apply first, capture second.** Applying is mechanical: read the clip, walk `Rig.order()`, and set
 each joint through the same `set_local_transform` route the rig already uses — with the sample taken
