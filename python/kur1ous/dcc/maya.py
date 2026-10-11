@@ -579,21 +579,23 @@ def _set_channel(cmds, node, attribute, value):
         return False
 
 
-def _apply_material_def(cmds, slot, definition):
+def _apply_material_def(cmds, slot, definition, reuse=True):
     """Build ``definition`` as the material for ``slot``.
 
-    Reuses the slot's existing shader when it is already the requested type, and
-    otherwise moves that node aside — renamed, never deleted — so the new shader can
-    take the slot's name, which is what an export records. Returns
-    ``(shader, notes)``: the shader now driving the slot, and the canonical channels
-    it has no attribute for.
+    With ``reuse``, an existing shader of the requested type is kept, and one of another type is
+    moved aside — renamed, never deleted — so the new shader can take the slot's name, which is
+    what an export records. With ``reuse=False`` the existing shader is moved aside whatever its
+    type, so a look builds *beside* the artist's material rather than over it — what Houdini's
+    ``reuse_existing`` means, and the last host where that choice was missing. Returns
+    ``(shader, notes)``: the shader now driving the slot, and the canonical channels it has no
+    attribute for.
     """
     requested = definition.shader.strip()
     shader_type = _MAYA_SHADERS.get(requested, requested or "standardSurface")
     base = definition.name or slot or "kur1ous_material"
 
     engine, current = _ensure_material(cmds, slot)
-    if current is not None and cmds.nodeType(current) != shader_type:
+    if current is not None and (not reuse or cmds.nodeType(current) != shader_type):
         cmds.rename(current, f"{base}_replaced")
         current = None
     shader = current if current is not None else cmds.shadingNode(
@@ -627,6 +629,7 @@ def import_look(
     resolver=None,
     policy: MatchPolicy = DEFAULT_POLICY,
     strict: bool = False,
+    reuse_existing: bool = True,
 ) -> LookApplication:
     """Apply ``look`` to the selected meshes using ``resolver``.
 
@@ -658,7 +661,7 @@ def import_look(
                 if definition is None:
                     skipped.append((target.model, entry.slot, f"no material for {entry.material}"))
                     continue
-                shader, channel_notes = _apply_material_def(cmds, entry.slot, definition)
+                shader, channel_notes = _apply_material_def(cmds, entry.slot, definition, reuse_existing)
                 applied.append((target.model, entry.slot, entry.material))
                 notes.extend((target.model, entry.slot, note) for note in channel_notes)
                 del shader
