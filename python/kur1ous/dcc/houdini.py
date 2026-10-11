@@ -1195,6 +1195,68 @@ class HoudiniPlugin(DccPlugin):
                 )
         return Rig(name or "rig", joints)
 
+    def read_weights(self, mesh, skeleton=None):
+        """Read a mesh's `boneCapture` weights.
+
+        Probed: KineFX keeps capture weights as a flat float array per point - (bone index, weight)
+        pairs, two floats per influence - and the index refers to the skeleton's point order, which
+        is where the names come from: the joints are the same points the rig code writes, carrying
+        `name`. That is why a skeleton from `import_rig` drives a `kinefx::jointdeform` with no
+        conversion.
+        """
+        source = skeleton
+        if source is None:
+            found = self.iter_skeletons()
+            source = found[0] if found else None
+        joints = []
+        if source is not None:
+            skeleton_geometry = source.geometry()
+            if skeleton_geometry is not None:
+                joints = [str(point.attribValue("name")) for point in skeleton_geometry.points()]
+
+        geometry = mesh.geometry() if hasattr(mesh, "geometry") else None
+        attribute = geometry.findPointAttrib("boneCapture") if geometry is not None else None
+        if attribute is None:
+            return {"joints": joints, "indices": [], "weights": [], "influences": 0}
+
+        influences = attribute.size() // 2
+        indices = []
+        weights = []
+        for point in geometry.points():
+            raw = point.attribValue("boneCapture")
+            for slot in range(influences):
+                indices.append(int(round(raw[slot * 2])))
+                weights.append(float(raw[slot * 2 + 1]))
+        return {"joints": joints, "indices": indices, "weights": weights, "influences": influences}
+
+    def write_weights(self, mesh, weights, skeleton=None):
+        """Author `boneCapture` on a mesh, as a node of its own.
+
+        Geometry is read-only from outside, so this cannot edit the mesh in place: it creates a
+        Python SOP that merges its input and adds the attribute - the same reason the joints are a
+        node's own code. It returns that node, which the caller feeds to `kinefx::jointdeform`.
+        """
+        _require_hou()
+        influences = int(weights.get("influences") or 0)
+        indices = list(weights.get("indices") or [])
+        values = list(weights.get("weights") or [])
+        if influences <= 0:
+            raise ValueError("cannot write weights with no influences")
+
+        # Interleaved (index, weight) again, point by point: the payload arrives grouped by
+        # influence, and KineFX reads pairs.
+        payload = []
+        for point in range(len(indices) // influences):
+            for slot in range(influences):
+                offset = point * influences + slot
+                payload.append(float(indices[offset]))
+                payload.append(float(values[offset]))
+
+        node = mesh.parent().createNode("python", "{}_weights".format(mesh.name()))
+        node.setInput(0, mesh)
+        node.parm("python").set(_capture_sop_code(influences, payload))
+        return node
+
     def scene_targets(self, selection=None):
         hou = _require_hou()
         targets = []
@@ -1240,6 +1302,34 @@ def _joint_sop_code(entries):
         lines.append("point.setAttribValue(parent, %r)" % entry["parent"])
         lines.append("point.setAttribValue(transform, (%s,))" % values)
     return "\n".join(lines) + "\n"
+
+
+def _capture_sop_code(influences, payload):
+    """The Python SOP source that puts `boneCapture` on its input geometry.
+
+    The values travel as one space-separated string rather than a line per value: a real mesh has
+    thousands of points, and a script with a line for each would be enormous, while the string is
+    compact and parsed once, when the node cooks.
+    """
+    width = influences * 2
+    joined = " ".join(repr(value) for value in payload)
+    return "\n".join(
+        [
+            "import hou",
+            "out = hou.pwd().geometry()",
+            "source = hou.pwd().inputGeometry(0)",
+            "out.clear()",
+            "out.merge(source)",
+            'attribute = out.addAttrib(hou.attribType.Point, "boneCapture", (0.0,) * %d)' % width,
+            "values = [float(value) for value in %r.split()]" % joined,
+            "for index, point in enumerate(out.points()):",
+            "    start = index * %d" % width,
+            "    chunk = values[start:start + %d]" % width,
+            "    if len(chunk) < %d:" % width,
+            "        chunk = chunk + [0.0] * (%d - len(chunk))" % width,
+            "    point.setAttribValue(attribute, tuple(chunk))",
+        ]
+    ) + "\n"
 
 
 def import_rig(path):
