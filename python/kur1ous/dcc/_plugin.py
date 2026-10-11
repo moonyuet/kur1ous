@@ -61,21 +61,17 @@ def axis_matrix(scene_up: str, metres_per_unit: float, world: Sequence[float]) -
 
 
 class DccPlugin(ABC):
+    # ------------------------------------------------------------------ primitives
+    # What a host implements. Each either raises NotImplementedError or returns a host-defined
+    # default, and a host overrides exactly the ones it can answer.
+
     """The primitives a host provides, plus the orchestration they are driven by."""
 
-    #: Host name, used by the registry and in error messages: "maya", "blender", "max",
-    #: "houdini", "nuke".
     name = "dcc"
 
-    #: The host's up axis: "Y" for Maya and Houdini, "Z" for Blender, 3ds Max and Nuke.
     up_axis = "Y"
 
-    #: Whether the host *stores* transforms with the translation in the fourth row — Maya,
-    #: 3ds Max and Houdini do; Blender does not. Only :meth:`set_local_transform` cares:
-    #: :meth:`world_matrix` normalises to column-vector for everything internal.
     row_vector = True
-
-    # ------------------------------------------------------------------ primitives
 
     @abstractmethod
     def metres_per_unit(self) -> float:
@@ -124,14 +120,6 @@ class DccPlugin(ABC):
         """Create a transform-only node: a group, Empty, Dummy or Null."""
 
     @abstractmethod
-    def import_model(self, path, name=None):
-        """Import a ``.krsm`` + ``.krsgeo`` pair and return the node it created.
-
-        ``name`` is the layout node's name and is a hint a host may use for the container
-        it creates — Houdini puts each placement in its own object, so it does.
-        """
-
-    @abstractmethod
     def set_parent(self, child, parent):
         """Parent ``child`` under ``parent`` and return the child (its name may change)."""
 
@@ -146,8 +134,6 @@ class DccPlugin(ABC):
     @abstractmethod
     def iter_targets(self, selection=None):
         """``[(target name, slot names)]`` for the nodes a look would apply to."""
-
-    # ------------------------------------------------------------------ shared work
 
     def mesh_geometry(self, mesh):
         """``(verts, offsets, indices, corner_uvs, slot names, face slots)`` for one mesh.
@@ -179,6 +165,141 @@ class DccPlugin(ABC):
         not apply the transform a second time" (3ds Max snapshots in world space).
         """
         return self.transform_matrix(world if bake_world else IDENTITY)
+
+    def plan_look_for_layout(self, look, layout, models=None, policy=None):
+        """Plan one look across a whole ``.krsly``, without importing it first."""
+        return plan_look_for_layout(look, layout, models, policy)
+
+    def plan_look(self, look, policy=None, selection=None):
+        """Report what applying ``look`` to this host's scene would assign."""
+        from kur1ous.dcc._look import DEFAULT_POLICY, look_report
+
+        return look_report(
+            look, self.iter_targets(selection), DEFAULT_POLICY if policy is None else policy
+        )
+
+    def iter_cameras(self, selection=None):
+        """Every camera under ``selection`` (or the current selection), in walk order."""
+        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
+
+    def create_camera(self, camera, name=None):
+        """Create a host camera carrying a `.krscam` :class:`~kur1ous.camera.Camera`."""
+        raise NotImplementedError(f"camera import is not implemented for {self.name} yet")
+
+    def read_camera(self, node):
+        """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
+        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
+
+    def camera_scene_transform(self, camera, row_vector=None):
+        """A camera's canonical placement in this host's axes and units.
+
+        Every host was repeating this expression with its own three arguments. What each host
+        still owns is its parm names — the part that genuinely differs — not the conversion.
+        ``row_vector`` overrides the plugin's own convention, because a host's camera parm can
+        disagree with its node transforms: Houdini's `setParmTransform` takes a row-vector matrix
+        while the obj transforms around it do not.
+        """
+        return canonical_matrix_to_scene(
+            camera.transform,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def camera_canonical_transform(self, flat, row_vector=None):
+        """A host placement, back in canonical space. See `camera_scene_transform`."""
+        return scene_matrix_to_canonical(
+            flat,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def clip_to_scene(self, metres):
+        """Canonical metres as this host's scene units."""
+        return float(metres) / self.metres_per_unit()
+
+    def clip_from_scene(self, value):
+        """This host's scene units back to canonical metres."""
+        return float(value) * self.metres_per_unit()
+
+    def iter_skeletons(self, selection=None):
+        """Every skeleton under ``selection`` (or the current selection), in walk order."""
+        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
+
+    def open_skeleton(self, name=None):
+        """Open the container a host hangs joints on, or ``None`` when it needs none.
+
+        Maya's joints are free-standing nodes, so it needs nothing; Blender's bones live inside
+        one armature object, so creating any joint means having that object first. Returning a
+        handle keeps that difference in the host instead of in shared state.
+        """
+        return None
+
+    def create_joint(self, joint, parent=None, skeleton=None):
+        """Create one joint at its **local** transform, under ``skeleton`` and ``parent``."""
+        raise NotImplementedError(f"skeleton import is not implemented for {self.name} yet")
+
+    def read_skeleton(self, nodes, name=None):
+        """Read a skeleton back out of the nodes that make it; returns a `~kur1ous.rig.Rig`."""
+        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
+
+    def rig_scene_transform(self, joint, row_vector=None):
+        """A joint's local transform in this host's axes and units.
+
+        The camera helpers' sibling, and for the same reason: the conversion is the family's, and
+        only the parm or attribute names a host writes it to are its own.
+        """
+        return canonical_matrix_to_scene(
+            joint.transform,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def rig_canonical_transform(self, flat, row_vector=None):
+        """A host's joint transform, back in canonical space. See `rig_scene_transform`."""
+        return scene_matrix_to_canonical(
+            flat,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def read_weights(self, mesh):
+        """Read a mesh's skin weights as the `.krsgeo` section's payload shape.
+
+        Returns `{"joints": [...], "indices": [...], "weights": [...], "influences": n}` — joint
+        **names**, in vertex order, `influences` entries per vertex. A host that cannot bind
+        meshes to skeletons says so rather than returning something empty.
+        """
+        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
+
+    def write_weights(self, mesh, weights):
+        """Apply a payload of that shape to a mesh. Returns the mesh."""
+        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
+
+    def read_materials(self, selection=None):
+        """Read this scene's materials back out as `(slot, Material)` pairs.
+
+        The reverse of applying a look, and the one thing that cannot be shared: a host decides
+        where a channel value lives. Whatever it returns is what `export_look` writes.
+        """
+        raise NotImplementedError(f"material capture is not implemented for {self.name} yet")
+
+
+    # ---------------------------------------------------------------------- flows
+    # What the family provides, in terms of the primitives above. A flow opens a file, walks
+    # the format's own order and hands each item to a primitive, so a host never sorts,
+    # guesses, or re-implements the format.
+
+    @abstractmethod
+    def import_model(self, path, name=None):
+        """Import a ``.krsm`` + ``.krsgeo`` pair and return the node it created.
+
+        ``name`` is the layout node's name and is a hint a host may use for the container
+        it creates — Houdini puts each placement in its own object, so it does.
+        """
 
     def export_model(self, path, encoding="ascii", selection=None, layout=None, bake=None):
         """Export every mesh under ``selection`` as a ``.krsm`` model (plus its ``.krsgeo``).
@@ -300,111 +421,6 @@ class DccPlugin(ABC):
             created[entry.name] = node
         return created
 
-    def plan_look_for_layout(self, look, layout, models=None, policy=None):
-        """Plan one look across a whole ``.krsly``, without importing it first."""
-        return plan_look_for_layout(look, layout, models, policy)
-
-    def plan_look(self, look, policy=None, selection=None):
-        """Report what applying ``look`` to this host's scene would assign."""
-        from kur1ous.dcc._look import DEFAULT_POLICY, look_report
-
-        return look_report(
-            look, self.iter_targets(selection), DEFAULT_POLICY if policy is None else policy
-        )
-
-
-    # ------------------------------------------------------------------ cameras
-
-    def iter_cameras(self, selection=None):
-        """Every camera under ``selection`` (or the current selection), in walk order."""
-        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
-
-    def create_camera(self, camera, name=None):
-        """Create a host camera carrying a `.krscam` :class:`~kur1ous.camera.Camera`."""
-        raise NotImplementedError(f"camera import is not implemented for {self.name} yet")
-
-    def read_camera(self, node):
-        """Read a host camera back into a :class:`~kur1ous.camera.Camera`."""
-        raise NotImplementedError(f"camera export is not implemented for {self.name} yet")
-
-    def camera_scene_transform(self, camera, row_vector=None):
-        """A camera's canonical placement in this host's axes and units.
-
-        Every host was repeating this expression with its own three arguments. What each host
-        still owns is its parm names — the part that genuinely differs — not the conversion.
-        ``row_vector`` overrides the plugin's own convention, because a host's camera parm can
-        disagree with its node transforms: Houdini's `setParmTransform` takes a row-vector matrix
-        while the obj transforms around it do not.
-        """
-        return canonical_matrix_to_scene(
-            camera.transform,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
-
-    def camera_canonical_transform(self, flat, row_vector=None):
-        """A host placement, back in canonical space. See `camera_scene_transform`."""
-        return scene_matrix_to_canonical(
-            flat,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
-
-    def clip_to_scene(self, metres):
-        """Canonical metres as this host's scene units."""
-        return float(metres) / self.metres_per_unit()
-
-    def clip_from_scene(self, value):
-        """This host's scene units back to canonical metres."""
-        return float(value) * self.metres_per_unit()
-
-    # ------------------------------------------------------------------- skeletons
-
-    def iter_skeletons(self, selection=None):
-        """Every skeleton under ``selection`` (or the current selection), in walk order."""
-        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
-
-    def open_skeleton(self, name=None):
-        """Open the container a host hangs joints on, or ``None`` when it needs none.
-
-        Maya's joints are free-standing nodes, so it needs nothing; Blender's bones live inside
-        one armature object, so creating any joint means having that object first. Returning a
-        handle keeps that difference in the host instead of in shared state.
-        """
-        return None
-
-    def create_joint(self, joint, parent=None, skeleton=None):
-        """Create one joint at its **local** transform, under ``skeleton`` and ``parent``."""
-        raise NotImplementedError(f"skeleton import is not implemented for {self.name} yet")
-
-    def read_skeleton(self, nodes, name=None):
-        """Read a skeleton back out of the nodes that make it; returns a `~kur1ous.rig.Rig`."""
-        raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
-
-    def rig_scene_transform(self, joint, row_vector=None):
-        """A joint's local transform in this host's axes and units.
-
-        The camera helpers' sibling, and for the same reason: the conversion is the family's, and
-        only the parm or attribute names a host writes it to are its own.
-        """
-        return canonical_matrix_to_scene(
-            joint.transform,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
-
-    def rig_canonical_transform(self, flat, row_vector=None):
-        """A host's joint transform, back in canonical space. See `rig_scene_transform`."""
-        return scene_matrix_to_canonical(
-            flat,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
-
     def import_rig(self, path):
         """Create every joint a `.krsr` describes; returns ``{joint name: node}``.
 
@@ -432,27 +448,6 @@ class DccPlugin(ABC):
         rig = self.read_skeleton(nodes, name=name or os.path.splitext(os.path.basename(path))[0])
         rig.save(path)
         return rig
-
-    def read_weights(self, mesh):
-        """Read a mesh's skin weights as the `.krsgeo` section's payload shape.
-
-        Returns `{"joints": [...], "indices": [...], "weights": [...], "influences": n}` — joint
-        **names**, in vertex order, `influences` entries per vertex. A host that cannot bind
-        meshes to skeletons says so rather than returning something empty.
-        """
-        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
-
-    def write_weights(self, mesh, weights):
-        """Apply a payload of that shape to a mesh. Returns the mesh."""
-        raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
-
-    def read_materials(self, selection=None):
-        """Read this scene's materials back out as `(slot, Material)` pairs.
-
-        The reverse of applying a look, and the one thing that cannot be shared: a host decides
-        where a channel value lives. Whatever it returns is what `export_look` writes.
-        """
-        raise NotImplementedError(f"material capture is not implemented for {self.name} yet")
 
     def export_look(self, path, selection=None, name=None, texture_directory=None):
         """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
