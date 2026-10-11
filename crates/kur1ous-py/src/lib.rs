@@ -13,6 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 use kur1ous_camera::CameraRig;
+use kur1ous_material::Material;
 use kur1ous_geometry::Geometry;
 use kur1ous_layout::Layout;
 use kur1ous_light::LightRig;
@@ -77,6 +78,23 @@ member_functions!(Look, encode_look, decode_look, ".krsz");
 member_functions!(LightRig, encode_light, decode_light, ".krsx");
 member_functions!(CameraRig, encode_camera, decode_camera, ".krscam");
 member_functions!(Layout, encode_layout, decode_layout, ".krsly");
+member_functions!(Material, encode_material, decode_material, ".krsmt");
+
+/// The content address of a container's first record, as hex.
+///
+/// This is what a `.krsz` binding stores — the SHA-256 of the member's canonical payload —
+/// and nothing in Python could compute it before, which is exactly why a look's
+/// `material_hash` had to be invented by hand. Generic on purpose: any member can report its
+/// own address this way without a per-type binding.
+#[pyfunction]
+fn container_hash(data: &[u8]) -> PyResult<String> {
+    let index = kur1ous_index::Index::from_bytes(data);
+    let record = index
+        .records()
+        .and_then(|records| records.first())
+        .ok_or_else(|| value_err("not a kur1ous container: no index record"))?;
+    Ok(record.hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 /// Read a flat `f32` buffer, treating a zero-length input as an empty buffer.
 ///
@@ -334,6 +352,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_camera, m)?)?;
     m.add_function(wrap_pyfunction!(encode_layout, m)?)?;
     m.add_function(wrap_pyfunction!(decode_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_material, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_material, m)?)?;
+    m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;

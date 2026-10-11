@@ -180,9 +180,10 @@ def resolve_material(
 ) -> Optional[MaterialDef]:
     """Ask ``resolver`` for one material; ``None`` when it has nothing for the hash.
 
-    A definition may be a :class:`MaterialDef` or a mapping carrying ``shader`` /
-    ``values`` / ``textures`` (or canonical channel names at the top level, which are
-    read as values).
+    A definition may be a :class:`MaterialDef`, a mapping carrying ``shader`` / ``values`` /
+    ``textures`` (or canonical channel names at the top level, which are read as values), or
+    any object shaped like one — which is what makes a :class:`kur1ous.store.MaterialStore`
+    usable as a resolver with no adapter, since it answers with a ``.krsmt`` payload.
     """
     if resolver is None:
         return None
@@ -208,9 +209,19 @@ def resolve_material(
             textures=dict(found.get("textures") or {}),
             name=str(found.get("name") or ""),
         )
+    if hasattr(found, "values") and hasattr(found, "textures"):
+        # A payload-shaped definition: same four attributes as `MaterialDef`, so normalise
+        # it instead of making every caller convert.
+        return MaterialDef(
+            shader=str(getattr(found, "shader", "") or ""),
+            values=dict(getattr(found, "values") or {}),
+            textures=dict(getattr(found, "textures") or {}),
+            name=str(getattr(found, "name", "") or ""),
+        )
     raise TypeError(
         f"resolver returned {type(found).__name__} for material {material_hex}"
-        f"{f' (slot {slot!r})' if slot else ''}; expected MaterialDef, mapping or None"
+        f"{f' (slot {slot!r})' if slot else ''}; expected MaterialDef, a payload with "
+        f"values/textures, a mapping or None"
     )
 
 

@@ -14,6 +14,7 @@ container layout, the 64-byte binary index record, and the `.krs` JSON form.
 | `.krsx`   | Light   | Lighting rig / HDRI / render context           | v0.2 (reserved) |
 | `.krsly`  | Layout  | Static model placement / scene transforms      | v0.1            |
 | `.krscam` | Camera  | Cameras for a shot / the camera layer          | v0.1            |
+| `.krsmt`  | Material | A material definition a look binds by address  | v0.1            |
 | `.krsc`   | Combo   | Model + Look + Light bundle                    | v0.3 (reserved) |
 | `.krsl`   | Library | Collection of looks / lights / presets         | v0.4 (reserved) |
 
@@ -71,6 +72,8 @@ be iterated as a contiguous `KRSRecord` array directly over the mapped region.
 | 0x05 | Combo   |
 | 0x06 | Library |
 | 0x07 | Layout  |
+| 0x08 | Camera  |
+| 0x0D | Material |
 
 ## The `.krs` JSON form
 

@@ -32,7 +32,12 @@ Material *application* is finished in all four DCCs, Houdini included: slots com
 plus Principled Shaders, and the suite covers it (14 checks). The probe also confirmed every
 texture parm I mapped exists, including the four I had inferred.
 
-What is genuinely missing is that **material definitions have no serialised form**. A `.krsz`
+**Settled 2026-10-11.** Material definitions now have a serialised form: `.krsmt`
+(`0x0D`), whose content address *is* the hash a `.krsz` binding carries, plus
+`kur1ous.store.MaterialStore`, which indexes payloads by address and drops into
+`import_look(look, store)` with no adapter. The paragraphs below record why it mattered.
+
+What *was* genuinely missing is that **material definitions have no serialised form**. A `.krsz`
 binds `material_hash` values, but nothing in the family can *produce* one: today the caller
 hands `import_look` a hand-written resolver mapping hash → `MaterialDef`. So a look travels,
 but the materials it points at do not.
@@ -200,8 +205,10 @@ Ordered by dependency, not by size:
 4. **Animation exchange** — curves, baked samples, or both (recommended: both, one member).
 5. **Cache compression and VDB** — compress in the store, not the payload (recommended);
    reference VDB rather than embedding it.
-6. **Material store shape** — a material payload member plus on-disk resolution
-   (recommended), or keep host-supplied resolvers indefinitely.
+6. **Material store shape** — *settled*: a `.krsmt` payload member plus on-disk resolution
+   by content address. Host-supplied resolvers still work (the seam is unchanged) and are
+   still what the test suites use. What remains is **texture payloads**: `textures` holds a
+   path or an address today, and KTX2 members plus a texture store are the next step.
 7. **Houdini shader backend** — *settled*: implemented as pluggable profiles, Principled by
    default, with MaterialX (`mtlxstandard_surface`, textures wired as `mtlximage` nodes)
    available per call. The only open question is **when MaterialX becomes the default**,

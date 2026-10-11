@@ -9,7 +9,17 @@ provides the Python API and DCC integrations.
 from __future__ import annotations
 
 __version__ = "0.1.0"
-__all__ = ["model", "look", "light", "camera", "layout", "assigner", "__version__"]
+__all__ = [
+    "assigner",
+    "camera",
+    "layout",
+    "light",
+    "look",
+    "material",
+    "model",
+    "store",
+    "__version__",
+]
 
 try:
     from . import _native  # compiled by maturin
@@ -27,4 +37,4 @@ def _ensure_native():
 
 
 # Import submodules last: they import `_ensure_native` from this package.
-from . import assigner, camera, layout, light, look, model  # noqa: E402
+from . import assigner, camera, layout, light, look, material, model, store  # noqa: E402

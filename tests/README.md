@@ -116,6 +116,12 @@ the same slot names from all four. Which faces use which slot travels in the geo
 payload as `face_slots` (`docs/krsgeo_spec.md`); a sidecar without it means every face
 uses slot 0, which is what sidecars written before 2026-10 mean.
 
+## Material store tests (`.krsmt`)
+
+`python tests\test_material_store.py` — the payload round trip, address stability across
+dictionary order, a store written to a directory and reopened, and the seam itself: a look
+binding a real content address resolves through `resolve_material` with no adapter.
+
 ## Camera tests (`.krscam`)
 
 The camera layer is format-only, mirroring `.krsx`: a rig of cameras with shot parameters and

@@ -196,6 +196,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kur1ous-material"
+version = "0.1.0"
+dependencies = [
+ "kur1ous-index",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kur1ous-model"
 version = "0.1.0"
 dependencies = [
@@ -216,6 +225,7 @@ dependencies = [
  "kur1ous-layout",
  "kur1ous-light",
  "kur1ous-look",
+ "kur1ous-material",
  "kur1ous-model",
  "pyo3",
  "serde_json",

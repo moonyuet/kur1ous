@@ -6,6 +6,7 @@ members = [
     "crates/kur1ous-look",
     "crates/kur1ous-light",
     "crates/kur1ous-camera",
+    "crates/kur1ous-material",
     "crates/kur1ous-layout",
     "crates/kur1ous-diff",
     "crates/kur1ous-hash",
@@ -29,6 +30,7 @@ kur1ous-model = { path = "crates/kur1ous-model" }
 kur1ous-look = { path = "crates/kur1ous-look" }
 kur1ous-light = { path = "crates/kur1ous-light" }
 kur1ous-camera = { path = "crates/kur1ous-camera" }
+kur1ous-material = { path = "crates/kur1ous-material" }
 kur1ous-layout = { path = "crates/kur1ous-layout" }
 kur1ous-diff = { path = "crates/kur1ous-diff" }
 kur1ous-hash = { path = "crates/kur1ous-hash" }
