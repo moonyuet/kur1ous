@@ -38,14 +38,17 @@ FIXTURE = os.path.join(_ROOT, "tests", "fixtures", "hero_rig.krsr")
 TOLERANCE = 1e-3
 _FAILURES: list = []
 
-#: One vertex per corner of a unit box. Half the vertices carry **no spine weight at all**, which
-#: is what makes "posing the spine left them alone" mean something: with every vertex weighted to
-#: every joint, all eight are expected to move and the check tests nothing.
+#: One vertex per corner of a box. Half are weighted to **hip alone**, and hip is the spine's
+#: parent, so posing the spine must leave them exactly where they are - which is what makes the
+#: "left alone" check mean something. Weighting them [hip, 0, arm] would not: the fixture's
+#: skeleton is hip -> spine -> arm_l, so arm_l moves with the spine and those vertices would move
+#: too. With every vertex weighted to every joint, all eight are expected to move and the check
+#: tests nothing at all.
 WEIGHTS = {
     "joints": ["hip", "spine", "arm_l"],
     "influences": 3,
     "indices": [0, 1, 2] * 8,
-    "weights": [w for index in range(8) for w in ([0.7, 0.0, 0.3] if index % 2 else [0.1, 0.6, 0.3])],
+    "weights": [w for index in range(8) for w in ([1.0, 0.0, 0.0] if index % 2 else [0.1, 0.6, 0.3])],
 }
 
 
@@ -233,8 +236,8 @@ def main():
                      if any(abs(a - b) > TOLERANCE for a, b in zip(rest[index], posed[index]))]
             check("posing the spine moved the vertices weighted to it", bool(moved),
                   f"moved {len(moved)} of 8")
-            check("and left the half with no spine weight alone", len(moved) == 4,
-                  f"moved {len(moved)} of 8; expected the four odd vertices")
+            check("and left the hip-only vertices exactly where they were", len(moved) == 4,
+                  f"moved {len(moved)} of 8; expected the four weighted to hip alone")
 
             # The number the cross-host comparison needs: every vertex's posed position, in
             # canonical space, as one rounded tuple.
