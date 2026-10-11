@@ -30,6 +30,54 @@ pub struct Geometry {
     /// slot 0".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_slots: Option<Vec<u16>>,
+    /// Skin weights: which joints drive each vertex, and how strongly.
+    ///
+    /// Joints are carried **by name**, not as indices into a rig, so a bound mesh can be read
+    /// without the rig present — and `.krsm`'s optional `rig` reference stays a hint rather than a
+    /// dependency. `influences` is carried rather than assumed: four today, and a reader that
+    /// hard-codes four would misread the next version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<Weights>,
+}
+
+/// Skin weights for one mesh: four influences per vertex, in vertex order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Weights {
+    /// The joints these indices refer to, by name.
+    pub joints: Vec<String>,
+    /// One joint index per influence, `influences` of them per vertex, parallel to `verts`.
+    pub indices: Vec<u16>,
+    /// The weight for each index, the same length as `indices`.
+    pub weights: Vec<f32>,
+    /// How many influences each vertex has. Four today.
+    pub influences: u8,
+}
+
+impl Weights {
+    /// Four influences per vertex — what every host in the family uses.
+    pub const DEFAULT_INFLUENCES: u8 = 4;
+
+    pub fn new(joints: Vec<String>, indices: Vec<u16>, weights: Vec<f32>) -> Self {
+        Self {
+            joints,
+            indices,
+            weights,
+            influences: Self::DEFAULT_INFLUENCES,
+        }
+    }
+
+    /// The joint index of one influence of one vertex.
+    pub fn index(&self, vertex: usize, influence: usize) -> Option<u16> {
+        if influence >= self.influences as usize {
+            return None;
+        }
+        self.indices.get(vertex * self.influences as usize + influence).copied()
+    }
+
+    /// Whether every weight is zero, which states what an absent set states.
+    pub fn is_all_zero(&self) -> bool {
+        self.weights.iter().all(|weight| *weight == 0.0)
+    }
 }
 
 impl Geometry {
@@ -41,6 +89,7 @@ impl Geometry {
             polys,
             corner_uvs: None,
             face_slots: None,
+            weights: None,
         }
     }
 
@@ -85,6 +134,43 @@ impl Geometry {
                 });
             }
         }
+        if let Some(weights) = &self.weights {
+            // The section design exists to make these counts checkable, so they are checked on
+            // both sides: a set that does not match the vertices would read against the wrong
+            // ones, and one whose index is out of range names a joint that is not in the list.
+            let expected = self.verts.len() * weights.influences as usize;
+            if weights.indices.len() != expected {
+                return Err(EncodeError::WeightCount {
+                    what: "joint index",
+                    expected,
+                    found: weights.indices.len(),
+                });
+            }
+            if weights.weights.len() != expected {
+                return Err(EncodeError::WeightCount {
+                    what: "weight",
+                    expected,
+                    found: weights.weights.len(),
+                });
+            }
+            for (index, joint) in weights.indices.iter().enumerate() {
+                if *joint as usize >= weights.joints.len() {
+                    return Err(EncodeError::JointIndex {
+                        index,
+                        joint: *joint,
+                        joints: weights.joints.len(),
+                    });
+                }
+            }
+            for (index, weight) in weights.weights.iter().enumerate() {
+                if !weight.is_finite() {
+                    return Err(EncodeError::NonFinite {
+                        what: "weight",
+                        index,
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -100,6 +186,10 @@ impl Geometry {
         };
         if redundant {
             self.face_slots = None;
+        }
+        // An all-zero weight set says the same as an absent one: nothing is driven.
+        if self.weights.as_ref().is_some_and(Weights::is_all_zero) {
+            self.weights = None;
         }
         self
     }
@@ -125,11 +215,18 @@ impl Geometry {
             12 + self.verts.len() * 12
                 + (self.polys.len() + 1) * 4
                 + index_count * 4
-                + self.face_slots.as_ref().map_or(0, |slots| slots.len() * 2),
+                + self.face_slots.as_ref().map_or(0, |slots| slots.len() * 2)
+                + self.weights.as_ref().map_or(0, |weights| {
+                    weights.indices.len() * 2 + weights.weights.len() * 4
+                }),
         );
         out.extend_from_slice(&BINARY_MAGIC);
         out.push(BINARY_VERSION);
-        out.push(u8::from(self.corner_uvs.is_some()) | (u8::from(self.face_slots.is_some()) << 1));
+        out.push(
+            u8::from(self.corner_uvs.is_some())
+                | (u8::from(self.face_slots.is_some()) << 1)
+                | (u8::from(self.weights.is_some()) << 2),
+        );
         put_str(&mut out, &self.up_axis);
         put_str(&mut out, &self.units);
         put_u32(&mut out, self.verts.len() as u32);
@@ -161,6 +258,21 @@ impl Geometry {
         if let Some(face_slots) = &self.face_slots {
             for slot in face_slots {
                 put_u16(&mut out, *slot);
+            }
+        }
+        // Weights are the third section and go last, so a reader that knows bits 0 and 1 sees
+        // everything it understands before the bytes it does not.
+        if let Some(weights) = &self.weights {
+            out.push(weights.influences);
+            put_u32(&mut out, weights.joints.len() as u32);
+            for joint in &weights.joints {
+                put_str(&mut out, joint);
+            }
+            for index in &weights.indices {
+                put_u16(&mut out, *index);
+            }
+            for weight in &weights.weights {
+                put_f32(&mut out, *weight);
             }
         }
         Ok(out)
@@ -197,7 +309,7 @@ impl Geometry {
         }
         let flags = *bytes.get(p).ok_or(DecodeError::Truncated)?;
         p += 1;
-        if flags & !0b11 != 0 {
+        if flags & !0b111 != 0 {
             return Err(DecodeError::BadFlags);
         }
 
@@ -251,6 +363,43 @@ impl Geometry {
         } else {
             None
         };
+        let weights = if flags & 0b100 != 0 {
+            let influences = *bytes.get(p).ok_or(DecodeError::Truncated)?;
+            p += 1;
+            let joint_count = read_u32(bytes, &mut p)? as usize;
+            let mut joints = Vec::with_capacity(joint_count);
+            for _ in 0..joint_count {
+                joints.push(read_str(bytes, &mut p)?);
+            }
+            let count = vert_count * influences as usize;
+            let mut indices = Vec::with_capacity(count);
+            for _ in 0..count {
+                indices.push(read_u16(bytes, &mut p)?);
+            }
+            let mut weights = Vec::with_capacity(count);
+            for _ in 0..count {
+                weights.push(read_f32(bytes, &mut p)?);
+            }
+            // Checked here as well as on the way out: a file can be written by something other
+            // than this encoder, and an index that names no joint is worse than a refusal.
+            for (index, joint) in indices.iter().enumerate() {
+                if *joint as usize >= joints.len() {
+                    return Err(DecodeError::JointIndex {
+                        index,
+                        joint: *joint,
+                        joints: joints.len(),
+                    });
+                }
+            }
+            Some(Weights {
+                joints,
+                indices,
+                weights,
+                influences,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             up_axis,
             units,
@@ -258,6 +407,7 @@ impl Geometry {
             polys,
             corner_uvs,
             face_slots,
+            weights,
         })
     }
 }
@@ -271,6 +421,18 @@ pub enum EncodeError {
     CornerUvCount { expected: usize, found: usize },
     /// `face_slots` must hold exactly one slot index per polygon.
     FaceSlotCount { expected: usize, found: usize },
+    /// `weights` must hold one entry per vertex per influence.
+    WeightCount {
+        what: &'static str,
+        expected: usize,
+        found: usize,
+    },
+    /// A weight index names a joint the set does not list.
+    JointIndex {
+        index: usize,
+        joint: u16,
+        joints: usize,
+    },
 }
 
 impl std::fmt::Display for EncodeError {
@@ -291,6 +453,23 @@ impl std::fmt::Display for EncodeError {
                 "face slot count mismatch: expected one material slot index per polygon \
                  ({expected}), found {found}"
             ),
+            Self::WeightCount {
+                what,
+                expected,
+                found,
+            } => write!(
+                f,
+                "{what} count mismatch: expected one entry per vertex per influence \
+                 ({expected}), found {found}"
+            ),
+            Self::JointIndex {
+                index,
+                joint,
+                joints,
+            } => write!(
+                f,
+                "weight {index} names joint {joint}, but the set lists {joints} joints"
+            ),
         }
     }
 }
@@ -304,6 +483,12 @@ pub enum DecodeError {
     UnsupportedVersion(u8),
     BadFlags,
     BadOffsets,
+    /// A weight index names a joint the set does not list.
+    JointIndex {
+        index: usize,
+        joint: u16,
+        joints: usize,
+    },
     BadUtf8,
     Json(serde_json::Error),
 }
@@ -316,6 +501,14 @@ impl std::fmt::Display for DecodeError {
             Self::UnsupportedVersion(v) => write!(f, "unsupported geometry version {v}"),
             Self::BadFlags => write!(f, "unsupported geometry flags"),
             Self::BadOffsets => write!(f, "invalid polygon offsets"),
+            Self::JointIndex {
+                index,
+                joint,
+                joints,
+            } => write!(
+                f,
+                "weight {index} names joint {joint}, but the set lists {joints} joints"
+            ),
             Self::BadUtf8 => write!(f, "invalid UTF-8 in geometry metadata"),
             Self::Json(e) => write!(f, "invalid geometry JSON: {e}"),
         }
