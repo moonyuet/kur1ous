@@ -61,6 +61,28 @@ def axis_matrix(scene_up: str, metres_per_unit: float, world: Sequence[float]) -
 
 
 class DccPlugin(ABC):
+    # ================================================================== the contract
+    #
+    # Two halves, and the difference matters when adding a capability:
+    #
+    #   primitives   what a host implements. Each either raises NotImplementedError or returns a
+    #                host-defined default, so a host overrides exactly the ones it can answer.
+    #   flows        what the family provides, in terms of the primitives. `import_*`/`export_*`
+    #                open a file, walk the format's own order and hand each item to a primitive,
+    #                so no host sorts, guesses, or re-implements the format.
+    #
+    # A capability is therefore a flow plus the primitives it needs, and camera, rig, look and
+    # layout all have both halves.
+    #
+    # Weights are the exception that proves the rule: a `.krsgeo` weights payload is a *section of
+    # the geometry file* rather than a member of its own, so there is no file for a flow to open.
+    # `read_weights` and `write_weights` are correctly primitives alone, and that is not an
+    # omission to be tidied away later.
+    #
+    # Animation follows the usual shape: `import_animation`/`export_animation` as flows over
+    # `Rig.order()`, plus one primitive, `key_transform(node, time)`, because applying a clip keys
+    # a joint rather than only moving it.
+    #
     # ------------------------------------------------------------------ primitives
     # What a host implements. Each either raises NotImplementedError or returns a host-defined
     # default, and a host overrides exactly the ones it can answer.
