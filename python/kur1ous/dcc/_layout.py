@@ -24,9 +24,57 @@ __all__ = [
     "load_layout_models",
     "plan_look_for_layout",
     "order_layout_nodes",
+    "resolve_layout_cameras",
     "resolve_layout_models",
+    "sole_rig",
     "scene_matrix_to_canonical",
 ]
+
+
+def resolve_layout_cameras(
+    layout: Layout,
+    directory: Optional[str] = None,
+    rig=None,
+):
+    """Load the ``.krscam`` rig a layout's camera references point into.
+
+    A node names a *camera*, not a file, and cameras travel in a rig. ``rig`` — a path, a
+    ``CameraRig``, or a name -> ``Camera`` mapping — wins; otherwise the single ``.krscam`` in
+    ``directory`` (normally the layout's own folder) is used, because a layout that names a
+    camera has to mean some rig. Returns ``(cameras, missing)`` so a caller can report every
+    reference nothing could answer rather than failing on the first.
+    """
+    wanted: List[str] = []
+    for node in layout.nodes:
+        if node.camera and node.camera not in wanted:
+            wanted.append(node.camera)
+    if not wanted:
+        return {}, []
+
+    from kur1ous.camera import CameraRig
+
+    if rig is None:
+        rig = sole_rig(directory)
+    if isinstance(rig, str):
+        rig = CameraRig.load(rig)
+    if isinstance(rig, CameraRig):
+        available = {camera.name: camera for camera in rig.cameras}
+    elif isinstance(rig, dict):
+        available = dict(rig)
+    else:
+        available = {}
+
+    found = {name: available[name] for name in wanted if name in available}
+    missing = [name for name in wanted if name not in available]
+    return found, missing
+
+
+def sole_rig(directory: Optional[str]):
+    """The only ``.krscam`` in ``directory``, or ``None`` — a layout's rig sits beside it."""
+    if not directory or not os.path.isdir(directory):
+        return None
+    rigs = sorted(name for name in os.listdir(directory) if name.lower().endswith(".krscam"))
+    return os.path.join(directory, rigs[0]) if len(rigs) == 1 else None
 
 
 def resolve_layout_models(

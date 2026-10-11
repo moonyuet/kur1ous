@@ -30,6 +30,7 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
     raise SystemExit(f"loading kur1ous from {kur1ous.__file__}, not the checkout")
 
 from kur1ous.camera import Camera, CameraRig  # noqa: E402
+from kur1ous.layout import Layout, LayoutNode  # noqa: E402
 
 _FAILURES = []
 
@@ -65,7 +66,14 @@ def host():
 
         from kur1ous.dcc import blender as module
 
-        return "blender", module, lambda nodes: [obj.select_set(True) for obj in nodes]
+        def select_blender(nodes):
+            # Clear first: a stale selection makes export_camera return cameras nobody asked for.
+            for obj in bpy.context.selected_objects:
+                obj.select_set(False)
+            for obj in nodes:
+                obj.select_set(True)
+
+        return "blender", module, select_blender
     except ImportError:
         pass
 
@@ -74,7 +82,13 @@ def host():
 
         from kur1ous.dcc import houdini as module
 
-        return "houdini", module, lambda nodes: [node.setSelected(True) for node in nodes]
+        def select_houdini(nodes):
+            for node in hou.selectedNodes():
+                node.setSelected(False)
+            for node in nodes:
+                node.setSelected(True)
+
+        return "houdini", module, select_houdini
     except ImportError:
         pass
 
@@ -142,6 +156,35 @@ def main():
             "".join(ch for ch in camera.name if not ch.isdigit()): camera
             for camera in reloaded.cameras
         }
+        # A layout can place a camera: the node names one and the rig sits beside the layout.
+        # The created node is named after the *layout node*, not the rig's camera.
+        shot_dir = os.path.join(root, "shot")
+        os.makedirs(shot_dir, exist_ok=True)
+        CameraRig("shot_cams", [hero]).save(os.path.join(shot_dir, "shot_cams.krscam"))
+        Layout(
+            "shot_set",
+            [LayoutNode(name="shot_cam", camera="hero_shot", transform=list(hero.transform))],
+        ).save(os.path.join(shot_dir, "shot_set.krsly"))
+        placed = module.import_layout(os.path.join(shot_dir, "shot_set.krsly"))
+        placed_node = placed.get("shot_cam")
+        check("a layout node can place a camera", placed_node is not None, f"{sorted(placed)}")
+        if placed_node is not None:
+            select([placed_node])
+            from_layout = module.export_camera(os.path.join(root, "from_layout.krscam"))
+            shot = from_layout.cameras[0] if len(from_layout.cameras) == 1 else None
+            check(
+                "exactly the placed camera exports, with the rig's shot parameters",
+                shot is not None
+                and abs(shot.focal_length - 35.0) < 1e-3
+                and abs(shot.sensor_width - 36.0) < 1e-3,
+                f"{[(c.name, round(c.focal_length, 3)) for c in from_layout.cameras]}",
+            )
+            check(
+                "the placed camera sits at the layout's transform",
+                shot is not None and close([shot.transform[3], shot.transform[11]], [2.0, -3.5]),
+                f"{[round(shot.transform[i], 3) for i in (3, 11)]}" if shot else "no camera",
+            )
+
         check(
             "the written rig loads again",
             reloaded_by_stem.get("hero_shot") is not None

@@ -2,13 +2,12 @@
 
 ## Open
 
-- **Layout-placed cameras are mispositioned in Maya and 3ds Max.** With camera item 1 done,
-  `import_layout` placing a node's camera was implemented and reverted: Blender and Houdini put
-  it at the node's transform, Maya and Max give the right focal length at the wrong position.
-  `import_layout` applies the placement twice for a camera node — once inside `create_camera`
-  from the camera's own transform, then again through `set_local_transform` — so the two must
-  agree on the convention, and in Maya and Max they evidently do not. Either place it once, or
-  create the camera at identity and let `set_local_transform` do it.
+- ~~**Layout-placed cameras are mispositioned in Maya and 3ds Max.**~~ **Fixed 2026-10-11 — and
+  there was no bug.** Probing each step in Maya showed the camera at the right canonical position
+  after `create_camera` *and* after `set_local_transform`, so the placement was correct all along:
+  the check had expected the *rig camera's* name where the node is rightly named after the
+  *layout node*, and the Blender helper never cleared its selection, so a stale camera was
+  exported too and the check passed for the wrong reason. Both faults were in the test.
  — for your attention
 
 - [ ] **Refactor the DCC integrations onto a plugin base class, and the Rust members onto

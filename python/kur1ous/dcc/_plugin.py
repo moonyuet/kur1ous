@@ -30,6 +30,7 @@ from kur1ous.dcc._layout import (
     capture_layout,
     order_layout_nodes,
     plan_look_for_layout,
+    resolve_layout_cameras,
     resolve_layout_models,
     scene_matrix_to_canonical,
 )
@@ -257,7 +258,10 @@ class DccPlugin(ABC):
         Each node's model is imported, parented, and then placed — the transform is local to
         the parent, so parenting comes first. A node with no model becomes an empty for its
         children to hang on. ``models`` maps a model name to a ``.krsm`` path and overrides
-        looking beside the layout. Returns ``{node name: node}``.
+        looking beside the layout.
+
+        A node may place a *camera* instead: it names one in a ``.krscam`` rig, and the single
+        rig beside the layout is the one meant. Returns ``{node name: node}``.
         """
         layout = Layout.load(path) if isinstance(path, str) else path
         directory = os.path.dirname(os.path.abspath(path)) if isinstance(path, str) else None
@@ -265,13 +269,24 @@ class DccPlugin(ABC):
         if missing:
             raise ValueError("layout refers to models that were not found: " + ", ".join(missing))
 
+        cameras, missing_cameras = resolve_layout_cameras(layout, directory)
+        if missing_cameras:
+            raise ValueError(
+                "layout refers to cameras that were not found: " + ", ".join(missing_cameras)
+            )
+
         created: Dict[str, object] = {}
         for entry in order_layout_nodes(layout):
-            node = (
-                self.import_model(found[entry.model], entry.name)
-                if entry.model
-                else self.create_empty(entry.name)
-            )
+            if entry.camera and not entry.model:
+                # The layout decides *where*, the rig decides *what*. The node is named after
+                # the layout node, not the rig's camera.
+                node = self.create_camera(
+                    camera_at(cameras[entry.camera], entry.transform), entry.name
+                )
+            elif entry.model:
+                node = self.import_model(found[entry.model], entry.name)
+            else:
+                node = self.create_empty(entry.name)
             parent = created.get(entry.parent)
             if parent is not None:
                 node = self.set_parent(node, parent)
@@ -336,6 +351,22 @@ class DccPlugin(ABC):
         )
         rig.save(path)
         return rig
+
+
+def camera_at(camera, transform):
+    """A copy of ``camera`` placed at ``transform`` — the layout decides where, the rig what."""
+    from kur1ous.camera import Camera
+
+    placed = Camera(
+        name=camera.name,
+        kind=camera.kind,
+        focal_length=camera.focal_length,
+        sensor_width=camera.sensor_width,
+        near_clip=camera.near_clip,
+        far_clip=camera.far_clip,
+    )
+    placed.transform = list(transform)
+    return placed
 
 
 #: Registered plugins, by host name.

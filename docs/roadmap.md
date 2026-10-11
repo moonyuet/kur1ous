@@ -101,18 +101,19 @@ in place and tested. Outstanding:
    lens shift, shutter, focus distance and anamorphic squeeze are a deliberate v0.2 addition,
    recorded in `docs/krscam_spec.md` so the four hosts' conversions are written against a fixed
    set.
-3. **Layout interaction — half done 2026-10-11, with a bug found.** `LayoutNode` carries an
-   optional `camera` on both sides (with a serde default, so an older layout still decodes). The
-   placement itself — a node names a camera, the single `.krscam` beside the layout is the rig
-   meant, `resolve_layout_cameras` reports unanswered references, `import_layout` copies the
-   camera to the node's transform through `create_camera` — was written, and **works in Blender
-   and Houdini but not in Maya or 3ds Max**: there the placed camera gets the right focal length
-   and the wrong position. Rather than commit a feature that misplaces cameras in half the hosts,
-   the change was reverted and this is the finding to start from. The likely seam is that a
-   layout node's camera is placed by `create_camera` *and then* by `set_local_transform`, which
-   is redundant for a root node and only agree if both conversions use the same convention —
-   worth checking against the two hosts whose `set_local_transform` composes a parent
-   (`layout` item in `dcc/todo_list.md`).
+3. ~~**Layout interaction.**~~ **Done 2026-10-11.** `LayoutNode` carries an optional `camera`
+   on both sides (with a serde default, so an older layout still decodes), and `import_layout`
+   places it: the node names a camera, the single `.krscam` **beside the layout** is the rig
+   meant — the same convention that finds `<name>.krsm` for a model, so no argument is added and
+   the four host wrappers are untouched. The layout decides *where*, the rig decides *what*; the
+   created node is named after the **layout node**, not the rig's camera. `resolve_layout_cameras`
+   reports every reference no rig could answer rather than failing on the first.
+
+   *The mistaken finding, for the record:* a first attempt was reverted as "mispositioned in
+   Maya and Max" (see `git log` around `128d414`). Probing each step showed the placement was
+   correct in both — the check had asserted the rig camera's name where the node is rightly named
+   after the layout node, and Blender's selection was never cleared, so a stale camera was
+   exported and the check passed for the wrong reason. Two faults in the test, none in the code.
 4. ~~**`python/kur1ous/dcc/camera.py`**~~ **Done 2026-10-11.** It holds the conversions no
    host agrees on — focal/FOV for 3ds Max, inches for a film back, and the per-host table — as
    pure functions with tests, instead of four copies of the same arithmetic.
