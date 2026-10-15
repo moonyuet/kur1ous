@@ -978,6 +978,28 @@ class MaxPlugin(DccPlugin):
             )
         return captured
 
+    def key_transform(self, node, frame):
+        """Key this bone's channels at `frame`.
+
+        Probed: a node's transform controller is a **PRS**, which holds no keys itself - `addNewKey`
+        on it returns True and creates nothing, the same "reports success" shape as `rt.Bone()` and
+        the Skin bind. The keys belong on the position, rotation and scale sub-controllers, which is
+        also exactly what `set_local_transform` writes.
+
+        pymxs does not expose a controller as an attribute at all, so the keys go through MAXScript
+        with the node selected - and the previous selection is restored, because keying must not be
+        something the caller has to work around.
+        """
+        rt = _require_pymxs()
+        previous = rt.selection
+        rt.select(node)
+        try:
+            for sub in ("pos", "rotation", "scale"):
+                rt.execute("addNewKey $.{}.controller {}".format(sub, int(round(frame))))
+        finally:
+            if previous is not None:
+                rt.select(previous)
+
     def set_frame(self, frame):
         """Move Max's timeline."""
         _require_pymxs().sliderTime = int(round(frame))
