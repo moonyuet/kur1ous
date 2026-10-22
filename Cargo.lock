@@ -130,6 +130,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kur1ous-cache"
+version = "0.1.0"
+dependencies = [
+ "kur1ous-index",
+ "serde",
+]
+
+[[package]]
 name = "kur1ous-camera"
 version = "0.1.0"
 dependencies = [
