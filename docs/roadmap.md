@@ -14,9 +14,9 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
-| Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya and Blender |
+| Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | — | — | **not started** |
+| FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
 | Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
 
@@ -396,23 +396,48 @@ To do:
 - **Object/transform animation** — time-varying `.krsly` transforms. The same member covers it,
   since a layout node's name is as good a target as a joint's.
 
-### FX cache — not started
-Where content addressing finally pays off: a cache is geometry over time, and **identical
-frames store once**. A 100-frame cache of a mostly-static object costs one payload, not 100.
+### FX cache — format started 2026-10-22
 
-To do:
-- **`.krsf` (Cache, `0x0B`)**: a manifest of `frames: [{frame, geometry_hash, size}]` plus
-  the content-addressed `.krsgeo` blobs. Same canonical time rule as animation.
-- **Extra per-vertex attributes** (velocity, seeds) as further append-only sections.
-- **Point clouds are a different payload**, not polygons: a separate member (`0x0C`) rather
-  than bending `.krsgeo`.
-- **Volumes/VDB: reference, don't embed.** VDB is huge and OpenVDB/Houdini own it; carry the
-  path plus a content hash so moves and dedupe are still detectable.
-- **Compression is a prerequisite, and it belongs in the store, not the payload.** The
-  address is the hash of the *canonical uncompressed* form, so compressing the container
-  keeps every hash stable while caches shrink. Decide this before the first cache lands.
-- **Acceptance test**: frame range, vertex counts and per-frame positions match across DCCs,
-  plus a dedupe assertion (bytes for a static object over N frames ≈ one payload).
+Where content addressing finally pays off: a cache is geometry over time, and **identical frames
+store once**. A 100-frame cache of a mostly-static object costs one payload, not 100.
+
+**Landed** — `kur1ous-cache`, kind `0x0B`, ten tests:
+
+- **The manifest carries no payload bytes.** `frames: [{time, geometry, size}]` names a `.krsgeo`
+  payload per frame by content address, so a frame costs an address and two numbers. The test for
+  the case that motivates the member — a static object over a hundred frames — asserts one
+  unique payload and a `dedupe_factor` of 100.
+- **Compression belongs to the store, not the payload** — the decision this section said had
+  to be made before the first cache lands. The address is the SHA-256 of the canonical
+  *uncompressed* form, so a container may compress a blob on disk as long as it decompresses
+  before hashing: every cache hash stays stable while caches shrink. `size` is the uncompressed
+  cost, so the saving is reportable without opening a payload.
+- **Canonical seconds, strictly increasing.** The manifest is the authority on the range; a
+  reader never derives it from a scene's timeline, which is the mistake that made Max report a
+  3.33 s span for a half-second clip. An empty cache, a repeated time and a non-finite time are
+  refused before a byte is written, and the errors name the frame.
+- `authored_bytes` / `stored_bytes` / `dedupe_factor` make the dedupe claim checkable rather than
+  asserted.
+
+**Remaining, in order:**
+
+- **Where the payloads live** — the next decision. The manifest names addresses but not the
+  container holding them: a directory beside the manifest, or one container with the manifest
+  record first and the payload records after, which is the shape `.krsc` already uses. The second
+  is preferred — dedupe then happens *inside* the file — and needs the index's multi-record
+  writer confirmed first.
+- **Python member, binding, fixture and `tests/test_cache.py`**, following `.krsb`: the fixture goes
+  in the single `canonical_fixtures()` table so the byte-for-byte test covers it without a second
+  list.
+- **The acceptance test**: frame range, vertex counts and per-frame positions match across DCCs,
+  plus the dedupe assertion (bytes for a static object over N frames ≈ one payload).
+- **Capture, Houdini first** — its per-frame bake is already written and a cache is what it
+  naturally produces. The other hosts need a "capture the geometry at a frame" step first.
+- **Extra per-vertex attributes** (velocity, seeds) as further append-only `.krsgeo` sections
+  behind a flag, so an older reader refuses rather than misreads.
+- **Point clouds are a different payload**, not polygons: separate member `0x0C`, still proposed.
+- **Volumes/VDB: reference, don't embed.** VDB is huge and OpenVDB and the host own it; carry the
+  path plus a content hash so moves and dedupe stay detectable.
 
 ## Layer 2 — assembly
 
@@ -469,7 +494,7 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | `0x08` | `.krscam` | Camera | taken |
 | `0x09` | `.krsr` | Rig / skeleton | **taken** |
 | `0x0A` | `.krsa` | Animation | **taken** |
-| `0x0B` | `.krsf` | FX cache manifest | proposed |
+| `0x0B` | `.krsf` | FX cache manifest | **taken** |
 | `0x0C` | `.krspt` | Point cloud | proposed |
 | `0x0D` | `.krsmt` | Material payload | **taken** |
 | `0x0E` | `.krsb` | Blend shapes | **taken** |
@@ -515,7 +540,10 @@ Ordered by dependency, not by size:
 3. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
    decision the format is waiting on. Shape-key animation already has a home: a track's target is
    a string, so it can name a shape key as easily as a joint.
-5. **FX cache** (`.krsf`) — needs canonical time and the compression decision.
+5. **FX cache** (`.krsf`) — started. The two things it was waiting on are settled:
+   canonical time (the `.krsa` rule) and the compression decision (the address is the
+   *uncompressed* payload's hash, so the store may compress). Format landed; Python API and
+   capture are next.
 6. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 7. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 
