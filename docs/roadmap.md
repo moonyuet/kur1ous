@@ -178,7 +178,7 @@ is `0.95 + 1 = 1.95` in z. The conjugation helper measured `1.0`, which is neith
 value nor an obvious mapping. A round trip cannot catch that, because a systematic error cancels on
 the way back - which is why the helper passed its own stress test while this difference stayed put.
 
-### Animation — all four hosts capture, two apply
+### Animation — all four hosts capture, three apply
 
 | host | capture | apply |
 | --- | --- | --- |
@@ -186,6 +186,11 @@ the way back - which is why the helper passed its own stress test while this dif
 | Blender | a bake through `read_skeleton`'s inverse | `key_transform` + the shared flow; suite passes |
 | Houdini | a **cache**: step the frames, let the SOP cook, read the skeleton | out of scope, and that is the decision below |
 | 3ds Max | a bake through `read_skeleton`, which converts its scene units | `key_transform` assigns inside `animate on`; **suite passes** |
+
+All three node hosts pass the same round-trip suite: a clip keyed from a `.krsa` is applied, exported and
+read back, with rate, span, values and per-frame baking checked. Houdini's capture is its cache and its
+apply is out of scope by decision. (Its suite could not run on the last pass - the environment had no
+Houdini license - and its code is unchanged from when the bake probe last passed.)
 
 The vocabulary is settled and tested end to end: `translations.x|y|z`, `rotations.qw|qx|qy|qz`,
 `scales.x|y|z`, targets as names so a joint and a shape key share one format, **quaternions** rather
