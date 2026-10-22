@@ -185,13 +185,20 @@ the way back - which is why the helper passed its own stress test while this dif
 | Maya | `read_animation` from `keyframe`, euler converted per key | `key_transform` + the shared flow; suite passes |
 | Blender | a bake through `read_skeleton`'s inverse | `key_transform` + the shared flow; suite passes |
 | Houdini | a **cache**: step the frames, let the SOP cook, read the skeleton | out of scope, and that is the decision below |
-| 3ds Max | a bake through `read_skeleton`, which converts its scene units | `set_frame` and `animation_targets` in; the writer is left |
+| 3ds Max | a bake through `read_skeleton`, which converts its scene units | `key_transform` assigns inside `animate on`; **suite passes** |
 
 The vocabulary is settled and tested end to end: `translations.x|y|z`, `rotations.qw|qx|qy|qz`,
 `scales.x|y|z`, targets as names so a joint and a shape key share one format, **quaternions** rather
 than euler, an explicit span and a recorded fps, and `frame_of` refusing to guess a rate. A clip is
 keyed in Maya, exported, applied in Blender, and read back - the round trip the suite checks, with a
 sentinel on every host because Blender was once observed exiting 0 with a traceback and no result.
+
+Two decisions came out of the third and fourth hosts. A clip's seconds are sampled at its own rate, so
+`set_frame_rate` retimes the host's timeline before the bake: applied on Max's default 30 fps, a 24 fps
+clip keyed uneven frames and re-exported as 30. And Max writes a key when a property is **assigned**
+inside `animate on`; assigning the value the node already holds is a no-op, so posing first (which
+`set_local_transform` does) made every key collapse to the last pose. `keys_transform` declares that
+a host assigns and keys in one operation, and the flow hands it the matrix instead of posing first.
 
 The primitives that took the most finding were `animation_targets` (a joint is not always a node:
 Blender's are bones inside an armature, Houdini's are a SOP's code) and `set_frame` (a frame is

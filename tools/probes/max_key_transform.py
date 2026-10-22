@@ -1,11 +1,11 @@
-"""Max keying, second sweep: pymxs property accessors and the MAXScript string route.
+"""Does keying a Max pose produce a curve that varies?
 
 Run: python tools/probe.py max tools/probes/max_key_transform.py   (read ALL of it)
 
-The first sweep found that `.controller` is not an attribute of a pymxs node wrapper at all - every
-candidate died before the key count, which is the only thing that settles the question. So this uses
-the accessors pymxs actually exposes (getmxsprop, and execute for a MAXScript string) and keeps the
-key count as the arbiter.
+This host cost the most to key: a PRS holds no keys itself, addNewKey on one creates nothing, and
+assigning a value inside `animate on` is a no-op if the node already holds it - which collapsed every
+key to the final pose until the flow started handing the matrix to key_transform instead of posing
+first. So the check is the curve, not the key count: three poses must evaluate as three heights.
 """
 import sys
 
@@ -14,78 +14,40 @@ import pymxs
 
 rt = pymxs.runtime
 from kur1ous.dcc.max import _PLUGIN
+from kur1ous.rig import Joint
+
+FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FAILURES = []
 
 
-def attempt(label, thunk):
-    try:
-        value = thunk()
-        print(f"TRY {label}: ok -> {value!r}", flush=True)
-        return value
-    except Exception as exc:
-        print(f"TRY {label}: {type(exc).__name__} {str(exc)[:80]}", flush=True)
-        return None
+def check(label, condition, detail=""):
+    print(f"CHECK {label}: {'ok  ' if condition else 'FAIL'} {detail}", flush=True)
+    if not condition:
+        FAILURES.append(label)
 
 
-created = _PLUGIN.import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+def height_at(frame):
+    rt.execute("at time {} (global __kx = $.transform.row4.z)".format(frame))
+    return round(float(rt.execute("__kx as float")), 4)
+
+
+rt.execute("delete objects")
+created = _PLUGIN.import_rig(FIXTURE)
 hip = created["hip"]
+rt.select(hip)
 
-def key_count():
-    """MAXScript is the arbiter: it can see whatever the wrapper hides."""
-    return rt.execute("$.transform.controller.keys.count") if False else None
+for frame, value in ((0, 0.0), (8, 0.1), (15, 0.2)):
+    canonical = [1, 0, 0, 0, 0, 1, 0, value, 0, 0, 1, 0, 0, 0, 0, 1]
+    scene = _PLUGIN.rig_scene_transform(Joint("hip", transform=canonical))
+    _PLUGIN.set_frame(frame / 30.0)
+    _PLUGIN.key_transform(hip, frame / 30.0, scene, None)
 
-def count_of(node):
-    previous = rt.selection
-    rt.select(node)
-    value = rt.execute("$.transform.controller.keys.count")
-    rt.select(previous) if previous else None
-    return int(value)
-
-attempt("classOf hip", lambda: str(rt.classOf(hip)))
-attempt("classOf transform.controller",
-        lambda: rt.execute("classof $.transform.controller") if rt.select(hip) is None else "selected")
-attempt("controller class",
-        lambda: rt.execute("classof $.transform.controller"))
-
-# A transform controller is a PRS, which holds nothing itself: keys belong on position, rotation and
-# scale. addNewKey on the PRS returned True and created nothing, which is exactly that signature.
-SUBS = ("pos", "rotation", "scale")
-
-def counts():
-    rt.select(hip)
-    return {sub: int(rt.execute(f"$.{sub}.controller.keys.count")) for sub in SUBS}
-
-attempt("classOf pos.controller", lambda: rt.execute("classof $.pos.controller"))
-attempt("counts before", counts)
-
-for frame in (0, 5, 10):
-    for sub in SUBS:
-        attempt(f"addNewKey($.{sub}.controller, {frame})",
-                lambda s=sub, f=frame: rt.execute(f"addNewKey $.{s}.controller {f}"))
-    print(f"  -> counts after frame {frame}: {attempt('  counts', counts)}", flush=True)
-
-final = attempt("final counts", counts)
-times = attempt("pos key times",
-                lambda: rt.execute("for k in $.pos.controller.keys collect k.time"))
-print(f"TRY pos keys at: {times}", flush=True)
-if final and all(value > 0 for value in final.values()):
-    print("KEYING WORKS: the sub-controllers take keys", flush=True)
-
-# The plugin's own primitive, which is what the flow calls - and the same arbiter: three keys on
-# each sub-controller at the frames that were asked for.
-for frame, height in ((0, 0.0), (5, 0.5), (10, 1.0)):
-    posed = [1, 0, 0, 0, 0, 1, 0, height, 0, 0, 1, 0, 0, 0, 0, 1]
-    _PLUGIN.set_frame(frame)
-    _PLUGIN.set_local_transform(hip, _PLUGIN.rig_scene_transform(__import__("kur1ous.rig", fromlist=["Joint"]).Joint("hip", transform=posed)))
-    _PLUGIN.key_transform(hip, frame)
-
-final = counts()
-print(f"PLUGIN keys per controller: {final}", flush=True)
-times = rt.execute("for k in $.pos.controller.keys collect k.time")
-print(f"PLUGIN pos key times: {times}", flush=True)
-ok = all(value == 3 for value in final.values())
-print("CHECK key_transform puts three keys on each sub-controller:",
-      "ok" if ok else "FAIL", flush=True)
-print("CHECK the keyed times are the ones asked for:",
-      "ok" if str(times) == "#(0f, 5f, 10f)" else "FAIL", flush=True)
-print("PROBE-OK" if ok else "PROBE-FAILED")
-print("PROBE-OK")
+heights = [height_at(frame) for frame in (0, 8, 15)]
+print(f"CHECK heights at frames 0/8/15: {heights}", flush=True)
+check("the keyed curve varies", len(set(heights)) > 1, str(heights))
+check("the curve holds the keyed heights", heights == [0.0, 0.1, 0.2], str(heights))
+check("the keys are on the timeline", int(rt.execute("$.pos.controller.keys.count")) >= 3,
+      str(rt.execute("$.pos.controller.keys.count")))
+print("CHECK-OK" if not FAILURES else "CHECK-FAILED: " + "; ".join(FAILURES))
+print("PROBE-OK" if not FAILURES else "PROBE-FAILED")
+sys.exit(0 if not FAILURES else 1)

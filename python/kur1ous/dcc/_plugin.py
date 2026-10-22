@@ -154,24 +154,46 @@ class DccPlugin(ABC):
         stored in world space need in order to compose the parent's world in.
         """
 
-    def key_transform(self, node, frame):
-        """Key whatever `set_local_transform` wrote, at a **frame**.
+    # A host that cannot key a pose it has already been given sets this: assigning the same value
+    # inside its keying block is a no-op, so no key is created. 3ds Max is such a host - its keys
+    # are written by assigning the transform inside `animate on`, and a pose assigned first makes
+    # every key collapse to the final value.
+    keys_transform = False
 
-        A frame rather than a time: the clip carries its own fps, so the conversion from canonical
-        seconds happens once, from the data. A host that used its scene's rate would produce
-        different animation in different hosts from the same clip. A host that cannot animate says
-        so - and it must say so here rather than at the call site, which is what an omitted
-        primitive costs: an AttributeError instead of a clear refusal.
+    def key_transform(self, node, time, matrix=None, parent=None):
+        """Key whatever `set_local_transform` wrote, at a **canonical time in seconds**.
+
+        `matrix` and `parent` are the canonical scene matrix and the node it was parented to, passed
+        only to a host whose `keys_transform` is True: such a host assigns and keys in one operation
+        rather than keying a pose it was handed beforehand.
+
+        A time rather than a frame, because the frame is the host's business: `set_frame_rate` has
+        already put its timeline on the clip's rate, so the time lands on the sample it came from.
+        A host that cannot animate says so - and it must say so here rather than at the call site,
+        which is what an omitted primitive costs: an AttributeError instead of a clear refusal.
         """
         raise NotImplementedError(f"animation is not implemented for {self.name} yet")
 
-    def set_frame(self, frame):
-        """Move this host's timeline to a frame.
+    def set_frame_rate(self, fps):
+        """Put this host's timeline on `fps`, the clip's own rate.
 
-        Its own primitive because a frame is host-shaped and because the order matters: a host that
-        animates re-evaluates when the frame changes, so a pose set before the timeline moves is the
-        pose that gets overwritten. The flow sets the frame, then poses, then keys - and a host that
-        cannot be moved to a frame says so.
+        A clip's seconds are sampled at its own rate. A host that runs at a different one either
+        resamples - keys at uneven frames, and a re-export reporting the wrong rate - or retimes its
+        timeline. This is the retime, which is what an animation import does in every DCC: applied on
+        Max's default 30 fps, a 24 fps clip landed on uneven frames and exported as 30.
+        """
+        raise NotImplementedError(f"animation is not implemented for {self.name} yet")
+
+    def set_frame(self, time):
+        """Move this host's timeline to a **canonical time in seconds**.
+
+        A time rather than a frame, because the frame is the host's business: its timeline runs at
+        its own rate, and passing frames assumed the clip's rate and the scene's agreed. They did
+        for Maya and Blender at 24, and did not for Max at 30.
+
+        It is also why the order matters - a host that animates re-evaluates when the timeline
+        moves, so a pose set before this is the pose that gets overwritten. The flow sets the time,
+        then poses, then keys; a host that cannot be moved says so.
         """
         raise NotImplementedError(f"animation is not implemented for {self.name} yet")
 
@@ -508,9 +530,9 @@ class DccPlugin(ABC):
         """Key every joint a `.krsa` describes; returns the `~kur1ous.animation.Clip`.
 
         The clip is stepped across its own span at its own rate and asked for a pose at each time,
-        which is a bake - what per-frame sampling means. A frame rather than a time reaches
-        `key_transform`, so the seconds-to-frames conversion happens once, from the data, instead of
-        each host substituting its scene's rate.
+        which is a bake - what per-frame sampling means. The host's timeline is first put on the
+        clip's rate, then handed canonical **times**, so the bake is one sample per frame and a
+        re-export reports the rate it was authored at.
         """
         from kur1ous.animation import Clip
         from kur1ous.rig import Joint
@@ -534,6 +556,9 @@ class DccPlugin(ABC):
         start = clip.start if clip.start is not None else 0.0
         end = clip.end if clip.end is not None else clip.duration()
         rate = float(clip.fps)
+        # The clip's rate becomes the host's, so one sample is one frame. Without this a 24 fps
+        # clip on Max's default 30 fps timeline keyed uneven frames and re-exported as 30 fps.
+        self.set_frame_rate(rate)
         # The clip's targets, in the format's order - not every joint in the scene. A clip is a
         # statement about specific targets, and keying the joints it does not name would write
         # "this joint does not move", which is not what it said. Rig.order() still decides the
@@ -548,7 +573,12 @@ class DccPlugin(ABC):
             # The timeline moves first. A host that animates re-evaluates when it does, so a pose
             # set before this is the pose that gets overwritten - which is how a keyed bone came
             # back reading zero on every frame.
-            self.set_frame(time * rate)
+            #
+            # A **canonical time**, not a frame. A host's timeline runs at its own rate, so the frame
+            # for a canonical time is that host's business: passing frames computed from the clip's
+            # rate assumed the two agreed, which held for Maya and Blender at 24 and broke on Max at
+            # 30 - the clip's keys landed 20% early and the export reported the scene's rate.
+            self.set_frame(time)
             pose = clip.pose(time)
             for joint in rig.order():
                 if joint.name not in targets:
@@ -561,8 +591,13 @@ class DccPlugin(ABC):
                     parent=joint.parent,
                     transform=posed_transform(pose, joint.name, joint.transform),
                 )
-                self.set_local_transform(node, self.rig_scene_transform(posed), parents.get(joint.name))
-                self.key_transform(node, time * rate)
+                scene = self.rig_scene_transform(posed)
+                parent_node = parents.get(joint.name)
+                if self.keys_transform:
+                    self.key_transform(node, time, scene, parent_node)
+                else:
+                    self.set_local_transform(node, scene, parent_node)
+                    self.key_transform(node, time)
         return clip
 
     def import_rig(self, path):

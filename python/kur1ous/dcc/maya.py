@@ -819,9 +819,27 @@ class MayaPlugin(DccPlugin):
             or cmds.objectType((cmds.listRelatives(joint, parent=True) or [None])[0]) != "joint"
         ]
 
-    def set_frame(self, frame):
-        """Move Maya's timeline. `setKeyframe` already takes a time, so keying needs nothing more."""
-        _require_cmds().currentTime(frame)
+    def _scene_fps(self):
+        """Maya's rate, from its time unit - the same map read_animation uses."""
+        cmds = _require_cmds()
+        unit = str(cmds.currentUnit(query=True, time=True))
+        # set_frame_rate puts Maya on the "<n>fps" form, which the named units do not cover: without
+        # this a scene retimed to 24fps fell back to the 24.0 default and looked right by accident.
+        if unit.endswith("fps"):
+            try:
+                return float(unit[:-3])
+            except ValueError:
+                pass
+        rates = {"film": 24.0, "pal": 25.0, "ntsc": 30.0, "game": 15.0, "show": 48.0}
+        return rates.get(unit, 24.0)
+
+    def set_frame_rate(self, fps):
+        """Put Maya's timeline on the clip's rate."""
+        _require_cmds().currentUnit(time="{}fps".format(int(round(fps))))
+
+    def set_frame(self, time):
+        """Move Maya's timeline to a canonical time, converted at Maya's own rate."""
+        _require_cmds().currentTime(time * self._scene_fps())
 
     def animation_targets(self, selection=None):
         """`{joint name: node}` - in Maya a joint is a node, so it animates itself."""
@@ -871,16 +889,18 @@ class MayaPlugin(DccPlugin):
                     channels.setdefault((target, "rotations." + component), []).append((time, value))
         return fps, channels
 
-    def key_transform(self, node, frame):
-        """Key this joint's channels at `frame`.
+    def key_transform(self, node, time, matrix=None, parent=None):
+        """Key this joint's channels at a canonical time, converted at Maya's own rate.
 
-        Maya animates in frames, and the clip already converted its seconds using its own rate -
-        so nothing here consults the scene's frame rate. `translate` and `rotate` are the two
-        channel groups `set_local_transform` writes.
+        `matrix` and `parent` are ignored: Maya keys the pose `set_local_transform` already wrote.
+
+        Maya animates in frames, and `set_frame_rate` has put its timeline on the clip's rate, so
+        a canonical time lands on the frame it was sampled from. `translate` and `rotate` are the
+        two channel groups `set_local_transform` writes.
         """
         cmds = _require_cmds()
         for channel in ("translate", "rotate"):
-            cmds.setKeyframe(node, attribute=channel, time=frame)
+            cmds.setKeyframe(node, attribute=channel, time=time * self._scene_fps())
 
     def create_joint(self, joint, parent=None, skeleton=None):
         cmds = _require_cmds()

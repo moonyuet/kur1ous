@@ -810,16 +810,23 @@ class BlenderPlugin(DccPlugin):
                 targets[bone.name] = bone
         return targets
 
-    def set_frame(self, frame):
-        """Move Blender's timeline, which re-evaluates the animation on every bone."""
-        _require_bpy().context.scene.frame_set(int(round(frame)))
+    def set_frame_rate(self, fps):
+        """Put Blender's timeline on the clip's rate."""
+        _require_bpy().context.scene.render.fps = int(round(fps))
 
-    def key_transform(self, node, frame):
-        """Key this handle's channels at `frame`.
+    def set_frame(self, time):
+        """Move Blender's timeline to a canonical time, at the rate set from the clip."""
+        bpy = _require_bpy()
+        bpy.context.scene.frame_set(int(round(time * bpy.context.scene.render.fps)))
+
+    def key_transform(self, node, time, matrix=None, parent=None):
+        """Key this handle's channels at a canonical time.
+
+        `matrix` and `parent` are ignored: Blender keys the pose `set_local_transform` already wrote.
 
         A pose bone or an object: both carry location, rotation_quaternion and scale, which are what
-        `set_local_transform` writes. Blender keys on the scene's current frame, so the frame is
-        set from the clip's own rate rather than the scene's - the same rule as everywhere else.
+        `set_local_transform` writes. `set_frame_rate` has put the scene on the clip's rate, so the
+        timeline is already on the sample's frame and keying records the pose that was just set.
         """
         _require_bpy()
         for path in ("location", "rotation_quaternion", "scale"):

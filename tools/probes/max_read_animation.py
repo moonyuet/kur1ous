@@ -20,7 +20,24 @@ def check(label, condition, detail=""):
         FAILURES.append(label)
 
 
+from kur1ous.rig import Rig
+
 created = _PLUGIN.import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+# A bake needs something keyed to bake over: the reader reports an empty read for an unkeyed scene,
+# which is right, and the earlier version of this probe assumed a full-timeline bake instead.
+from kur1ous.rig import Joint
+
+rig = Rig.load(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+hip_joint = rig.joint("hip")
+# Two poses, because a key is written when the assigned value *differs*: one call at the rest pose
+# creates nothing, the same no-op rule that made the apply path need keys_transform.
+for frame, height in ((0, 0.0), (12, 0.1)):
+    raised = [value for value in hip_joint.transform]
+    raised[7] = raised[7] + height
+    _PLUGIN.set_frame(frame / 30.0)
+    _PLUGIN.key_transform(
+        created["hip"], frame / 30.0, _PLUGIN.rig_scene_transform(Joint("hip", transform=raised)), None
+    )
 fps, channels = _PLUGIN.read_animation(list(created.values()))
 print(f"MAX fps {fps} | channels {len(channels)}", flush=True)
 check("fps came from the scene", fps > 0, str(fps))

@@ -836,21 +836,28 @@ class MaxPlugin(DccPlugin):
         child.parent = parent
         return child
 
-    def set_local_transform(self, node, matrix, parent=None):
+    keys_transform = True
+
+    def _scene_matrix(self, matrix, parent=None):
+        """A canonical scene matrix as Max's world Matrix3, composed with the parent's world."""
         from kur1ous.dcc._layout import _matmul_4x4
 
         rt = _require_pymxs()
-        # A node's `.transform` in Max is its *world* matrix, so an incoming local transform
-        # has to be composed with the parent's world to become one.
         local = _transpose(matrix)
         world = _matmul_4x4(_world_matrix(parent), local) if parent is not None else local
         rows = _transpose(world)
-        node.transform = rt.Matrix3(
+        return rt.Matrix3(
             rt.Point3(rows[0], rows[1], rows[2]),
             rt.Point3(rows[4], rows[5], rows[6]),
             rt.Point3(rows[8], rows[9], rows[10]),
             rt.Point3(rows[12], rows[13], rows[14]),
         )
+
+    def set_local_transform(self, node, matrix, parent=None):
+        rt = _require_pymxs()
+        # A node's `.transform` in Max is its *world* matrix, so an incoming local transform
+        # has to be composed with the parent's world to become one.
+        node.transform = self._scene_matrix(matrix, parent)
         if rt.classOf(node) == rt.Editable_mesh:
             # `update` is a geometry refresh, so it only means anything for a mesh — a
             # model-less placement is a Dummy and errors there.
@@ -978,31 +985,44 @@ class MaxPlugin(DccPlugin):
             )
         return captured
 
-    def key_transform(self, node, frame):
-        """Key this bone's channels at `frame`.
+    def key_transform(self, node, time, matrix=None, parent=None):
+        """Key this bone's transform at a canonical time, by assigning it inside the keying block.
 
-        Probed: a node's transform controller is a **PRS**, which holds no keys itself - `addNewKey`
-        on it returns True and creates nothing, the same "reports success" shape as `rt.Bone()` and
-        the Skin bind. The keys belong on the position, rotation and scale sub-controllers, which is
-        also exactly what `set_local_transform` writes.
-
-        pymxs does not expose a controller as an attribute at all, so the keys go through MAXScript
-        with the node selected - and the previous selection is restored, because keying must not be
-        something the caller has to work around.
+        Probed, after every other form collapsed to the final pose: Max writes a key when a
+        property is **assigned** inside `animate on`, and an assignment of the value the node already
+        holds is a no-op - so posing first (which `set_local_transform` does) makes the keying block
+        do nothing and all keys end up holding the last pose. Assigning a matrix literal in the block
+        with nothing set beforehand produced the correct varying curve, which is why `keys_transform`
+        exists and the flow hands the matrix here instead of posing first.
         """
+        if matrix is None:
+            raise ValueError("3ds Max keys the transform itself; the flow must pass the scene matrix")
         rt = _require_pymxs()
+        literal = str(self._scene_matrix(matrix, parent))
         previous = rt.selection
         rt.select(node)
         try:
-            for sub in ("pos", "rotation", "scale"):
-                rt.execute("addNewKey $.{}.controller {}".format(sub, int(round(frame))))
+            rt.execute(
+                "animate on (at time {} ($.transform = {}))".format(
+                    int(round(time * float(rt.frameRate))), literal
+                )
+            )
         finally:
             if previous is not None:
                 rt.select(previous)
 
-    def set_frame(self, frame):
-        """Move Max's timeline."""
-        _require_pymxs().sliderTime = int(round(frame))
+    def set_frame_rate(self, fps):
+        """Put Max's timeline on the clip's rate.
+
+        `frameRate` is a MAXScript global rather than a property of a node, and on this host the
+        global goes through `execute` - the same route the keys take, for the same reason.
+        """
+        _require_pymxs().execute("frameRate = {}".format(int(round(fps))))
+
+    def set_frame(self, time):
+        """Move Max's timeline to a canonical time, at the rate set from the clip."""
+        rt = _require_pymxs()
+        rt.sliderTime = int(round(time * float(rt.frameRate)))
 
     def animation_targets(self, selection=None):
         """`{joint name: node}` - in Max a bone is a node, so it animates itself."""
@@ -1027,12 +1047,34 @@ class MaxPlugin(DccPlugin):
         rt = _require_pymxs()
         nodes = list(selection) if selection else self.iter_skeletons()
         fps = float(rt.frameRate)
-        first = int(rt.animationRange.start)
-        last = int(rt.animationRange.end)
+
+        # The **keyed extent**, not the scene's range. Max's animation range is 0..100 whatever was
+        # keyed, so baking the whole timeline reported a span of 3.33 s for a half-second clip - and
+        # the sampled values were read at times that never held the authored keys.
+        # `keys` comes back as an MXSWrapper whose items will not convert to a float, and asking it
+        # for `.time` raises - so the times are asked for as MAXScript text, the one route the probe
+        # confirmed ("0f,5f,10f,"). Empty controllers are skipped: every joint's scale starts empty.
+        def key_times(node):
+            rt.select(node)
+            times = []
+            for sub in ("pos", "rotation", "scale"):
+                if int(rt.execute("$.{}.controller.keys.count".format(sub))) == 0:
+                    continue
+                text = rt.execute(
+                    '(local s = ""; for i = 1 to $.%s.controller.keys.count do '
+                    's += ((getKeyTime $.%s.controller i) as string) + ","; s)' % (sub, sub)
+                )
+                times.extend(float(piece.rstrip("f")) for piece in text.split(",") if piece)
+            return times
+
+        keyed = [time for node in nodes for time in key_times(node)]
+        if not keyed:
+            return fps, {}
+        first, last = int(round(min(keyed))), int(round(max(keyed)))
 
         channels = {}
         for frame in range(first, last + 1):
-            self.set_frame(frame)
+            self.set_frame(frame / fps)
             time = frame / fps
             for joint in self.read_skeleton(nodes).joints:
                 for channel, value in channels_for(joint.name, list(joint.transform)):
