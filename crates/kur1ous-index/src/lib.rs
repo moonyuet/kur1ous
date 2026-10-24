@@ -84,3 +84,153 @@ pub fn first_payload<'a>(bytes: &'a [u8], expected: RecordKind) -> Option<&'a [u
     }
     index.payload(record)
 }
+
+/// One record to write into a multi-record container.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordSpec<'a> {
+    /// The kind of this payload: the same code a single-record member would carry.
+    pub kind: RecordKind,
+    /// The member version this payload was written at.
+    pub version: u16,
+    /// The payload bytes, hashed on the way in.
+    pub payload: &'a [u8],
+}
+
+impl<'a> RecordSpec<'a> {
+    /// A record of `kind` at `version` holding `payload`.
+    pub const fn new(kind: RecordKind, version: u16, payload: &'a [u8]) -> Self {
+        Self {
+            kind,
+            version,
+            payload,
+        }
+    }
+}
+
+/// Build a container holding several records, each with its own kind.
+///
+/// The layout has always allowed this - `[header][record x N][payloads]` - but only the
+/// single-record builder existed, so no crate could write a bundle. A combo (model + look + light)
+/// is the first thing that needs it, and a cache's manifest-plus-payloads the second, which is why
+/// this lives beside [`build_container`] rather than inside the combo crate.
+///
+/// Every payload is hashed on the way in, so the address rule is the same per record as it is for a
+/// member of its own: the SHA-256 of the payload. A bundle can therefore hold a payload once and
+/// refer to it twice, though this builder writes what it is given.
+pub fn build_container_multi(records: &[RecordSpec<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(bytes_of(&Header::new(1, records.len() as u32)));
+
+    let mut offset = (HEADER_SIZE + records.len() * RECORD_SIZE) as u64;
+    for spec in records {
+        let record = KRSRecord::new(
+            spec.kind.as_byte(),
+            spec.version,
+            offset,
+            spec.payload.len() as u64,
+            kur1ous_hash::sha256(spec.payload),
+        );
+        out.extend_from_slice(&record.to_bytes());
+        offset += spec.payload.len() as u64;
+    }
+    for spec in records {
+        out.extend_from_slice(spec.payload);
+    }
+    out
+}
+
+/// The payload of the first record of `kind`, wherever it sits in the container.
+///
+/// [`first_payload`] asks only about the first record, which is right for a member that is its own
+/// kind; a bundle holds several kinds and has to be searched.
+pub fn payload_of_kind<'a>(bytes: &'a [u8], kind: RecordKind) -> Option<&'a [u8]> {
+    let index = Index::from_bytes(bytes);
+    let record = index
+        .records()?
+        .iter()
+        .find(|record| record.kind() == kind)?;
+    index.payload(record)
+}
+
+/// The kinds a container holds, in record order.
+pub fn record_kinds(bytes: &[u8]) -> Option<Vec<RecordKind>> {
+    let index = Index::from_bytes(bytes);
+    Some(index.records()?.iter().map(|record| record.kind()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bundle() -> Vec<u8> {
+        build_container_multi(&[
+            RecordSpec::new(RecordKind::Combo, 1, b"{}"),
+            RecordSpec::new(RecordKind::Model, 2, b"{\"a\":1}"),
+            RecordSpec::new(RecordKind::Look, 3, b"look-payload"),
+        ])
+    }
+
+    #[test]
+    fn a_bundle_lists_every_record_in_order() {
+        let bytes = bundle();
+        let index = Index::from_bytes(&bytes);
+        assert_eq!(index.header().expect("header").record_count, 3);
+        assert_eq!(
+            record_kinds(&bytes),
+            Some(vec![RecordKind::Combo, RecordKind::Model, RecordKind::Look])
+        );
+        assert_eq!(payload_of_kind(&bytes, RecordKind::Model), Some(&b"{\"a\":1}"[..]));
+        assert_eq!(
+            payload_of_kind(&bytes, RecordKind::Look),
+            Some(&b"look-payload"[..])
+        );
+        assert_eq!(payload_of_kind(&bytes, RecordKind::Light), None);
+    }
+
+    #[test]
+    fn each_payload_sits_where_its_record_says_and_is_addressed_by_its_hash() {
+        let bytes = bundle();
+        let index = Index::from_bytes(&bytes);
+        let payloads: [&[u8]; 3] = [b"{}", b"{\"a\":1}", b"look-payload"];
+        let mut expected_offset = HEADER_SIZE + 3 * RECORD_SIZE;
+        for (record, payload) in index.records().expect("records").iter().zip(payloads) {
+            assert_eq!(record.offset as usize, expected_offset);
+            assert_eq!(record.size as usize, payload.len());
+            assert_eq!(record.hash, kur1ous_hash::sha256(payload));
+            assert_eq!(index.payload(record), Some(payload));
+            expected_offset += payload.len();
+        }
+        assert_eq!(bytes.len(), expected_offset, "no padding between payloads");
+    }
+
+    #[test]
+    fn versions_are_per_record_not_per_container() {
+        let bytes = bundle();
+        let index = Index::from_bytes(&bytes);
+        let versions: Vec<u16> = index
+            .records()
+            .expect("records")
+            .iter()
+            .map(|record| record.version)
+            .collect();
+        assert_eq!(versions, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn the_first_record_still_answers_first_payload() {
+        let bytes = bundle();
+        assert_eq!(first_payload(&bytes, RecordKind::Combo), Some(&b"{}"[..]));
+        assert_eq!(first_payload(&bytes, RecordKind::Model), None, "it is not first");
+        assert_eq!(payload_of_kind(&bytes, RecordKind::Model), Some(&b"{\"a\":1}"[..]));
+    }
+
+    #[test]
+    fn an_empty_bundle_is_a_valid_empty_container() {
+        let bytes = build_container_multi(&[]);
+        let index = Index::from_bytes(&bytes);
+        assert_eq!(index.header().expect("header").record_count, 0);
+        assert_eq!(index.records().expect("records").len(), 0);
+        assert_eq!(record_kinds(&bytes), Some(Vec::new()));
+        assert_eq!(payload_of_kind(&bytes, RecordKind::Model), None);
+    }
+}
