@@ -17,7 +17,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
-| Combo bundle | `.krsc` | `0x05` | reserved (v0.3) |
+| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle and the index's multi-record writer, twelve tests; Python API and a host-level bundle test next |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
 
 ## Layer 1 — assets (content of one thing)
@@ -458,9 +458,35 @@ per DCC in `import_layout`. And a `reuse_existing=False` material import re-poin
 SOP, which **renames the scene's slots** (`skin` → `skin_2`), so a later look import has to
 follow the new names.
 
-### Combo (`.krsc`) and Library (`.krsl`)
-Reserved. A combo is model + look + light (+ later rig/cache); a library is a collection of
-looks/lights/presets. Both get easier once materials have a payload form.
+### Combo (`.krsc`) — started, and Library (`.krsl`)
+
+A combo is **one file that holds a model and the look and light that finish it**. It is a bundle:
+record 0 is the combo manifest and records 1..N are the payloads it names, each under its own kind.
+
+**Landed** — `kur1ous-combo`, kind `0x05`, twelve tests:
+
+- **The manifest is the format.** `Combo { name, model, look?, light? }` refers to each part by
+  content address, so a **manifest-only file is valid**: a project index can point at a combo that
+  lives in a store without copying it.
+- **A bundle can be checked.** `unpack` hashes every payload it finds and refuses one whose bytes
+  are not what the reference named, so a bundle cannot quietly hold a look that does not match its
+  manifest.
+- **Payloads are member payloads, not nested containers.** A `.krsm` already has a header and a
+  record of its own; nesting it would repeat the framing and leave two places able to disagree
+  about the same bytes.
+- **Refusals:** an all-zero reference names nothing; a part the manifest names with no payload; a
+  payload the manifest does not name; and references out of the format's order (model, look,
+  light), so a reader and a writer cannot produce different files for the same combo.
+- It needed the index's first **multi-record writer**: the layout always allowed
+  `[header][record x N][payloads]`, but only a single-record builder existed, so nothing could
+  write a bundle.
+
+**Remaining:** the Python member, binding and fixture (in `canonical_fixtures()`, like every other
+member); a host-level test that bundles real exported parts and re-decodes each one; and an
+`export_combo` flow if the DCCs are to produce bundles rather than the CLI.
+
+**Library (`.krsl`, `0x06`) stays reserved** — a collection of looks, lights and presets, and it
+is better after the combo's bundle shape has been used in anger.
 
 ### Later to-do (before services and tooling)
 
@@ -491,6 +517,8 @@ looks/lights/presets. Both get easier once materials have a payload form.
 
 | Kind | Extension | Member | Status |
 |---|---|---|---|
+| `0x05` | `.krsc` | Combo bundle | **taken** |
+| `0x06` | `.krsl` | Library | reserved |
 | `0x08` | `.krscam` | Camera | taken |
 | `0x09` | `.krsr` | Rig / skeleton | **taken** |
 | `0x0A` | `.krsa` | Animation | **taken** |
@@ -499,7 +527,8 @@ looks/lights/presets. Both get easier once materials have a payload form.
 | `0x0D` | `.krsmt` | Material payload | **taken** |
 | `0x0E` | `.krsb` | Blend shapes | **taken** |
 
-`0x05` (Combo) and `0x06` (Library) stay reserved for their bundles.
+The library (`0x06`, `.krsl`) is the one kind still waiting — a collection of looks, lights and presets,
+and it is better after the combo's bundle shape has been used in anger.
 
 ## Recommended order
 
@@ -511,8 +540,8 @@ Ordered by dependency, not by size:
    `hero_blend` fixture held by the byte-for-byte test. Its one design decision: offsets are three
    floats per vertex in the mesh's vertex order, and `vertex_count` is carried so a loader can tell
    whether a set belongs to the mesh in front of it *before* deforming anything. `encode` refuses a
-   set whose shapes disagree — the macro's `no_encode` form, doing for a count what `.krscam` does
-   for its cameras.
+   set whose shapes disagree — the macro's `no_encode` form, doing for a count what `.krscam`
+   does for its cameras.
 3. **Skin weights — done in all four hosts.** The section is in `.krsgeo` (flag bit 2, joint
    **names**, counts validated on both sides) and `.krsm` carries an optional `rig` reference, by
    name, so a bound mesh reads without its skeleton present.
@@ -522,42 +551,63 @@ Ordered by dependency, not by size:
    **Houdini** a `boneCapture` point attribute of `(index, weight)` pairs, with names from the
    skeleton's point order; **3ds Max** `skinOps.getVertexWeight`/`setVertexWeights`.
    The one that resisted: `rt.Bone()` produces an object **no Skin accepts** — `addBone` returns
-   True for it and binds nothing, with `getNumberBones` staying 0 — while
-   `rt.BoneSys.createBone` binds first try. Max's `create_joint` still uses `rt.Bone()`, which is
-   fine for skeletons and means a skeleton our own importer makes cannot be bound by our own
-   `write_weights` yet.
-4. **The cross-host deformed-vertex test — written, and failing for understood reasons.**
-   `tests/dcc/skin_deform.py` binds the same payload in each host, poses a joint and compares
-   canonical-space vertex positions. Its first real run found two ordering bugs in Blender, both of
-   which round-tripped perfectly *inside* Blender: the joint list came back weight-sorted, then
-   each vertex's influences did. It also proved the test itself was passing **vacuously** at first —
-   it asked the module for `write_weights` when only the plugin has it, so every host was skipped
-   and it still reported success. It now fails when no checks run.
-   Two test-side faults remain: each host's **pose** is applied as an absolute value rather than an
-   increment from the joint's rest transform (so a ±1 unit box lands ~8 units away), and the pose
-   must be the *same world-space rotation* in every host before the numbers are comparable across
-   hosts rather than only within one.
-3. **Animation capture** — reading and applying `.krsa` in the hosts, then the fps/frame-range
-   decision the format is waiting on. Shape-key animation already has a home: a track's target is
-   a string, so it can name a shape key as easily as a joint.
-5. **FX cache** (`.krsf`) — started. The two things it was waiting on are settled:
-   canonical time (the `.krsa` rule) and the compression decision (the address is the
-   *uncompressed* payload's hash, so the store may compress). Format landed; Python API and
-   capture are next.
-6. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-7. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
+   True for it and binds nothing, with `getNumberBones` staying 0 — so `create_joint` builds a
+   `BoneGeometry` through `rt.BoneSys.createBone` instead, which binds first try.
+4. **The cross-host deformed-vertex test — nearly there.** `tests/dcc/skin_deform.py` binds the
+   same payload in each host, poses a joint, and compares canonical-space vertex positions. It found
+   two ordering bugs in Blender that round-tripped perfectly *inside* Blender — the joint list
+   came back weight-sorted, then each vertex's influences did — and proved the test itself had
+   been passing **vacuously**: it asked the module for `write_weights` when only the plugin has it, so
+   every host was skipped while it reported success. It now fails when no checks run.
+   Current state: **Maya and 3ds Max agree on every posed corner to four decimals**, after Max's
+   canonical mapping turned out to have one axis sign wrong (canonical Z is *negative* Max Y). The
+   whole remaining difference is **Blender alone**, about 2.30 m, while rest positions agree exactly
+   — so it is the pose, not the bind. The lead: the deform test hand-rolls its own `pose_local`
+   (`ROTATION @ rest`) while the animation flow's round trip is canonical through
+   `_plugin.posed_transform` — two arithmetics for one idea. Next: pose through the flow's, then,
+   if that does not close it, assert an **absolute** armature-space value, because a round trip
+   cancels a systematic frame error — which is how a conjugation probe passed while this
+   difference stayed put.
+5. **Animation — done in the hosts that can apply.** `.krsa` is settled: name targets,
+   quaternions, an explicit span and a recorded fps. All four hosts capture (Houdini as a cache, by
+   decision) and Maya, Blender and 3ds Max apply, each passing the same round-trip suite. Two
+   decisions came out of it: a clip's rate **retimes the host** (`set_frame_rate`), because its
+   seconds are sampled at its own rate and Max at 30 fps exported a 24 fps clip as 30; and Max keys
+   **atomically**, assigning inside `animate on`, because assigning a value the node already holds is
+   a no-op — posing first collapsed every key to the last pose (`keys_transform`).
+6. **Combo bundle (`.krsc`) — started.** `kur1ous-combo`, kind `0x05`, twelve tests: record 0 is
+   the manifest (model required, look and light optional, each by content address) and records 1..N
+   are those members' payloads under their own kinds. A manifest-only file is valid; `unpack`
+   verifies every payload against its reference. It needed the index's first **multi-record
+   writer**, which is also what the cache will use. Next: Python member, binding and fixture, then a
+   host-level test bundling real exported parts.
+7. **FX cache (`.krsf`) — started, and its container question is now answered.** The manifest
+   carries no payload bytes, compression belongs to the store (the address is the *uncompressed*
+   payload's hash) and times are canonical seconds that strictly increase. The open question —
+   where the payloads live — is settled by the combo: one container with the manifest in
+   record 0 and the payloads after, which `build_container_multi` now writes. Next: Python API and
+   capture, Houdini first, once a license is available to verify it.
+8. **Light rig** — the stub becomes real; natural companion to camera/shot work.
+9. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 
 ## Decisions that block work
 
-1. **Layout bake semantics** — object space + layout-driven placement (recommended), or
-   world-baked blobs + hierarchy-only layouts.
-2. **Camera fields** — confirm the v0.1 set before integration, since adding later is a
-   version bump.
-3. **Skin weights** — in the geometry blob (recommended, append-only section) or a separate
-   member.
-4. **Animation exchange** — curves, baked samples, or both (recommended: both, one member).
-5. **Cache compression and VDB** — compress in the store, not the payload (recommended);
-   reference VDB rather than embedding it.
+1. **Layout bake semantics** — *settled*: object space plus layout-driven placement, which is
+   what `export_model(..., layout=True)` does, so placement lives in the layout instead of being
+   baked into the geometry twice. `bake="world"` restores world-baked blobs and stays the default
+   when no layout is asked for.
+2. **Camera fields** — *settled*: the v0.1 set is what `.krscam` carries, created and read in all
+   four hosts. Adding a field later is a version bump rather than a silent default.
+3. **Skin weights** — *settled*: in the geometry blob as an append-only section behind flag bit 2,
+   joints **by name**, `influences` carried rather than assumed. The decoder's mask widened from
+   `!0b11` to `!0b111`, so a pre-weights reader refuses instead of misreading.
+4. **Animation exchange** — *settled*: **baked samples**, one member. `.krsa` stores keys, the apply
+   path bakes a pose per frame, and rate and span are explicit. `bezier` is carried in the
+   vocabulary and sampled linearly — the one part of this still outstanding, named in the
+   animation section rather than half-implemented.
+5. **Cache compression and VDB** — *settled in principle, not yet used*: compression belongs to
+   the store (the address is the hash of the *uncompressed* payload) and a volume is referenced by
+   path plus content hash rather than embedded. The FX cache section carries the rest.
 6. **Material store shape** — *settled*: a `.krsmt` payload member plus on-disk resolution
    by content address. Host-supplied resolvers still work (the seam is unchanged) and are
    still what the test suites use. What remains is **texture payloads**: `textures` holds a
