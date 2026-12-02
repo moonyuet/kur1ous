@@ -1,12 +1,97 @@
-#### Kur1ous README
-Kur1ous is a look development system built around a family of content-addressed binary formats. The family shares one container philosophy, one binary index layout, and one reader code path — so tools, caches, and DCC plugins work uniformly across every .krs* file.
+# Kur1ous
 
-The system exists to solve three problems:
+**One asset format, four DCCs.** A family of content-addressed binary files for look development —
+models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by **Maya,
+Blender, 3ds Max and Houdini** through one shared plugin contract.
 
-Slow iteration — existing pipelines reload geometry, shaders, and textures on every look change.
+MIT · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
 
-Broken hand-offs — looks lose textures, lighting is divorced from the look, DCCs disagree.
+## Why it exists
 
-Opaque formats — look data is locked inside proprietary scene files.
+- **Slow iteration** — existing pipelines reload geometry, shaders and textures on every look change.
+- **Broken hand-offs** — looks lose textures, lighting is divorced from the look, and DCCs disagree
+  about units and axes.
+- **Opaque formats** — look data is locked inside proprietary scene files.
 
-Kur1ous addresses all three with a diffable, mmap-friendly, content-addressed format family.
+Kur1ous answers with one **canonical** representation (right-handed, Y-up, metres, row-major, with
+the translation in the fourth column), a SHA-256 address for every payload, and an mmap-friendly
+index — so a model, a look, a camera rig or a cache can be diffed, deduped, verified and moved
+between hosts.
+
+## What it covers today
+
+| | format | state |
+|---|---|---|
+| Model + geometry | `.krsm` / `.krsgeo` | **4 DCCs** — canonical hash, corner UVs, per-face slots |
+| Look + materials | `.krsz` / `.krsmt` | **4 DCCs** — content-addressed textures, store-backed resolver |
+| Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **4 DCCs** |
+| Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
+| Animation | `.krsa` | capture in **4**, apply in **3** |
+| FX cache | `.krsf` | capture in **2**, dedupe verified (one blob for 13 still frames) |
+| Blend shapes | `.krsb` | format + API |
+| Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |
+| Light rig | `.krsx` | stub |
+
+The open work is a single list in [`docs/roadmap.md`](docs/roadmap.md#open-work-the-todo-list).
+
+## How it works
+
+- **One container layout, every file.** A 16-byte header, a 64-byte index record per payload, then
+  the payloads — `[header][record x N][payloads]`. One reader path serves every `.krs*` file.
+- **Content addressing.** A payload's filename-independent identity is the SHA-256 of its canonical
+  form, so identical data stores once and a file can be verified without trusting where it came from.
+- **Append-only sections behind flag bits.** New features add sections rather than moving old ones,
+  so an older reader refuses a file it does not understand instead of misreading it.
+- **Two geometry encodings, one address.** Human-readable ASCII for diffs, compact binary for
+  shipping — both address the same geometry.
+- **A shared plugin contract.** Hosts implement primitives (what only their API can do); the format
+  order, conversion and orchestration live in shared flows, so four integrations share one reader.
+
+## Quickstart
+
+```bash
+pip install -e .
+```
+
+```python
+from kur1ous.model import Model
+from kur1ous.look import Look
+
+model = Model.load("hero.krsm")     # geometry is a content-addressed .krsgeo beside it
+look = Look.load("hero_day.krsz")   # materials resolve from a store by address
+```
+
+Inside a host, the same file goes through its plugin:
+
+```python
+from kur1ous.dcc import maya
+
+maya.import_model("hero.krsm")
+```
+
+## Repository layout
+
+| path | what |
+|---|---|
+| `crates/` | the Rust core: one crate per member, plus the index, geometry codec, PyO3 binding and fixtures |
+| `python/kur1ous/` | the Python API, the look tools, and `dcc/` — one plugin per host |
+| `docs/` | the specs (`krs_spec.md`, one per member), the roadmap, the architecture |
+| `tests/` | DCC-free suites, plus `tests/dcc/` hand-off suites that drive the real applications |
+
+## Building and testing
+
+```bash
+pip install -e .                 # builds the Rust extension via maturin
+cargo test --workspace           # the Rust side
+python tests/test_combo.py       # any DCC-free suite; each file runs standalone
+```
+
+The DCC hand-off suites need the host binaries: `mayapy`, `blender`, `3dsmaxbatch`, `hython`. See
+[`tests/README.md`](tests/README.md) for what each one proves and the quirks they encode.
+
+## Documentation
+
+- [`docs/krs_spec.md`](docs/krs_spec.md) — the format index and the conventions every member shares
+- [`docs/roadmap.md`](docs/roadmap.md) — what exists, what each member means, and the open work
+- [`docs/architecture.md`](docs/architecture.md) — the layers (being refreshed)
+- [`tests/README.md`](tests/README.md) — the suites, including what a DCC hand-off test can reach
