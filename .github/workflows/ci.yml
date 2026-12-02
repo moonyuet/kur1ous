@@ -1,0 +1,46 @@
+name: CI
+
+# Mirrors the committed pre-push gate (.githooks/pre-push): the Rust workspace, then every DCC-free
+# suite. The DCC hand-off suites need the applications installed, so they stay local; what runs here
+# is exactly what runs before a push.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+  python:
+    name: Python API and DCC-free suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the extension
+        run: pip install -e .
+      - name: Run every DCC-free suite
+        run: |
+          status=0
+          for suite in tests/test_*.py; do
+            echo "::group::$suite"
+            python "$suite" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

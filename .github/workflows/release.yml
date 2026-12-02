@@ -1,0 +1,61 @@
+name: Release
+
+# A tag is the release: the annotated tag carries the notes, the wheels are built for the three
+# desktop platforms, and the release is created with them attached. PyPI publishing is deliberately
+# not here - that needs a trusted-publisher setup and a decision, not a job in this file.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  wheels:
+    name: Wheel (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist
+
+  release:
+    name: GitHub release
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
+          TITLE="kur1ous ${GITHUB_REF_NAME#v}"
+          if [ -z "$NOTES" ]; then
+            gh release create "$GITHUB_REF_NAME" --title "$TITLE" --generate-notes dist/*
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$TITLE" --notes "$NOTES" dist/*
+          fi
