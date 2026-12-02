@@ -8,6 +8,7 @@ use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
 use kur1ous_blend::{BlendSet, Shape};
 use kur1ous_combo::Combo;
+use kur1ous_library::{Library, Preset};
 use kur1ous_rig::{Joint, Rig, IDENTITY};
 
 use serde_json::json;
@@ -223,9 +224,44 @@ pub fn hero_bundle() -> std::io::Result<Vec<u8>> {
     let model = serde_json::to_vec(&hero_model()).map_err(io_err)?;
     let look = serde_json::to_vec(&hero_day_look()).map_err(io_err)?;
     let light = serde_json::to_vec(&studio_soft_rig()).map_err(io_err)?;
-    hero_combo()
-        .bundle(&model, Some(&look), Some(&light))
-        .map_err(io_err)
+    let parts = kur1ous_combo::BundleParts {
+        model: &model,
+        geometry: None,
+        look: Some(&look),
+        light: Some(&light),
+        materials: &[],
+    };
+    hero_combo().bundle(&parts).map_err(io_err)
+}
+
+/// The canonical `.krsl` library fixture: `hero_library`, three presets pointing at the members
+/// beside it.
+///
+/// Manifest-only, like the combo's: a library is a table of contents, and the payloads it names are
+/// the other fixtures in the same directory.
+pub fn hero_library() -> Library {
+    let material = hero_day_materials();
+    let skin = material.first().expect("the hero look has materials");
+    Library::new(
+        "hero_library",
+        vec![
+            Preset::new(
+                "hero_day",
+                ".krsz",
+                kur1ous_index::member_address(&hero_day_look()).expect("a look has an address"),
+            ),
+            Preset::new(
+                "studio_soft",
+                ".krsx",
+                kur1ous_index::member_address(&studio_soft_rig()).expect("a light has an address"),
+            ),
+            Preset::new(
+                "skin",
+                ".krsmt",
+                kur1ous_index::member_address(skin).expect("a material has an address"),
+            ),
+        ],
+    )
 }
 
 /// Every canonical fixture: its filename and how to produce its bytes.
@@ -246,6 +282,7 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
         ("hero_blend.krsb", hero_blend().encode().map_err(io_err)),
         ("hero_combo.krsc", hero_combo().encode().map_err(io_err)),
         ("hero_bundle.krsc", hero_bundle()),
+        ("hero_library.krsl", hero_library().encode().map_err(io_err)),
     ]
 }
 

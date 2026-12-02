@@ -1,9 +1,15 @@
 """Python API for ``.krsc`` — combo bundles.
 
-A combo names a model by content address, and optionally the look and light that finish it. As a
-**manifest-only** file that is enough to point at parts living in a store; as a **bundle** the parts
-travel inside the file, one record each after the manifest, and `unpack` verifies every payload
-against its reference before handing back the members' own objects.
+A combo names a model by content address, and optionally its geometry and the look, light and
+materials that finish it. As a **manifest-only** file that is enough to point at parts living in a
+store; as a **bundle** the parts travel inside the file, one record each after the manifest in the
+manifest's order, and `unpack` verifies every payload against its reference before handing back the
+members' own objects.
+
+**Geometry and materials can be embedded.** A `.krsgeo` payload makes a bundle self-contained
+instead of relying on a sidecar, and a look's `.krsmt` payloads are kept in the look's **binding
+order** so slots pair without guessing. Both are addressed by the hash of the encoded payload in the
+bundle; for geometry that is the model's canonical address only when the payload is binary.
 
 `Combo.bundle` builds the manifest from the members themselves, so a caller cannot name an address
 that is not what the payload hashes to — the two are derived from the same bytes.
@@ -12,7 +18,7 @@ that is not what the payload hashes to — the two are derived from the same byt
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import _ensure_native
@@ -26,11 +32,13 @@ COMBO_KIND = 0x05
 MODEL_KIND = 0x02
 LOOK_KIND = 0x03
 LIGHT_KIND = 0x04
+GEOMETRY_KIND = 0x0F
+MATERIAL_KIND = 0x0D
 
 
 @dataclass
 class Combo(MemberFile):
-    """A model, and optionally the look and light that complete it."""
+    """A model, its geometry, and optionally the look, light and materials that complete it."""
 
     @staticmethod
     def native_functions(native):
@@ -39,20 +47,27 @@ class Combo(MemberFile):
 
     name: str
     model: bytes = EMPTY_ADDRESS
+    geometry: Optional[bytes] = None
     look: Optional[bytes] = None
     light: Optional[bytes] = None
+    materials: List[bytes] = field(default_factory=list)
 
     def references(self) -> List[Tuple[str, bytes]]:
         """The named parts and their content addresses, the required part first.
 
-        The order is the format's: model, then look, then light. A bundle stores its records in it,
-        so anything reading a combo can rely on it rather than on a map's ordering.
+        The order is the format's: model, geometry, look, light, then the materials in the look's
+        binding order. A bundle stores its records in it, so anything reading a combo can rely on it
+        rather than on a map's ordering.
         """
         parts: List[Tuple[str, bytes]] = [("model", self.model)]
+        if self.geometry is not None:
+            parts.append(("geometry", self.geometry))
         if self.look is not None:
             parts.append(("look", self.look))
         if self.light is not None:
             parts.append(("light", self.light))
+        for address in self.materials:
+            parts.append(("material", address))
         return parts
 
     def names(self) -> List[str]:
@@ -64,11 +79,12 @@ class Combo(MemberFile):
         return all(any(address) for _name, address in self.references())
 
     @staticmethod
-    def bundle(name: str, model, look=None, light=None) -> bytes:
+    def bundle(name: str, model, look=None, light=None, geometry=None, materials=None) -> bytes:
         """Build a `.krsc` bundle from member objects; returns the container bytes.
 
         The addresses are derived inside the core from the payloads being written, so a manifest and
-        its bundle cannot disagree about what the parts hash to.
+        its bundle cannot disagree about what the parts hash to. ``geometry`` is the raw `.krsgeo`
+        payload; ``materials`` are material objects in the look's binding order.
         """
         native = _ensure_native()
         return bytes(
@@ -77,36 +93,49 @@ class Combo(MemberFile):
                 json.dumps(model.to_dict()),
                 json.dumps(look.to_dict()) if look is not None else None,
                 json.dumps(light.to_dict()) if light is not None else None,
+                bytes(geometry) if geometry is not None else None,
+                [json.dumps(material.to_dict()) for material in (materials or [])],
             )
         )
 
     @staticmethod
-    def unpack(data: bytes) -> Tuple["Combo", Any, Optional[Any], Optional[Any]]:
-        """Read a bundle back as ``(combo, model, look, light)`` member objects.
+    def unpack(data: bytes):
+        """Read a bundle back as ``(combo, model, look, light, geometry, materials)``.
 
-        Every payload is verified against the manifest before anything is returned, so a bundle
-        whose bytes are not what it says raises rather than handing back the wrong look.
+        Every payload is verified against the manifest before anything is returned, so a bundle whose
+        bytes are not what it says raises rather than handing back the wrong look or geometry.
+        ``geometry`` is the raw payload bytes and ``materials`` are material objects, in the look's
+        binding order; both are absent (``None``, ``[]``) when the bundle does not carry them.
         """
         from .light import LightRig
         from .look import Look
+        from .material import Material
         from .model import Model
 
         native = _ensure_native()
-        manifest, model_json, look_json, light_json = native.unpack_combo(bytes(data))
+        manifest, model_json, look_json, light_json, geometry, material_json = native.unpack_combo(
+            bytes(data)
+        )
         return (
             Combo.from_dict(json.loads(manifest)),
             Model.from_dict(json.loads(model_json)),
             Look.from_dict(json.loads(look_json)) if look_json is not None else None,
             LightRig.from_dict(json.loads(light_json)) if light_json is not None else None,
+            bytes(geometry) if geometry is not None else None,
+            [Material.from_dict(json.loads(text)) for text in material_json],
         )
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the JSON interchange form expected by the Rust core."""
         data: Dict[str, Any] = {"name": self.name, "model": list(self.model)}
+        if self.geometry is not None:
+            data["geometry"] = list(self.geometry)
         if self.look is not None:
             data["look"] = list(self.look)
         if self.light is not None:
             data["light"] = list(self.light)
+        if self.materials:
+            data["materials"] = [list(address) for address in self.materials]
         return data
 
     @classmethod
@@ -118,6 +147,8 @@ class Combo(MemberFile):
         return cls(
             name=data["name"],
             model=address("model") or EMPTY_ADDRESS,
+            geometry=address("geometry"),
             look=address("look"),
             light=address("light"),
+            materials=[bytes(raw) for raw in data.get("materials", [])],
         )

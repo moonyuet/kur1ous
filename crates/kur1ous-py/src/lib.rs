@@ -16,6 +16,7 @@ use kur1ous_animation::Clip;
 use kur1ous_blend::BlendSet;
 use kur1ous_camera::CameraRig;
 use kur1ous_combo::Combo;
+use kur1ous_library::Library;
 use kur1ous_material::Material;
 use kur1ous_rig::Rig;
 use kur1ous_geometry::Geometry;
@@ -368,13 +369,18 @@ fn member_payload<T: serde::de::DeserializeOwned + serde::Serialize>(json: &str)
 ///
 /// The manifest is built here rather than passed in, so a caller cannot name an address that is not
 /// what the payload hashes to: both are derived from the same bytes, and the bundle verifies them.
+/// Geometry is raw `.krsgeo` payload bytes; materials are their members' JSON forms, in the look's
+/// binding order.
 #[pyfunction]
+#[pyo3(signature = (name, model_json, look_json=None, light_json=None, geometry=None, materials=None))]
 fn bundle_combo(
     py: Python<'_>,
     name: &str,
     model_json: &str,
     look_json: Option<&str>,
     light_json: Option<&str>,
+    geometry: Option<&[u8]>,
+    materials: Option<Vec<String>>,
 ) -> PyResult<Py<PyBytes>> {
     let model = member_payload::<Model>(model_json)?;
     let look = match look_json {
@@ -385,24 +391,60 @@ fn bundle_combo(
         Some(text) => Some(member_payload::<LightRig>(text)?),
         None => None,
     };
+    let geometry = geometry.map(|bytes| bytes.to_vec());
+    let mut material_payloads: Vec<Vec<u8>> = Vec::new();
+    for text in materials.unwrap_or_default() {
+        material_payloads.push(member_payload::<Material>(&text)?);
+    }
 
     let mut combo = Combo::new(name, kur1ous_hash::sha256(&model));
+    if let Some(bytes) = &geometry {
+        combo = combo.with_geometry(kur1ous_hash::sha256(bytes));
+    }
     if let Some(bytes) = &look {
         combo = combo.with_look(kur1ous_hash::sha256(bytes));
     }
     if let Some(bytes) = &light {
         combo = combo.with_light(kur1ous_hash::sha256(bytes));
     }
+    if !material_payloads.is_empty() {
+        combo = combo.with_materials(
+            material_payloads
+                .iter()
+                .map(|bytes| kur1ous_hash::sha256(bytes))
+                .collect(),
+        );
+    }
 
-    let bytes = combo
-        .bundle(&model, look.as_deref(), light.as_deref())
-        .map_err(value_err)?;
+    let material_refs: Vec<&[u8]> = material_payloads
+        .iter()
+        .map(|bytes| bytes.as_slice())
+        .collect();
+    let parts = kur1ous_combo::BundleParts {
+        model: &model,
+        geometry: geometry.as_deref(),
+        look: look.as_deref(),
+        light: light.as_deref(),
+        materials: &material_refs,
+    };
+    let bytes = combo.bundle(&parts).map_err(value_err)?;
     Ok(PyBytes::new_bound(py, &bytes).unbind())
 }
 
-/// Read a `.krsc` bundle back: the manifest JSON and each part's JSON member form.
+/// Read a `.krsc` bundle back: the manifest, the members' JSON forms, the geometry bytes and the
+/// materials' JSON forms in the look's binding order.
 #[pyfunction]
-fn unpack_combo(data: &[u8]) -> PyResult<(String, String, Option<String>, Option<String>)> {
+fn unpack_combo(
+    py: Python<'_>,
+    data: &[u8],
+) -> PyResult<(
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<Py<PyBytes>>,
+    Vec<String>,
+)> {
     let unpacked = kur1ous_combo::unpack(data).map_err(value_err)?;
     let manifest = serde_json::to_string(&unpacked.combo).map_err(value_err)?;
     let model: Model = serde_json::from_slice(unpacked.model).map_err(value_err)?;
@@ -421,7 +463,16 @@ fn unpack_combo(data: &[u8]) -> PyResult<(String, String, Option<String>, Option
         }
         None => None,
     };
-    Ok((manifest, model_json, look, light))
+    let geometry = match unpacked.geometry {
+        Some(bytes) => Some(PyBytes::new_bound(py, bytes).unbind()),
+        None => None,
+    };
+    let mut materials = Vec::with_capacity(unpacked.materials.len());
+    for bytes in unpacked.materials {
+        let value: Material = serde_json::from_slice(bytes).map_err(value_err)?;
+        materials.push(serde_json::to_string(&value).map_err(value_err)?);
+    }
+    Ok((manifest, model_json, look, light, geometry, materials))
 }
 
 #[pymodule]
@@ -441,6 +492,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         Clip, encode_animation, decode_animation, ".krsa";
         BlendSet, encode_blend, decode_blend, ".krsb";
         Combo, encode_combo, decode_combo, ".krsc";
+        Library, encode_library, decode_library, ".krsl";
     );
     m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;

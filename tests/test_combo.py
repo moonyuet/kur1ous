@@ -12,9 +12,18 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from kur1ous import _ensure_native  # noqa: E402
-from kur1ous.combo import COMBO_KIND, LIGHT_KIND, LOOK_KIND, MODEL_KIND, Combo  # noqa: E402
+from kur1ous.combo import (  # noqa: E402
+    COMBO_KIND,
+    GEOMETRY_KIND,
+    LIGHT_KIND,
+    LOOK_KIND,
+    MATERIAL_KIND,
+    MODEL_KIND,
+    Combo,
+)
 from kur1ous.light import LightRig  # noqa: E402
-from kur1ous.look import Look  # noqa: E402
+from kur1ous.look import Look, MaterialBinding  # noqa: E402
+from kur1ous.material import Material  # noqa: E402
 from kur1ous.model import Model  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -32,13 +41,32 @@ def studio_soft() -> LightRig:
     return LightRig.load(os.path.join(FIXTURES, "studio_soft.krsx"))
 
 
+def skin() -> Material:
+    return Material.load(os.path.join(FIXTURES, "skin.krsmt"))
+
+
+def geometry() -> bytes:
+    with open(os.path.join(FIXTURES, "hero.krsgeo"), "rb") as handle:
+        return handle.read()
+
+
 def address(member) -> bytes:
     """A member's content address: the hash of its canonical payload, as bytes."""
     return bytes.fromhex(_ensure_native().container_hash(member.encode()))
 
 
+def model_look() -> Look:
+    """A one-binding look for the skin material, so embedding can be checked in order."""
+    return Look("skin_only", [MaterialBinding(slot="skin", material_hash=address(skin()))])
+
+
 def hero_combo() -> Combo:
-    return Combo("hero_combo", address(hero_model()), address(hero_look()), address(studio_soft()))
+    return Combo(
+        "hero_combo",
+        address(hero_model()),
+        look=address(hero_look()),
+        light=address(studio_soft()),
+    )
 
 
 def test_a_manifest_round_trips():
@@ -59,31 +87,62 @@ def test_the_shipped_manifest_matches_the_members_beside_it():
 def test_a_bundle_round_trips_through_its_parts():
     model, look, light = hero_model(), hero_look(), studio_soft()
     data = Combo.bundle("hero_combo", model, look, light)
-    combo, back_model, back_look, back_light = Combo.unpack(data)
+    combo, back_model, back_look, back_light, embedded_geometry, materials = Combo.unpack(data)
     assert back_model == model
     assert back_look == look
     assert back_light == light
+    assert embedded_geometry is None, "geometry is only embedded when it was given"
+    assert materials == []
     assert combo.names() == ["model", "look", "light"]
     assert combo.model == address(model), "the core derived the address it wrote"
 
 
+def test_geometry_and_materials_embed_in_binding_order():
+    model, look, light = hero_model(), model_look(), studio_soft()
+    data = Combo.bundle(
+        "embedded", model, look, light, geometry=geometry(), materials=[skin()]
+    )
+    combo, back_model, back_look, back_light, embedded_geometry, materials = Combo.unpack(data)
+    assert combo.names() == ["model", "geometry", "look", "light", "material"]
+    assert back_model == model
+    assert back_look == look
+    assert back_light == light
+    assert embedded_geometry == geometry(), "the geometry payload came back byte for byte"
+    assert materials == [skin()], "the material came back, in the look's binding order"
+    assert combo.geometry == bytes.fromhex(
+        _ensure_native().sha256_hex(embedded_geometry)
+    ), "the manifest names the hash of the embedded payload"
+    assert combo.materials == [address(skin())]
+
+
 def test_a_bundle_holds_the_manifest_first_then_each_part():
-    data = Combo.bundle("hero_combo", hero_model(), hero_look(), studio_soft())
+    data = Combo.bundle(
+        "hero_combo", hero_model(), model_look(), studio_soft(), geometry=geometry(), materials=[skin()]
+    )
     directory = tempfile.mkdtemp(prefix="kur1ous_combo_")
     path = os.path.join(directory, "hero_bundle.krsc")
     with open(path, "wb") as handle:
         handle.write(data)
     records = _ensure_native().read_records(path)
-    assert [record[0] for record in records] == [COMBO_KIND, MODEL_KIND, LOOK_KIND, LIGHT_KIND]
+    assert [record[0] for record in records] == [
+        COMBO_KIND,
+        MODEL_KIND,
+        GEOMETRY_KIND,
+        LOOK_KIND,
+        LIGHT_KIND,
+        MATERIAL_KIND,
+    ]
 
 
 def test_the_shipped_bundle_unpacks():
     with open(os.path.join(FIXTURES, "hero_bundle.krsc"), "rb") as handle:
         data = handle.read()
-    combo, model, look, light = Combo.unpack(data)
+    combo, model, look, light, embedded_geometry, materials = Combo.unpack(data)
     assert model == hero_model()
     assert look == hero_look()
     assert light == studio_soft()
+    assert embedded_geometry is None, "the shipped bundle is the members-only form"
+    assert materials == []
     # The first record is the same manifest the manifest-only fixture carries.
     assert Combo.decode(data) == Combo.load(os.path.join(FIXTURES, "hero_combo.krsc"))
     assert combo.model == address(hero_model())
@@ -91,9 +150,10 @@ def test_the_shipped_bundle_unpacks():
 
 def test_optional_parts_can_be_omitted():
     data = Combo.bundle("model_only", hero_model())
-    combo, model, look, light = Combo.unpack(data)
+    combo, model, look, light, embedded_geometry, materials = Combo.unpack(data)
     assert model == hero_model()
     assert look is None and light is None
+    assert embedded_geometry is None and materials == []
     assert combo.names() == ["model"]
 
 
@@ -107,6 +167,20 @@ def test_a_tampered_payload_is_refused():
         assert "does not match" in str(exc), str(exc)
     else:
         raise AssertionError("a bundle whose payload changed was accepted")
+
+
+def test_a_tampered_geometry_is_refused():
+    data = bytearray(
+        Combo.bundle("embedded", hero_model(), model_look(), geometry=geometry(), materials=[skin()])
+    )
+    # The geometry is the third record's payload; change one byte of it.
+    data[-len(geometry()) - 100] ^= 0xFF
+    try:
+        Combo.unpack(bytes(data))
+    except Exception as exc:  # noqa: BLE001
+        assert "does not match" in str(exc), str(exc)
+    else:
+        raise AssertionError("a bundle whose geometry changed was accepted")
 
 
 def test_a_placeholder_reference_is_refused_before_writing():
@@ -140,10 +214,12 @@ if __name__ == "__main__":
     test_a_manifest_round_trips()
     test_the_shipped_manifest_matches_the_members_beside_it()
     test_a_bundle_round_trips_through_its_parts()
+    test_geometry_and_materials_embed_in_binding_order()
     test_a_bundle_holds_the_manifest_first_then_each_part()
     test_the_shipped_bundle_unpacks()
     test_optional_parts_can_be_omitted()
     test_a_tampered_payload_is_refused()
+    test_a_tampered_geometry_is_refused()
     test_a_placeholder_reference_is_refused_before_writing()
     test_a_manifest_only_file_is_not_a_bundle()
     test_a_combo_file_can_be_written_and_read_back()

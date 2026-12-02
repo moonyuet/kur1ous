@@ -11,6 +11,7 @@ members = [
         "crates/kur1ous-cache",
     "crates/kur1ous-blend",
         "crates/kur1ous-combo",
+        "crates/kur1ous-library",
     "crates/kur1ous-material",
     "crates/kur1ous-layout",
     "crates/kur1ous-diff",
@@ -40,6 +41,7 @@ kur1ous-animation = { path = "crates/kur1ous-animation" }
   kur1ous-cache = { path = "crates/kur1ous-cache" }
 kur1ous-blend = { path = "crates/kur1ous-blend" }
   kur1ous-combo = { path = "crates/kur1ous-combo" }
+  kur1ous-library = { path = "crates/kur1ous-library" }
 kur1ous-material = { path = "crates/kur1ous-material" }
 kur1ous-layout = { path = "crates/kur1ous-layout" }
 kur1ous-diff = { path = "crates/kur1ous-diff" }

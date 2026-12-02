@@ -1,19 +1,26 @@
-//! Combo members: one file that holds a model and the look and light that finish it.
+//! Combo members: one file that holds a model, its geometry, and the look and light that finish it.
 //!
 //! A `.krsc` is a **bundle**: record 0 is the combo manifest and records 1..N are the payloads it
-//! names, each under its own kind. The manifest refers to each part by content address, which does
-//! two jobs at once:
+//! names, each under its own kind **in the manifest's order**. The manifest refers to each part by
+//! content address, which does two jobs at once:
 //!
 //! - **A manifest-only file is valid.** The same bytes with only the first record describe a combo
 //!   that lives in a store elsewhere, so a project index need not copy payloads to point at them.
-//! - **A bundle can be checked.** `unpack` hashes each payload it finds and refuses one whose bytes
-//!   are not what the reference named, so a bundle cannot silently hold a look that does not match
-//!   its manifest.
+//! - **A bundle can be checked.** `unpack` checks the records are the manifest's parts in order and
+//!   hashes each payload, refusing one whose bytes are not what the reference named — so a bundle
+//!   cannot silently hold a look that does not match its manifest.
+//!
+//! **Geometry and materials are payloads here too**, which is what makes a bundle self-contained
+//! instead of a set of references with sidecars. A `.krsgeo` sits under its own kind (`0x0F`); the
+//! `.krsmt` payloads a look binds are kept in the **look's binding order**, so a reader pairs them
+//! with slots without guessing. Both are addressed by the hash of the **encoded payload in this
+//! bundle**. For geometry that is deliberately *not* the model's `geometry_hash`: that one is the
+//! hash of the canonical binary form, and equals the payload's hash only when the payload is binary.
+//! The bundle says what its own bytes hash to; the model says what the canonical geometry is.
 //!
 //! Payloads are the **member payloads**, not nested containers. A `.krsm` container has an index
 //! record and a header of its own; carrying that inside a bundle would repeat the framing and make
-//! two places able to disagree about the same bytes. `unpack` returns the payload slices, and the
-//! member's own decoder reads them.
+//! two places able to disagree about the same bytes.
 //!
 //! What a combo does *not* do is decide precedence or layering: a look assigned to a model is the
 //! look-application flow's job, and this member only says which parts belong together.
@@ -30,7 +37,7 @@ pub const VERSION: u16 = 1;
 /// One part a combo names, in the order a bundle stores it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {
-    /// The part's name as the manifest calls it: `model`, `look`, `light`.
+    /// The part's name as the manifest calls it: `model`, `geometry`, `look`, `light`, `material`.
     pub name: &'static str,
     /// The record kind this part's payload carries.
     pub kind: RecordKind,
@@ -40,18 +47,27 @@ pub struct Part {
     pub required: bool,
 }
 
-/// A combo: a model, and optionally the look and light that complete it.
+/// A combo: a model, its geometry, and optionally the look, light and materials that complete it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Combo {
     pub name: String,
     /// Content address of the `.krsm` payload. Required.
     pub model: [u8; 32],
+    /// Content address of the embedded `.krsgeo` payload, when the bundle carries geometry.
+    ///
+    /// The hash of the encoded payload, not the model's canonical geometry address — see the module
+    /// docs: those are the same only for a binary payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<[u8; 32]>,
     /// Content address of the `.krsz` payload, when the combo carries a look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<[u8; 32]>,
     /// Content address of the `.krsx` payload, when the combo carries a light rig.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<[u8; 32]>,
+    /// Content addresses of the embedded `.krsmt` payloads, in the look's binding order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<[u8; 32]>,
 }
 
 impl Combo {
@@ -60,9 +76,16 @@ impl Combo {
         Self {
             name: name.into(),
             model,
+            geometry: None,
             look: None,
             light: None,
+            materials: Vec::new(),
         }
+    }
+
+    pub fn with_geometry(mut self, geometry: [u8; 32]) -> Self {
+        self.geometry = Some(geometry);
+        self
     }
 
     pub fn with_look(mut self, look: [u8; 32]) -> Self {
@@ -75,10 +98,16 @@ impl Combo {
         self
     }
 
+    /// Embed the look's materials, in its binding order.
+    pub fn with_materials(mut self, materials: Vec<[u8; 32]>) -> Self {
+        self.materials = materials;
+        self
+    }
+
     /// The parts this combo names, required first, in bundle order.
     ///
     /// The order is the format's, not a map's: a reader and a writer that disagreed about it would
-    /// produce different files for the same combo.
+    /// produce different files for the same combo, and `unpack` checks the records against it.
     pub fn references(&self) -> Vec<Part> {
         let mut parts = vec![Part {
             name: "model",
@@ -86,6 +115,14 @@ impl Combo {
             address: self.model,
             required: true,
         }];
+        if let Some(address) = self.geometry {
+            parts.push(Part {
+                name: "geometry",
+                kind: RecordKind::Geometry,
+                address,
+                required: false,
+            });
+        }
         if let Some(address) = self.look {
             parts.push(Part {
                 name: "look",
@@ -99,6 +136,14 @@ impl Combo {
                 name: "light",
                 kind: RecordKind::Light,
                 address,
+                required: false,
+            });
+        }
+        for address in &self.materials {
+            parts.push(Part {
+                name: "material",
+                kind: RecordKind::Material,
+                address: *address,
                 required: false,
             });
         }
@@ -116,7 +161,11 @@ impl Combo {
     /// points at nothing and only fail when something opened it.
     pub fn has_real_references(&self) -> bool {
         let real = |address: [u8; 32]| address.iter().any(|byte| *byte != 0);
-        real(self.model) && self.look.map_or(true, real) && self.light.map_or(true, real)
+        real(self.model)
+            && self.geometry.map_or(true, real)
+            && self.look.map_or(true, real)
+            && self.light.map_or(true, real)
+            && self.materials.iter().all(|address| real(*address))
     }
 
     /// Build this combo's manifest-only container: the first record and nothing else.
@@ -127,30 +176,34 @@ impl Combo {
         kur1ous_index::encode_member(self).map_err(BundleError::Member)
     }
 
-    /// Build a complete bundle: the manifest, then one record per part it names.
+    /// Build a complete bundle: the manifest, then one record per part it names, in order.
     ///
     /// Each payload must be the bytes its reference names. A payload that does not match is refused
     /// rather than packed, because a bundle that disagrees with its own manifest is a file whose
     /// contents cannot be trusted by anything that reads it.
-    pub fn bundle(
-        &self,
-        model: &[u8],
-        look: Option<&[u8]>,
-        light: Option<&[u8]>,
-    ) -> Result<Vec<u8>, BundleError> {
+    pub fn bundle(&self, parts: &BundleParts<'_>) -> Result<Vec<u8>, BundleError> {
         self.check_references()?;
-        let mut payloads: Vec<(&'static str, [u8; 32], &[u8])> = vec![("model", self.model, model)];
-        match (self.look, look) {
-            (Some(address), Some(bytes)) => payloads.push(("look", address, bytes)),
-            (Some(_), None) => return Err(BundleError::MissingPayload { part: "look" }),
-            (None, Some(_)) => return Err(BundleError::UnreferencedPayload { part: "look" }),
-            (None, None) => {}
+        let mut payloads: Vec<(&'static str, [u8; 32], &[u8])> =
+            vec![("model", self.model, parts.model)];
+        if let Some(part) =
+            optional_part("geometry", self.geometry, parts.geometry)?
+        {
+            payloads.push(part);
         }
-        match (self.light, light) {
-            (Some(address), Some(bytes)) => payloads.push(("light", address, bytes)),
-            (Some(_), None) => return Err(BundleError::MissingPayload { part: "light" }),
-            (None, Some(_)) => return Err(BundleError::UnreferencedPayload { part: "light" }),
-            (None, None) => {}
+        if let Some(part) = optional_part("look", self.look, parts.look)? {
+            payloads.push(part);
+        }
+        if let Some(part) = optional_part("light", self.light, parts.light)? {
+            payloads.push(part);
+        }
+        if self.materials.len() != parts.materials.len() {
+            return Err(match parts.materials.len() < self.materials.len() {
+                true => BundleError::MissingPayload { part: "material" },
+                false => BundleError::UnreferencedPayload { part: "material" },
+            });
+        }
+        for (address, bytes) in self.materials.iter().zip(parts.materials) {
+            payloads.push(("material", *address, bytes));
         }
 
         for (part, address, bytes) in &payloads {
@@ -166,9 +219,9 @@ impl Combo {
 
         let manifest = serde_json::to_vec(self).map_err(BundleError::Json)?;
         let mut records = vec![RecordSpec::new(RecordKind::Combo, VERSION, &manifest)];
-        let parts = self.references();
+        let references = self.references();
         for (index, (_part, _address, bytes)) in payloads.iter().enumerate() {
-            records.push(RecordSpec::new(parts[index].kind, VERSION, bytes));
+            records.push(RecordSpec::new(references[index].kind, VERSION, bytes));
         }
         Ok(build_container_multi(&records))
     }
@@ -177,12 +230,53 @@ impl Combo {
         if self.model.iter().all(|byte| *byte == 0) {
             return Err(BundleError::ZeroReference { part: "model" });
         }
-        for (part, address) in [("look", self.look), ("light", self.light)] {
+        for (part, address) in [("geometry", self.geometry), ("look", self.look), ("light", self.light)]
+        {
             if address.is_some_and(|address| address.iter().all(|byte| *byte == 0)) {
                 return Err(BundleError::ZeroReference { part });
             }
         }
+        if self
+            .materials
+            .iter()
+            .any(|address| address.iter().all(|byte| *byte == 0))
+        {
+            return Err(BundleError::ZeroReference { part: "material" });
+        }
         Ok(())
+    }
+}
+
+/// The payloads a bundle is built from: each the bytes its reference names.
+///
+/// Optional parts follow their manifest field: naming a geometry in the manifest and passing none is
+/// a missing payload, and passing one the manifest does not name is an unreferenced payload. Either
+/// way the bundle would disagree with its manifest, so both are refused.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BundleParts<'a> {
+    /// The `.krsm` payload. Required, and must be present.
+    pub model: &'a [u8],
+    /// The `.krsgeo` payload, when the combo carries geometry.
+    pub geometry: Option<&'a [u8]>,
+    /// The `.krsz` payload, when the combo carries a look.
+    pub look: Option<&'a [u8]>,
+    /// The `.krsx` payload, when the combo carries a light rig.
+    pub light: Option<&'a [u8]>,
+    /// The `.krsmt` payloads, in the same order as the manifest's material addresses.
+    pub materials: &'a [&'a [u8]],
+}
+
+/// Pair an optional manifest reference with the payload supplied for it.
+fn optional_part<'a>(
+    name: &'static str,
+    address: Option<[u8; 32]>,
+    payload: Option<&'a [u8]>,
+) -> Result<Option<(&'static str, [u8; 32], &'a [u8])>, BundleError> {
+    match (address, payload) {
+        (Some(address), Some(bytes)) => Ok(Some((name, address, bytes))),
+        (Some(_), None) => Err(BundleError::MissingPayload { part: name }),
+        (None, Some(_)) => Err(BundleError::UnreferencedPayload { part: name }),
+        (None, None) => Ok(None),
     }
 }
 
@@ -193,17 +287,23 @@ pub struct Unpacked<'a> {
     pub combo: Combo,
     /// The `.krsm` payload bytes.
     pub model: &'a [u8],
+    /// The `.krsgeo` payload bytes, when the bundle carries geometry.
+    pub geometry: Option<&'a [u8]>,
     /// The `.krsz` payload bytes, when the combo carries a look.
     pub look: Option<&'a [u8]>,
     /// The `.krsx` payload bytes, when the combo carries a light rig.
     pub light: Option<&'a [u8]>,
+    /// The `.krsmt` payload bytes, in the look's binding order.
+    pub materials: Vec<&'a [u8]>,
 }
 
-/// Read a bundle back, checking every payload against the manifest.
+/// Read a bundle back, checking every record against the manifest.
 ///
-/// A manifest-only file is refused here with [`BundleError::MissingPayload`]: it is a valid
-/// `.krsc`, but this function promises a bundle's contents and a manifest has none. That is
-/// deliberately different from [`Combo::decode`], which reads the manifest alone.
+/// The record kinds must be the manifest's parts **in order**; then each payload is hashed and
+/// refused if it is not what the reference named. A manifest-only file is refused with
+/// [`BundleError::MissingPayload`]: it is a valid `.krsc`, but this function promises a bundle's
+/// contents and a manifest has none. That is deliberately different from [`Combo::decode`], which
+/// reads the manifest alone.
 pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let index = kur1ous_index::Index::from_bytes(bytes);
     let records = index.records().ok_or(BundleError::NotACombo)?;
@@ -214,19 +314,35 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let manifest = index.payload(first).ok_or(BundleError::NotACombo)?;
     let combo: Combo = serde_json::from_slice(manifest).map_err(BundleError::Json)?;
 
-    let find = |kind: RecordKind| -> Option<&[u8]> {
-        records
-            .iter()
-            .find(|record| record.kind() == kind)
-            .and_then(|record| index.payload(record))
-    };
+    let references = combo.references();
+    // A manifest-only file is the common case, so report the first part that has no record rather
+    // than a record-order mismatch: that is what the reader actually received.
+    if records.len() < 1 + references.len() {
+        let next = references
+            .get(records.len() - 1)
+            .map(|part| part.name)
+            .unwrap_or("model");
+        return Err(BundleError::MissingPayload { part: next });
+    }
+    if records.len() > 1 + references.len() {
+        return Err(BundleError::UnreferencedPayload { part: "record" });
+    }
+    let expected: Vec<RecordKind> = references.iter().map(|part| part.kind).collect();
+    let found: Vec<RecordKind> = records[1..].iter().map(|record| record.kind()).collect();
+    if expected != found {
+        return Err(BundleError::RecordOrder);
+    }
 
     let mut model = None;
+    let mut geometry = None;
     let mut look = None;
     let mut light = None;
-    for part in combo.references() {
-        let found = find(part.kind).ok_or(BundleError::MissingPayload { part: part.name })?;
-        let address = kur1ous_hash::sha256(found);
+    let mut materials = Vec::new();
+    for (part, record) in references.iter().zip(&records[1..]) {
+        let payload = index
+            .payload(record)
+            .ok_or(BundleError::MissingPayload { part: part.name })?;
+        let address = kur1ous_hash::sha256(payload);
         if address != part.address {
             return Err(BundleError::AddressMismatch {
                 part: part.name,
@@ -235,17 +351,21 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
             });
         }
         match part.name {
-            "model" => model = Some(found),
-            "look" => look = Some(found),
-            "light" => light = Some(found),
+            "model" => model = Some(payload),
+            "geometry" => geometry = Some(payload),
+            "look" => look = Some(payload),
+            "light" => light = Some(payload),
+            "material" => materials.push(payload),
             other => unreachable!("unknown part {other}"),
         }
     }
     Ok(Unpacked {
         combo,
         model: model.ok_or(BundleError::MissingPayload { part: "model" })?,
+        geometry,
         look,
         light,
+        materials,
     })
 }
 
@@ -261,6 +381,8 @@ pub enum BundleError {
     Json(serde_json::Error),
     /// The first record is not a combo manifest.
     NotACombo,
+    /// The records are not the manifest's parts, in the manifest's order.
+    RecordOrder,
     /// A part the manifest names has no payload in the bundle.
     MissingPayload { part: &'static str },
     /// A payload was supplied that the manifest does not name.
@@ -281,6 +403,11 @@ impl std::fmt::Display for BundleError {
             Self::Member(error) => write!(f, "{error}"),
             Self::Json(error) => write!(f, "invalid combo manifest: {error}"),
             Self::NotACombo => write!(f, "not a .krsc bundle: the first record is not a combo"),
+            Self::RecordOrder => write!(
+                f,
+                "the bundle's records are not the manifest's parts: a combo's parts travel in the \
+                 manifest's order"
+            ),
             Self::MissingPayload { part } => {
                 write!(f, "the bundle has no payload for the {part} its manifest names")
             }
@@ -324,109 +451,224 @@ kur1ous_index::member_impl!(Combo, RecordKind::Combo, VERSION, no_encode);
 mod tests {
     use super::*;
 
-    fn payload(name: &str) -> Vec<u8> {
+    fn bytes(name: &str) -> Vec<u8> {
         format!("{{\"name\":\"{name}\"}}").into_bytes()
     }
 
-    fn addresses() -> ([u8; 32], [u8; 32], [u8; 32]) {
-        (
-            kur1ous_hash::sha256(&payload("model")),
-            kur1ous_hash::sha256(&payload("look")),
-            kur1ous_hash::sha256(&payload("light")),
-        )
+    fn address(name: &str) -> [u8; 32] {
+        kur1ous_hash::sha256(&bytes(name))
     }
 
-    fn combo() -> Combo {
-        let (model, look, light) = addresses();
-        Combo::new("hero", model).with_look(look).with_light(light)
+    /// Model, geometry, look, light and two materials: every part a bundle can carry.
+    fn full_combo() -> Combo {
+        Combo::new("hero", address("model"))
+            .with_geometry(address("geometry"))
+            .with_look(address("look"))
+            .with_light(address("light"))
+            .with_materials(vec![address("skin"), address("cloth")])
+    }
+
+    /// The payloads `full_combo` names, in the same order.
+    fn full_bundle() -> Vec<u8> {
+        let model = bytes("model");
+        let geometry = bytes("geometry");
+        let look = bytes("look");
+        let light = bytes("light");
+        let skin = bytes("skin");
+        let cloth = bytes("cloth");
+        let materials: [&[u8]; 2] = [&skin, &cloth];
+        full_combo()
+            .bundle(&BundleParts {
+                model: &model,
+                geometry: Some(&geometry),
+                look: Some(&look),
+                light: Some(&light),
+                materials: &materials,
+            })
+            .expect("bundles")
     }
 
     #[test]
     fn a_manifest_round_trips_on_its_own() {
-        let combo = combo();
-        let bytes = combo.encode().expect("encodes");
-        assert_eq!(Combo::decode(&bytes).expect("decodes"), combo);
+        let combo = full_combo();
+        let written = combo.encode().expect("encodes");
+        assert_eq!(Combo::decode(&written).expect("decodes"), combo);
         assert_eq!(
-            kur1ous_index::record_kinds(&bytes),
+            kur1ous_index::record_kinds(&written),
             Some(vec![RecordKind::Combo]),
             "a manifest-only file is one record"
         );
     }
 
     #[test]
-    fn a_bundle_lists_the_manifest_first_then_each_part() {
-        let (model, look, light) = addresses();
-        let combo = combo();
-        let bytes = combo
-            .bundle(&payload("model"), Some(&payload("look")), Some(&payload("light")))
-            .expect("bundles");
+    fn a_bundle_carries_every_part_in_order() {
+        let bundle = full_bundle();
         assert_eq!(
-            kur1ous_index::record_kinds(&bytes),
+            kur1ous_index::record_kinds(&bundle),
             Some(vec![
                 RecordKind::Combo,
                 RecordKind::Model,
+                RecordKind::Geometry,
                 RecordKind::Look,
-                RecordKind::Light
+                RecordKind::Light,
+                RecordKind::Material,
+                RecordKind::Material,
             ])
         );
-        let unpacked = unpack(&bytes).expect("unpacks");
-        assert_eq!(unpacked.combo, combo);
-        assert_eq!(unpacked.model, payload("model").as_slice());
-        assert_eq!(unpacked.look, Some(payload("look").as_slice()));
-        assert_eq!(unpacked.light, Some(payload("light").as_slice()));
-        let _ = (model, look, light);
+        let unpacked = unpack(&bundle).expect("unpacks");
+        assert_eq!(unpacked.combo, full_combo());
+        assert_eq!(unpacked.model, bytes("model").as_slice());
+        assert_eq!(unpacked.geometry, Some(bytes("geometry").as_slice()));
+        assert_eq!(unpacked.look, Some(bytes("look").as_slice()));
+        assert_eq!(unpacked.light, Some(bytes("light").as_slice()));
+        assert_eq!(
+            unpacked.materials,
+            vec![bytes("skin").as_slice(), bytes("cloth").as_slice()]
+        );
     }
 
     #[test]
     fn the_manifest_decodes_from_a_full_bundle_too() {
-        let combo = combo();
-        let bytes = combo
-            .bundle(&payload("model"), Some(&payload("look")), Some(&payload("light")))
-            .expect("bundles");
-        assert_eq!(Combo::decode(&bytes).expect("first record"), combo);
+        assert_eq!(Combo::decode(&full_bundle()).expect("first record"), full_combo());
     }
 
     #[test]
-    fn a_part_can_be_omitted_and_the_bundle_is_smaller() {
-        let (model, _look, _light) = addresses();
-        let combo = Combo::new("model_only", model);
-        let bytes = combo.bundle(&payload("model"), None, None).expect("bundles");
+    fn references_are_in_bundle_order() {
         assert_eq!(
-            kur1ous_index::record_kinds(&bytes),
-            Some(vec![RecordKind::Combo, RecordKind::Model])
+            full_combo().names(),
+            vec!["model", "geometry", "look", "light", "material", "material"]
         );
-        let unpacked = unpack(&bytes).expect("unpacks");
+        let combo = Combo::new("m", address("model"));
+        assert_eq!(combo.names(), vec!["model"]);
+    }
+
+    #[test]
+    fn optional_parts_can_be_omitted() {
+        let model = bytes("model");
+        let combo = Combo::new("model_only", address("model"));
+        let bundle = combo
+            .bundle(&BundleParts { model: &model, ..Default::default() })
+            .expect("bundles");
+        let unpacked = unpack(&bundle).expect("unpacks");
+        assert_eq!(unpacked.geometry, None);
         assert_eq!(unpacked.look, None);
         assert_eq!(unpacked.light, None);
+        assert!(unpacked.materials.is_empty());
+    }
+
+    #[test]
+    fn geometry_can_travel_without_a_look() {
+        let model = bytes("model");
+        let geometry = bytes("geometry");
+        let combo = Combo::new("geo_only", address("model")).with_geometry(address("geometry"));
+        let bundle = combo
+            .bundle(&BundleParts {
+                model: &model,
+                geometry: Some(&geometry),
+                ..Default::default()
+            })
+            .expect("bundles");
+        let unpacked = unpack(&bundle).expect("unpacks");
+        assert_eq!(unpacked.geometry, Some(geometry.as_slice()));
+        assert_eq!(unpacked.look, None);
     }
 
     #[test]
     fn a_payload_that_is_not_the_referenced_bytes_is_refused() {
-        let combo = combo();
+        let model = bytes("model");
+        let combo = Combo::new("hero", address("model")).with_look(address("look"));
         let error = combo
-            .bundle(&payload("model"), Some(b"not the look"), Some(&payload("light")))
+            .bundle(&BundleParts {
+                model: &model,
+                look: Some(b"not the look"),
+                ..Default::default()
+            })
             .expect_err("a look that does not match its reference");
         assert!(error.to_string().contains("does not match"), "{error}");
         assert!(error.to_string().contains("look"), "{error}");
     }
 
     #[test]
-    fn a_named_part_with_no_payload_is_refused() {
-        let combo = combo();
+    fn a_geometry_payload_that_does_not_match_is_refused() {
+        let model = bytes("model");
+        let combo = Combo::new("geo", address("model")).with_geometry(address("geometry"));
         let error = combo
-            .bundle(&payload("model"), None, Some(&payload("light")))
-            .expect_err("the manifest names a look");
-        assert!(error.to_string().contains("no payload for the look"), "{error}");
+            .bundle(&BundleParts {
+                model: &model,
+                geometry: Some(b"other geometry"),
+                ..Default::default()
+            })
+            .expect_err("geometry that does not match its reference");
+        assert!(error.to_string().contains("geometry"), "{error}");
     }
 
     #[test]
-    fn a_payload_the_manifest_does_not_name_is_refused() {
-        let (model, _look, _light) = addresses();
-        let combo = Combo::new("model_only", model);
+    fn named_parts_with_no_payload_are_refused() {
+        let model = bytes("model");
+        let error = full_combo()
+            .bundle(&BundleParts { model: &model, ..Default::default() })
+            .expect_err("the manifest names more than the model");
+        assert!(error.to_string().contains("no payload"), "{error}");
+    }
+
+    #[test]
+    fn a_geometry_the_manifest_does_not_name_is_refused() {
+        let model = bytes("model");
+        let combo = Combo::new("model_only", address("model"));
         let error = combo
-            .bundle(&payload("model"), Some(&payload("look")), None)
-            .expect_err("the manifest names no look");
+            .bundle(&BundleParts {
+                model: &model,
+                geometry: Some(b"unreferenced"),
+                ..Default::default()
+            })
+            .expect_err("a geometry the manifest does not name");
         assert!(error.to_string().contains("does not name one"), "{error}");
+    }
+
+    #[test]
+    fn the_material_count_must_match_the_manifest() {
+        let model = bytes("model");
+        let combo = Combo::new("mat", address("model"))
+            .with_materials(vec![address("skin"), address("cloth")]);
+        let skin = bytes("skin");
+        let fewer: [&[u8]; 1] = [&skin];
+        let error = combo
+            .bundle(&BundleParts { model: &model, materials: &fewer, ..Default::default() })
+            .expect_err("one material where the manifest names two");
+        assert!(error.to_string().contains("material"), "{error}");
+
+        let more = full_combo();
+        let skin = bytes("skin");
+        let cloth = bytes("cloth");
+        let extra = bytes("extra");
+        let too_many: [&[u8]; 3] = [&skin, &cloth, &extra];
+        let error = more
+            .bundle(&BundleParts {
+                model: &bytes("model"),
+                geometry: Some(&bytes("geometry")),
+                look: Some(&bytes("look")),
+                light: Some(&bytes("light")),
+                materials: &too_many,
+            })
+            .expect_err("three materials where the manifest names two");
+        assert!(error.to_string().contains("does not name one"), "{error}");
+    }
+
+    #[test]
+    fn a_bundle_whose_records_are_out_of_order_is_refused() {
+        let combo = Combo::new("hero", address("model")).with_look(address("look"));
+        let manifest = serde_json::to_vec(&combo).expect("manifest");
+        let model = bytes("model");
+        let look = bytes("look");
+        let swapped = build_container_multi(&[
+            RecordSpec::new(RecordKind::Combo, VERSION, &manifest),
+            RecordSpec::new(RecordKind::Look, VERSION, &look),
+            RecordSpec::new(RecordKind::Model, VERSION, &model),
+        ]);
+        match unpack(&swapped) {
+            Err(BundleError::RecordOrder) => {}
+            other => panic!("expected a record-order refusal, got {other:?}"),
+        }
     }
 
     #[test]
@@ -436,15 +678,18 @@ mod tests {
         let error = combo.encode().expect_err("a zero model names nothing");
         assert!(error.to_string().contains("all zeroes"), "{error}");
 
-        let (model, _look, _light) = addresses();
-        let half = Combo::new("half", model).with_look([0u8; 32]);
-        assert!(half.encode().is_err());
+        let with_geometry = Combo::new("half", address("model")).with_geometry([0u8; 32]);
+        assert!(with_geometry.encode().is_err());
+
+        let with_material = Combo::new("half", address("model")).with_materials(vec![[0u8; 32]]);
+        assert!(!with_material.has_real_references());
+        assert!(with_material.encode().is_err());
     }
 
     #[test]
     fn a_manifest_only_file_is_not_a_bundle() {
-        let bytes = combo().encode().expect("encodes");
-        match unpack(&bytes) {
+        let written = full_combo().encode().expect("encodes");
+        match unpack(&written) {
             Err(BundleError::MissingPayload { part }) => assert_eq!(part, "model"),
             other => panic!("expected a missing payload, got {other:?}"),
         }
@@ -452,31 +697,16 @@ mod tests {
 
     #[test]
     fn a_file_whose_first_record_is_not_a_combo_is_refused() {
-        let other = kur1ous_index::build_container_multi(&[RecordSpec::new(
-            RecordKind::Model,
-            VERSION,
-            b"{}",
-        )]);
+        let other = build_container_multi(&[RecordSpec::new(RecordKind::Model, VERSION, b"{}")]);
         assert!(matches!(unpack(&other), Err(BundleError::NotACombo)));
     }
 
     #[test]
-    fn references_are_in_bundle_order() {
-        assert_eq!(combo().names(), vec!["model", "look", "light"]);
-        let (model, _look, _light) = addresses();
-        assert_eq!(Combo::new("m", model).with_light([9u8; 32]).names(), vec!["model", "light"]);
-    }
-
-    #[test]
     fn the_address_is_the_manifest_hash_and_not_the_bundle_hash() {
-        let combo = combo();
+        let combo = full_combo();
         let manifest = combo.encode().expect("encodes");
-        let bundle = combo
-            .bundle(&payload("model"), Some(&payload("look")), Some(&payload("light")))
-            .expect("bundles");
-        // The manifest's address identifies the combo; the bundle is a container that happens to
-        // hold it, so the two files share record 0 and differ after it.
-        assert_eq!(combo.address().unwrap(), combo.address().unwrap());
+        let bundle = full_bundle();
+        assert_eq!(combo.address().unwrap(), full_combo().address().unwrap());
         assert_ne!(manifest.len(), bundle.len());
     }
 }

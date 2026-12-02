@@ -179,6 +179,7 @@ dependencies = [
  "kur1ous-combo",
  "kur1ous-index",
  "kur1ous-layout",
+ "kur1ous-library",
  "kur1ous-light",
  "kur1ous-look",
  "kur1ous-material",
@@ -215,6 +216,16 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-layout"
+version = "0.1.0"
+dependencies = [
+ "kur1ous-hash",
+ "kur1ous-index",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kur1ous-library"
 version = "0.1.0"
 dependencies = [
  "kur1ous-hash",
@@ -270,6 +281,7 @@ dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
  "kur1ous-layout",
+ "kur1ous-library",
  "kur1ous-light",
  "kur1ous-look",
  "kur1ous-material",

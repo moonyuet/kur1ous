@@ -17,8 +17,8 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
-| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) and a host-level bundle test in Maya and Blender; twenty-two member checks plus eleven per host |
-| Library | `.krsl` | `0x06` | reserved (v0.4) |
+| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
+| Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
 
 ## Layer 1 — assets (content of one thing)
 
@@ -458,12 +458,12 @@ per DCC in `import_layout`. And a `reuse_existing=False` material import re-poin
 SOP, which **renames the scene's slots** (`skin` → `skin_2`), so a later look import has to
 follow the new names.
 
-### Combo (`.krsc`) — started, and Library (`.krsl`)
+### Combo (`.krsc`) — started
 
 A combo is **one file that holds a model and the look and light that finish it**. It is a bundle:
 record 0 is the combo manifest and records 1..N are the payloads it names, each under its own kind.
 
-**Landed** — `kur1ous-combo`, kind `0x05`: twelve Rust tests, and a Python API with ten more:
+**Landed** — `kur1ous-combo`, kind `0x05`: sixteen Rust tests, and a Python API with twelve more:
 
 - **The manifest is the format.** `Combo { name, model, look?, light? }` refers to each part by
   content address, so a **manifest-only file is valid**: a project index can point at a combo that
@@ -489,19 +489,43 @@ record 0 is the combo manifest and records 1..N are the payloads it names, each 
   `tests/test_combo.py` covers the round trips, the record order, tamper refusal and the
   manifest-only case.
 
-**Both next steps landed.** `export_combo` is a flow in the contract with a wrapper per host: it
-captures through the same `export_model` / `export_look` every other export uses, or composes
-parts already exported, and writes the geometry's sidecar beside the bundle. `tests/dcc/combo_bundle.py`
-proves it in Maya and Blender — capture, records, unpack, geometry and the compose path, eleven
-checks each.
+**Both next steps landed, and then the embedding.** `export_combo` is a flow in the contract with
+a wrapper per host: it captures through the same `export_model` / `export_look` every other export
+uses, or composes parts already exported, and it now embeds the geometry and the look's materials.
+`tests/dcc/combo_bundle.py` proves it in Maya and Blender — capture, record order, unpack,
+embedded geometry, material order and the compose path.
 
-**What a bundle does not carry.** A model's geometry and a look's materials are *addressed* rather
-than embedded, so they travel beside the file (`<stem>.krsgeo`, `<stem>_materials/`) exactly as
-they travel beside a `.krsm` and a `.krsz`. Embedding them would need a record kind for a
-`.krsgeo` payload; that is an extension, not an omission.
+**Geometry and materials are embedded, not left beside the file.** A model's `.krsgeo` travels
+under its own record kind (`0x0F`), and a look's `.krsmt` payloads travel in the look's **binding
+order**, so a bundle is self-contained and a reader pairs materials with slots without guessing.
+Their addresses are hashes of the encoded payloads in the bundle; for geometry that is the
+model's canonical address only when the payload is binary, which the format documents rather
+than blurs. The flow embeds the geometry it captured and the look's materials when every binding
+resolves — a partial set would misalign the slots, so it embeds none instead.
 
-**Library (`.krsl`, `0x06`) stays reserved** — a collection of looks, lights and presets, and it
-is better after the combo's bundle shape has been used in anger.
+### Library (`.krsl`) — started
+
+A library is a **named collection of presets** — looks, lights and materials — and like a
+combo's manifest-only form it is a **table of contents**: each preset is a name, the kind of member
+it is, and its content address, so one file lists a project's palettes while the payloads stay in a
+store. It deliberately does not decide precedence, inheritance, or which look applies to which
+model.
+
+**Landed** — `kur1ous-library`, kind `0x06`, nine Rust tests and eight Python ones:
+
+- **Names are unique and order is kept.** Two presets with one name would make a lookup depend on
+  which a reader found first, and a palette's order is the artist's: both are refused on writing.
+- **Kinds are member extensions**, `.krsz`, `.krsx` and `.krsmt`, checked against `KNOWN_KINDS`.
+  A typo would otherwise be a preset that never resolves anywhere, indistinguishable from one whose
+  payload is simply missing. A new kind of preset is one addition to that list.
+- **Errors name the entry.** Validation reports name problems across the whole collection first, so
+  the first error is the one worth fixing rather than the first field it happened to sit in.
+- `hero_library.krsl` joins the canonical fixtures and points at the look, light and material
+  fixtures beside it.
+
+**Remaining:** a bundled form (a library that carries its presets' payloads as records, the way a
+combo does) and a host flow that writes a palette from what a scene already resolved. Neither is
+needed for the manifest-only contract a project index uses today.
 
 ### Later to-do (before services and tooling)
 
@@ -533,7 +557,7 @@ is better after the combo's bundle shape has been used in anger.
 | Kind | Extension | Member | Status |
 |---|---|---|---|
 | `0x05` | `.krsc` | Combo bundle | **taken** |
-| `0x06` | `.krsl` | Library | reserved |
+| `0x06` | `.krsl` | Library | **taken** |
 | `0x08` | `.krscam` | Camera | taken |
 | `0x09` | `.krsr` | Rig / skeleton | **taken** |
 | `0x0A` | `.krsa` | Animation | **taken** |
@@ -542,8 +566,7 @@ is better after the combo's bundle shape has been used in anger.
 | `0x0D` | `.krsmt` | Material payload | **taken** |
 | `0x0E` | `.krsb` | Blend shapes | **taken** |
 
-The library (`0x06`, `.krsl`) is the one kind still waiting — a collection of looks, lights and presets,
-and it is better after the combo's bundle shape has been used in anger.
+Every allocated kind is now taken except `0x0C` (`.krspt`, point clouds), which stays proposed.
 
 ## Recommended order
 
@@ -590,22 +613,27 @@ Ordered by dependency, not by size:
    seconds are sampled at its own rate and Max at 30 fps exported a 24 fps clip as 30; and Max keys
    **atomically**, assigning inside `animate on`, because assigning a value the node already holds is
    a no-op — posing first collapsed every key to the last pose (`keys_transform`).
-6. **Combo bundle (`.krsc`) — started.** `kur1ous-combo`, kind `0x05`, twelve Rust tests and ten
+6. **Combo bundle (`.krsc`) — started.** `kur1ous-combo`, kind `0x05`, sixteen Rust tests and twelve
    in Python: record 0 is the manifest (model required, look and light optional, each by content
    address) and records 1..N are those members' payloads under their own kinds. A manifest-only
    file is valid; `unpack` verifies every payload against its reference before returning objects.
    It needed the index's first **multi-record writer**, which is also what the cache will use.
-   `hero_combo.krsc` and `hero_bundle.krsc` are fixtures, and `tests/test_combo.py` holds the
-   Both next steps are in: `export_combo` (capture or compose, with the geometry sidecar beside
-   the bundle) and `tests/dcc/combo_bundle.py`, eleven checks in Maya and eleven in Blender.
-7. **FX cache (`.krsf`) — started, and its container question is now answered.** The
+     `hero_combo.krsc` and `hero_bundle.krsc` are fixtures, and `tests/test_combo.py` holds the
+     Python API to them. Geometry and materials now embed as records (`0x0F`, `.krsmt`), so a bundle
+     is self-contained: `export_combo` captures or composes, and `tests/dcc/combo_bundle.py` checks
+     it in Maya and Blender.
+7. **Library (`.krsl`) — started.** A named collection of presets: kind `0x06`, unique names,
+   known kinds and real addresses enforced on writing, Python API and fixture, nine Rust tests and
+   eight Python ones. Manifest-only by design — a table of contents, not a container. Next:
+   a bundled form and a host flow, neither needed for the manifest-only contract.
+8. **FX cache (`.krsf`) — started, and its container question is now answered.** The
    manifest carries no payload bytes, compression belongs to the store (the address is the
    *uncompressed* payload's hash) and times are canonical seconds that strictly increase. The open
    question — where the payloads live — is settled by the combo: one container with the
    manifest in record 0 and the payloads after, which `build_container_multi` now writes. Next:
    Python API and capture, Houdini first, once a license is available to verify it.
-8. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-9. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
+9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
+10. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 
 ## Decisions that block work
 

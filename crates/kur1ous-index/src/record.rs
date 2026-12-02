@@ -36,13 +36,15 @@ pub enum RecordKind {
     Cache = 0x0B,
     /// `.krsb` — blend shapes: a named set of per-vertex offsets.
     Blend = 0x0E,
+    /// `.krsgeo` — the geometry bytes a model names, carried inside a bundle.
+    Geometry = 0x0F,
     /// `.krsmt` — a material definition: the payload a `.krsz` binding points at.
     Material = 0x0D,
     /// Anything else; kept for forward compatibility.
     ///
     /// The discriminant is explicit and high because it is never written: `as_byte` returns the
     /// payload this variant carries. Without one it would take the next code after `Material`,
-    /// which is `.krsb`.
+    /// which is now taken by `.krsgeo` (Geometry, `0x0F`).
     Unknown(u8) = 0xFF,
 }
 
@@ -61,6 +63,7 @@ impl RecordKind {
             0x0A => Self::Animation,
               0x0B => Self::Cache,
             0x0E => Self::Blend,
+              0x0F => Self::Geometry,
             0x0D => Self::Material,
             other => Self::Unknown(other),
         }
@@ -80,6 +83,7 @@ impl RecordKind {
             Self::Animation => 0x0A,
               Self::Cache => 0x0B,
             Self::Blend => 0x0E,
+              Self::Geometry => 0x0F,
             Self::Material => 0x0D,
             Self::Unknown(b) => b,
         }
@@ -104,6 +108,7 @@ impl RecordKind {
             Self::Animation => ".krsa",
             Self::Cache => ".krsf",
             Self::Blend => ".krsb",
+            Self::Geometry => ".krsgeo",
             Self::Material => ".krsmt",
             Self::Unknown(_) => ".krs",
         }

@@ -35,7 +35,15 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
     raise SystemExit(f"loading kur1ous from {kur1ous.__file__}, not the checkout")
 
 from kur1ous import _ensure_native  # noqa: E402
-from kur1ous.combo import COMBO_KIND, LIGHT_KIND, LOOK_KIND, MODEL_KIND, Combo  # noqa: E402
+from kur1ous.combo import (  # noqa: E402
+    COMBO_KIND,
+    GEOMETRY_KIND,
+    LIGHT_KIND,
+    LOOK_KIND,
+    MATERIAL_KIND,
+    MODEL_KIND,
+    Combo,
+)
 from kur1ous.light import LightRig  # noqa: E402
 from kur1ous.look import Look  # noqa: E402
 
@@ -106,9 +114,13 @@ def main():
         combo = module.export_combo(
             combo_path, name="hero_combo", selection=selection, look_path=_LOOK, light_path=_LIGHT
         )
+        expected_look = Look.load(_LOOK)
+        expected_names = ["model", "geometry", "look", "light"] + ["material"] * len(
+            expected_look.bindings
+        )
         check(
             "the flow returns the manifest it wrote",
-            combo is not None and combo.names() == ["model", "look", "light"],
+            combo is not None and combo.names() == expected_names,
             str(combo.names() if combo is not None else None),
         )
 
@@ -116,33 +128,47 @@ def main():
             data = handle.read()
         check("the written file loads", Combo.decode(data) == combo)
         records = native.read_records(combo_path)
+        expected_kinds = [COMBO_KIND, MODEL_KIND, GEOMETRY_KIND, LOOK_KIND, LIGHT_KIND] + [
+            MATERIAL_KIND
+        ] * len(expected_look.bindings)
         check(
-            "records are the manifest, then model, look and light",
-            [record[0] for record in records] == [COMBO_KIND, MODEL_KIND, LOOK_KIND, LIGHT_KIND],
+            "records are the manifest, then each part in order",
+            [record[0] for record in records] == expected_kinds,
             str([record[0] for record in records]),
         )
 
-        unpacked, model, look, light = Combo.unpack(data)
+        unpacked, model, look, light, embedded_geometry, materials = Combo.unpack(data)
         check("the look is the one that went in", look == Look.load(_LOOK))
         check("the light is the one that went in", light == LightRig.load(_LIGHT))
 
-        geometry_path = os.path.splitext(combo_path)[0] + ".krsgeo"
-        check("the geometry travels beside the bundle", os.path.isfile(geometry_path), geometry_path)
-        if os.path.isfile(geometry_path):
-            with open(geometry_path, "rb") as handle:
-                geometry = handle.read()
+        check(
+            "the geometry is embedded, not left beside the file",
+            embedded_geometry is not None,
+            f"{len(embedded_geometry or b'')} bytes",
+        )
+        if embedded_geometry is not None:
             # `geometry_hash` is the geometry's **canonical** address - one address for both
             # encodings, which is exactly what makes it not a hash of the encoded bytes. The
             # composed model below is what checks the address: the same scene gives the same hash.
-            check("and its recorded size matches", model.geometry_size == len(geometry))
+            check("and its recorded size matches", model.geometry_size == len(embedded_geometry))
             verts, _offsets, _indices = native.decode_geometry(
-                geometry, plugin.up_axis, plugin.metres_per_unit()
+                embedded_geometry, plugin.up_axis, plugin.metres_per_unit()
             )
             check(
-                "the geometry beside it decodes to the cube that was captured",
+                "the embedded geometry decodes to the cube that was captured",
                 len(verts) // 3 == 8,
                 f"{len(verts) // 3} vertices",
             )
+        expected = Look.load(_LOOK)
+        check(
+            "the look's materials are embedded in binding order",
+            len(materials) == len(expected.bindings)
+            and all(
+                bytes.fromhex(native.container_hash(material.encode())) == binding.material_hash
+                for material, binding in zip(materials, expected.bindings)
+            ),
+            f"{len(materials)} of {len(expected.bindings)}",
+        )
 
         # Composition: the same bundle assembled from parts exported beforehand, no capture.
         model_path = os.path.join(root, "captured.krsm")
@@ -151,15 +177,20 @@ def main():
         composed = module.export_combo(
             composed_path, name="composed", model_path=model_path, look_path=_LOOK, light_path=_LIGHT
         )
-        check("a combo can compose parts exported beforehand", composed.names() == ["model", "look", "light"])
+        check(
+            "a combo can compose parts exported beforehand",
+            composed.names() == expected_names,
+            str(composed.names()),
+        )
         with open(composed_path, "rb") as handle:
             composed_data = handle.read()
-        _, composed_model, composed_look, composed_light = Combo.unpack(composed_data)
+        _, composed_model, composed_look, _, composed_geometry, _ = Combo.unpack(composed_data)
         check("the composed model is the captured one", composed_model == model)
         check("the composed look is the one that went in", composed_look == Look.load(_LOOK))
         check(
-            "its geometry is copied beside the composed bundle",
-            os.path.isfile(os.path.splitext(composed_path)[0] + ".krsgeo"),
+            "the composed bundle carries the geometry too",
+            composed_geometry is not None,
+            f"{len(composed_geometry or b'')} bytes",
         )
     finally:
         shutil.rmtree(root, ignore_errors=True)

@@ -19,6 +19,7 @@ python tests/test_blend.py                # .krsb shapes and the vertex-count ch
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
 python tests/test_layout_apply.py         # layout -> placements: ordering and transforms
+python tests/test_library.py              # .krsl presets: names, kinds and addresses
 python tests/test_material_store.py       # .krsmt payloads and the store resolver
 python tests/test_rig.py                  # .krsr joints, hierarchy and transforms
 ```

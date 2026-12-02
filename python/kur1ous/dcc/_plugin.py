@@ -660,11 +660,11 @@ class DccPlugin(ABC):
         `export_model` / `export_look` flows every other export uses, so a combo never invents a
         second way to capture.
 
-        A combo carries **member payloads**, and two of those members refer to their data by content
-        address rather than holding it: a model names its geometry, and a look names its materials.
-        Both therefore travel **beside** the bundle - `<stem>.krsgeo` and `<stem>_materials/`, the
-        paths they already travel beside a `.krsm` and a `.krsz` - and the addresses in the manifest
-        are what resolve them.
+        **Geometry and materials are embedded**, so the bundle is self-contained instead of relying on
+        sidecars: the model's `.krsgeo` bytes go in under their own record kind, and the look's
+        `.krsmt` payloads go in **in the look's binding order**, resolved from the store written beside
+        the look. Materials are embedded only when every binding resolves, because a partial set would
+        misalign the look's slots.
         """
         import shutil
         import tempfile
@@ -693,24 +693,30 @@ class DccPlugin(ABC):
 
             if look_path is not None:
                 look = Look.load(look_path)
+                materials = _look_materials(look, look_path)
             else:
                 captured = os.path.join(directory, "look.krsz")
-                self.export_look(captured, selection=selection)
+                store = self.export_look(captured, selection=selection)
                 look = Look.load(captured)
+                resolved = [store.resolve(binding.material_hash) for binding in look.bindings]
+                materials = (
+                    [] if any(material is None for material in resolved) else list(resolved)
+                )
 
             light = LightRig.load(light_path) if light_path is not None else None
-            data = Combo.bundle(name or model.name, model, look, light)
-
-            stem = os.path.join(
-                os.path.dirname(os.path.abspath(path)),
-                os.path.splitext(os.path.basename(path))[0],
-            )
+            geometry = None
             if os.path.isfile(geometry_source):
-                shutil.copyfile(geometry_source, geometry_path_for(path))
-            captured_materials = os.path.join(directory, "look_materials")
-            if os.path.isdir(captured_materials):
-                shutil.copytree(captured_materials, stem + "_materials", dirs_exist_ok=True)
+                with open(geometry_source, "rb") as handle:
+                    geometry = handle.read()
 
+            data = Combo.bundle(
+                name or model.name,
+                model,
+                look,
+                light,
+                geometry=geometry,
+                materials=materials or None,
+            )
             with open(path, "wb") as handle:
                 handle.write(data)
             return Combo.decode(data)
@@ -863,3 +869,27 @@ def load(host: Optional[str] = None) -> DccPlugin:
     raise ValueError(
         "not running inside a supported host; pass host= one of " + ", ".join(sorted(_PLUGINS))
     )
+
+
+def _look_materials(look, look_path):
+    """The materials a look binds, in binding order, from the store written beside it.
+
+    `export_look` writes them to `<look stem>_materials/`, so a look that travelled with its store can
+    have those payloads embedded in a combo without the caller naming them. A missing store, or a
+    binding that does not resolve, yields an empty list: a partial set would misalign the look's
+    slots, which is worse than embedding none.
+    """
+    from kur1ous.store import MaterialStore
+
+    look_directory = os.path.dirname(os.path.abspath(look_path))
+    stem = os.path.splitext(os.path.basename(look_path))[0]
+    # `export_look` writes a `<stem>_materials/` store beside the look; fixtures and hand-built
+    # stores keep the payloads in the look's own directory. Either is a complete set or none is.
+    for directory in (os.path.join(look_directory, stem + "_materials"), look_directory):
+        if not os.path.isdir(directory):
+            continue
+        store = MaterialStore(directory)
+        resolved = [store.resolve(binding.material_hash) for binding in look.bindings]
+        if all(material is not None for material in resolved):
+            return list(resolved)
+    return []
