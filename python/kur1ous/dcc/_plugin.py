@@ -628,6 +628,87 @@ class DccPlugin(ABC):
         rig.save(path)
         return rig
 
+    def export_cache(
+        self,
+        path,
+        name=None,
+        selection=None,
+        start=0.0,
+        end=None,
+        rate=24.0,
+        animate=None,
+        encoding="binary",
+    ):
+        """Capture geometry over time as a `.krsf` cache plus its content-addressed blobs.
+
+        Steps the range at `rate`, sets the frame, captures each mesh, and writes one cache per mesh
+        (`<stem>_<mesh>.krsf` when there are several, like `export_model`), because a cache is one
+        object's geometry over time.
+
+        `animate` is an optional `(time) -> None` hook for a procedural scene that is not keyed: it
+        runs after the frame is set and before the capture. A keyed scene needs nothing — setting the
+        frame evaluates it.
+
+        A frame's address is the **payload's** hash, so frames that capture identical geometry name
+        one blob: blobs go to `<cache stem>_frames/<hex address>.krsgeo` and each is written once.
+        That is where content addressing was always heading — a mostly-static cache costs one
+        payload — and `Cache.authored_bytes` / `stored_bytes` report what it saved.
+
+        Geometry is captured world-baked, so an object that moves has a different shape per frame,
+        which is what makes the cache a cache rather than one payload repeated.
+        """
+        from kur1ous import _ensure_native
+        from kur1ous.cache import Cache, Frame
+        from kur1ous.dcc._export import plan_output_paths
+
+        if encoding not in ("ascii", "binary"):
+            raise ValueError("encoding must be 'ascii' or 'binary'")
+        if not rate or rate <= 0:
+            raise ValueError("rate must be a positive frame rate")
+        last = end if end is not None else start + 1.0 / rate
+        if last <= start:
+            raise ValueError("end must come after start")
+
+        native = _ensure_native()
+        meshes = list(self.iter_meshes(selection))
+        output_paths = plan_output_paths(path, [self.mesh_name(mesh) for mesh in meshes])
+        steps = int(round((last - start) * rate)) + 1
+
+        caches = []
+        for mesh, output_path in zip(meshes, output_paths):
+            store = os.path.splitext(output_path)[0] + "_frames"
+            frames = []
+            for step in range(steps):
+                time = start + step / rate
+                self.set_frame(time)
+                if animate is not None:
+                    animate(time)
+                verts, offsets, indices, corner_uvs, _slots, face_slots = self.mesh_geometry(mesh)
+                require_polygons(self.mesh_name(mesh), offsets, indices)
+                encoded, _digest = native.encode_geometry(
+                    verts,
+                    self.bake_matrix(mesh, list(self.world_matrix(mesh)), True),
+                    offsets,
+                    indices,
+                    encoding,
+                    corner_uvs,
+                    None if face_slots is None else array("i", face_slots),
+                )
+                payload = bytes(encoded)
+                address = bytes.fromhex(native.sha256_hex(payload))
+                blob = os.path.join(store, address.hex() + ".krsgeo")
+                if not os.path.isfile(blob):
+                    os.makedirs(store, exist_ok=True)
+                    with open(blob, "wb") as handle:
+                        handle.write(payload)
+                frames.append(Frame(time, address, len(payload)))
+            cache = Cache(
+                name or os.path.splitext(os.path.basename(output_path))[0], frames
+            )
+            cache.save(output_path)
+            caches.append(cache)
+        return caches
+
     def export_look(self, path, selection=None, name=None, texture_directory=None):
         """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
 

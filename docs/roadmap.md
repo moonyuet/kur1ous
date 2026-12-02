@@ -16,7 +16,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
+| FX cache | `.krsf` | `0x0B` | **done, with two open ends** — member, kind, dedupe maths, Python API and fixture, and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Houdini capture unverified (no license this run) |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
 
@@ -419,7 +419,33 @@ store once**. A 100-frame cache of a mostly-static object costs one payload, not
 - `authored_bytes` / `stored_bytes` / `dedupe_factor` make the dedupe claim checkable rather than
   asserted.
 
-**Remaining, in order:**
+**Landed since** — the two things the cache was waiting on, and more:
+
+- **Python API and fixture.** `Cache` and `Frame` mirror the crate: `span`, `frame_at`,
+  `unique_geometry`, `authored_bytes`, `stored_bytes`, `saved_bytes` and `dedupe_factor`, with
+  `hero_cache.krsf` (four frames over two payloads, a dedupe factor of 2) held by the canonical
+  fixtures and the byte-for-byte test. Nine Python tests.
+- **Capture, in any host.** `export_cache` steps the range at a rate, sets the frame, captures each
+  mesh world-baked, and writes one cache per mesh plus `<cache stem>_frames/<hex>.krsgeo` blobs -
+  each blob once, keyed by its payload hash, which is the dedupe the format exists for. An optional
+  `animate(time)` hook drives a procedural scene; a keyed scene needs nothing.
+- **The acceptance test the roadmap asked for.** `tests/dcc/cache_capture.py` captures a one-metre
+  cube still (thirteen frames, **one** payload, **one** blob) and moved per frame through the hook
+  (thirteen payloads); it decodes the blob and writes canonical positions for the gate, which
+  confirms Maya and Blender agree on all eight corners at both the still and moving sample.
+
+**Still open:**
+
+- **Houdini capture**, written but unverified — the flow needs only `set_frame` and
+  `mesh_geometry`, so it should work; the run had no Houdini license.
+- **A bundled form**, where the blobs travel as records rather than in a `_frames/` store, the way a
+  combo embeds its geometry. The multi-record writer and the `.krsgeo` kind now exist, so this is a
+  small step rather than a design question.
+- **Extra per-vertex attributes** (velocity, seeds) as further append-only `.krsgeo` sections
+  behind a flag, so an older reader refuses rather than misreads.
+- **Point clouds** are a different payload, not polygons: separate member `0x0C`, still proposed.
+- **Volumes/VDB: reference, don't embed.** VDB is huge and OpenVDB and the host own it; carry the
+  path plus a content hash so moves and dedupe stay detectable.
 
 - **Where the payloads live** — the next decision. The manifest names addresses but not the
   container holding them: a directory beside the manifest, or one container with the manifest
@@ -626,12 +652,11 @@ Ordered by dependency, not by size:
    known kinds and real addresses enforced on writing, Python API and fixture, nine Rust tests and
    eight Python ones. Manifest-only by design — a table of contents, not a container. Next:
    a bundled form and a host flow, neither needed for the manifest-only contract.
-8. **FX cache (`.krsf`) — started, and its container question is now answered.** The
-   manifest carries no payload bytes, compression belongs to the store (the address is the
-   *uncompressed* payload's hash) and times are canonical seconds that strictly increase. The open
-   question — where the payloads live — is settled by the combo: one container with the
-   manifest in record 0 and the payloads after, which `build_container_multi` now writes. Next:
-   Python API and capture, Houdini first, once a license is available to verify it.
+8. **FX cache (`.krsf`) — done, with two open ends.** Format, Python API, fixture and an
+   `export_cache` flow that captures in any host; `tests/dcc/cache_capture.py` proves the range,
+   vertex counts, per-frame positions and the dedupe in Maya and Blender, whose canonical positions
+   match. Open: Houdini capture (no license to verify), a bundled form, extra per-vertex attributes,
+   point clouds and volumes.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 10. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 

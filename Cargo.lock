@@ -175,8 +175,11 @@ name = "kur1ous-fixtures"
 version = "0.1.0"
 dependencies = [
  "kur1ous-blend",
+ "kur1ous-cache",
  "kur1ous-camera",
  "kur1ous-combo",
+ "kur1ous-geometry",
+ "kur1ous-hash",
  "kur1ous-index",
  "kur1ous-layout",
  "kur1ous-library",
@@ -274,6 +277,7 @@ version = "0.1.0"
 dependencies = [
  "kur1ous-animation",
  "kur1ous-blend",
+ "kur1ous-cache",
  "kur1ous-camera",
  "kur1ous-combo",
  "kur1ous-diff",

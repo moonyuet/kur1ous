@@ -15,6 +15,7 @@ use pyo3::types::PyBytes;
 use kur1ous_animation::Clip;
 use kur1ous_blend::BlendSet;
 use kur1ous_camera::CameraRig;
+use kur1ous_cache::Cache;
 use kur1ous_combo::Combo;
 use kur1ous_library::Library;
 use kur1ous_material::Material;
@@ -493,6 +494,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         BlendSet, encode_blend, decode_blend, ".krsb";
         Combo, encode_combo, decode_combo, ".krsc";
         Library, encode_library, decode_library, ".krsl";
+        Cache, encode_cache, decode_cache, ".krsf";
     );
     m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;

@@ -16,6 +16,7 @@ python tests/test_recursive_export.py     # recursive selection + output paths +
 python tests/test_python_api.py           # schema / transform smoke tests
 python tests/test_animation.py            # .krsa clip, tracks, sampling, rate and span
 python tests/test_blend.py                # .krsb shapes and the vertex-count check
+python tests/test_cache.py               # .krsf frames, the range and the dedupe maths
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
 python tests/test_layout_apply.py         # layout -> placements: ordering and transforms
@@ -185,6 +186,22 @@ Two things a bundle does **not** carry: the model's geometry and the look's mate
 rather than embedded, so they travel beside the file (`<stem>.krsgeo`, `<stem>_materials/`) exactly
 as they travel beside a `.krsm` and a `.krsz`. The test checks the `.krsgeo` travels with the bundle
 and decodes to the cube that was captured.
+
+## Cache capture (`.krsf`)
+
+`python tests\test_cache.py` holds the frame format, its strictly-increasing times and the dedupe
+maths. Capture is a host's job:
+
+```
+mayapy tests\dcc\cache_capture.py
+blender -b --factory-startup --python tests\dcc\cache_capture.py
+```
+
+It captures a one-metre cube twice: still, where all thirteen frames must name one payload and the
+store must hold exactly one blob, and moved per frame through `export_cache`'s `animate` hook, where
+every frame must name its own. It then decodes a blob and writes the canonical positions beside a
+summary, so the gate can check the same cube came out of every host — the acceptance the roadmap
+asked for: range, vertex counts, per-frame positions, and the dedupe.
 
 ## Transform tests (canonical-space agreement)
 

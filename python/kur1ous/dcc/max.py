@@ -1318,3 +1318,17 @@ _PLUGIN = MaxPlugin()
 def export_combo(path, name=None, selection=None, model_path=None, look_path=None, light_path=None):
     """Bundle a model, a look and optionally a light as one `.krsc` - see `DccPlugin.export_combo`."""
     return _PLUGIN.export_combo(path, name, selection, model_path, look_path, light_path)
+
+
+def export_cache(
+    path,
+    name=None,
+    selection=None,
+    start=0.0,
+    end=None,
+    rate=24.0,
+    animate=None,
+    encoding="binary",
+):
+    """Capture geometry over time as a `.krsf` cache - see `DccPlugin.export_cache`."""
+    return _PLUGIN.export_cache(path, name, selection, start, end, rate, animate, encoding)

@@ -22,6 +22,7 @@ kur1ous-animation = { workspace = true }
 kur1ous-blend = { workspace = true }
 kur1ous-combo = { workspace = true }
 kur1ous-library = { workspace = true }
+kur1ous-cache = { workspace = true }
 kur1ous-layout = { workspace = true }
 kur1ous-diff = { workspace = true }
 kur1ous-geometry = { workspace = true }

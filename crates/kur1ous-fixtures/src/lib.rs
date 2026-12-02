@@ -7,6 +7,7 @@ use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
 use kur1ous_blend::{BlendSet, Shape};
+use kur1ous_cache::{Cache, Frame};
 use kur1ous_combo::Combo;
 use kur1ous_library::{Library, Preset};
 use kur1ous_rig::{Joint, Rig, IDENTITY};
@@ -234,6 +235,39 @@ pub fn hero_bundle() -> std::io::Result<Vec<u8>> {
     hero_combo().bundle(&parts).map_err(io_err)
 }
 
+/// One frame's geometry as a `.krsgeo` payload: a triangle, at `height` metres.
+fn cache_geometry(height: f32) -> Vec<u8> {
+    let json = format!(
+        "{{\"up_axis\":\"Y\",\"units\":\"m\",\"verts\":[[0.0,{height},0.0],[1.0,{height},0.0],[0.0,{height},1.0]],\"polys\":[[0,1,2]]}}"
+    );
+    kur1ous_geometry::Geometry::decode(json.as_bytes())
+        .expect("a valid geometry")
+        .encode_binary()
+        .expect("binary geometry")
+}
+
+/// The canonical `.krsf` cache fixture: `hero_cache`, four frames over two payloads.
+///
+/// Manifest-only, like the others: the frames name geometry by content address, and the blobs a
+/// writer would store beside it are its `_frames/` directory. Two frames each share one payload,
+/// which is the property the format exists for - a `dedupe_factor` of 2 over these four frames.
+pub fn hero_cache() -> Cache {
+    let still = cache_geometry(0.0);
+    let moved = cache_geometry(0.5);
+    let still_address = kur1ous_hash::sha256(&still);
+    let moved_address = kur1ous_hash::sha256(&moved);
+    let frame = |time: f32, address: [u8; 32], bytes: &[u8]| Frame::new(time, address, bytes.len() as u64);
+    Cache::new(
+        "hero_cache",
+        vec![
+            frame(0.0, still_address, &still),
+            frame(1.0 / 24.0, still_address, &still),
+            frame(2.0 / 24.0, moved_address, &moved),
+            frame(3.0 / 24.0, moved_address, &moved),
+        ],
+    )
+}
+
 /// The canonical `.krsl` library fixture: `hero_library`, three presets pointing at the members
 /// beside it.
 ///
@@ -283,6 +317,7 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
         ("hero_combo.krsc", hero_combo().encode().map_err(io_err)),
         ("hero_bundle.krsc", hero_bundle()),
         ("hero_library.krsl", hero_library().encode().map_err(io_err)),
+        ("hero_cache.krsf", hero_cache().encode().map_err(io_err)),
     ]
 }
 
