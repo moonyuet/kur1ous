@@ -4,6 +4,9 @@
 models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by **Maya,
 Blender, 3ds Max and Houdini** through one shared plugin contract.
 
+[![CI](https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml/badge.svg)](https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/moonyuet/kur1ous?label=release)](https://github.com/moonyuet/kur1ous/releases)
+
 MIT · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
 
 ## Why it exists

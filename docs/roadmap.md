@@ -616,7 +616,7 @@ needed for the manifest-only contract a project index uses today.
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | stub | excluded from build/deploy by decision |
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
-| Pre-push gate | **done** | `.githooks/pre-push` runs the workspace tests and the DCC-free suites; four red pushes in this project motivated it |
+| Pre-push gate | **done** | `.githooks/pre-push` runs `cargo test --workspace` and the DCC-free suites; `.github/workflows/ci.yml` runs the same gate on every push and pull request, so it is visible and not only local. Four red pushes in this project motivated it |
 | CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
 | `docs/architecture.md` | **current** | rewritten 2026-12-02: every crate, the plugin contract's primitives and flows, the bundle pattern, canonical space, and the testing gate |
 
