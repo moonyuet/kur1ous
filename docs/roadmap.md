@@ -561,8 +561,8 @@ needed for the manifest-only contract a project index uses today.
 | mmap reader, SHA-256, index record | done | |
 | Store-backed resolver | **done** | the material layer's real gap, closed |
 | Texture addressing | **done** | files addressed by SHA-256 of their bytes; a KTX2 payload member can still land later |
-| Payload compression | not started | prerequisite for caches |
-| Canonical time | not started | prerequisite for animation and caches |
+| Payload compression | **decided** | belongs to the store, not the payload: the address is the hash of the *uncompressed* form, so compressing never moves a hash. Not implemented anywhere yet, and the cache landed without it |
+| Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | stub | excluded from build/deploy by decision |
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
 | Pre-push gate | **done** | `.githooks/pre-push` runs the workspace tests and the DCC-free suites; four red pushes in this project motivated it |
