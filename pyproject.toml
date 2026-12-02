@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "kur1ous"
-version = "0.1.0"
+version = "0.1.1"
 description = "One asset format, four DCCs: content-addressed binary files for models, looks, cameras, rigs, animation and FX caches."
 readme = "README.md"
 requires-python = ">=3.11"
