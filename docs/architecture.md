@@ -1,111 +1,149 @@
 # Architecture
 
-## The combo
+Kur1ous is one **content-addressed format family** with one reader path: a Rust core that owns the
+container, the geometry codec and one crate per member; a Python API that mirrors each member; and
+host plugins that translate between a DCC's scene and canonical data. This document is the map. The
+per-member specs in this directory carry the payload detail, and
+[`roadmap.md`](roadmap.md) carries what exists, what remains, and why.
+
+## Layers
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│                     .krsc (Combo)                        │
-│  ┌───────────┐   ┌───────────┐   ┌───────────┐          │
-│  │  .krsm    │ + │  .krsz    │ + │  .krsx    │          │
-│  │  Model    │   │  Look     │   │  Light    │          │
-│  └───────────┘   └───────────┘   └───────────┘          │
-│        │               │               │                 │
-│        └───────────────┴───────────────┘                 │
-│                        │                                 │
-│                        ▼                                 │
-│              ┌──────────────────┐                        │
-│              │  kur1ous-index   │  ← shared binary layer │
-│              │  (crates/index)  │                        │
-│              └──────────────────┘                        │
-└──────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Hosts                                                                     │
+│  Maya  │  Blender  │  3ds Max  │  Houdini  │  Nuke (stub, excluded)         │
+│  python/kur1ous/dcc/<host>.py — one DccPlugin subclass per host            │
+├────────────────────────────────────────────────────────────────────────────┤
+│  Python API                                                                │
+│  model look material camera layout rig animation blend cache combo library  │
+│  store · assigner · _member (MemberFile) · _json                           │
+├────────────────────────────────────────────────────────────────────────────┤
+│  PyO3 binding — crate `kur1ous-py`, module `kur1ous._native`               │
+│  member encode/decode in one macro list · buffer-protocol geometry         │
+├────────────────────────────────────────────────────────────────────────────┤
+│  Rust core — `crates/`                                                     │
+│  index (header, record, mmap) · hash · geometry · diff · one crate/member  │
+├────────────────────────────────────────────────────────────────────────────┤
+│  Storage                                                                   │
+│  SHA-256 addressing · mmap readers · files and content-addressed stores    │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Layering
+## Members
 
-```
-┌──────────────────────────────────────────────────────────┤
-│                    DCC Plugins                            │
-│  kur1ous.dcc._plugin — DccPlugin ABC + registry           │
-│  Maya │ Blender │ 3ds Max │ Houdini │ (Nuke: stub)        │
-├──────────────────────────────────────────────────────────┤
-│                    Python API                             │
-│  model │ look │ light │ camera │ layout │ assigner        │
-├──────────────────────────────────────────────────────────┤
-│                 PyO3 Bindings                             │
-│  buffer protocol  │  GIL release  │  numpy views          │
-├──────────────────────────────────────────────────────────┤
-│                  Rust Core (crates/)                      │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │ kur1ous-index│  │ kur1ous-look │  │ kur1ous-model│    │
-│  │ (shared)     │  │ (.krsz)      │  │ (.krsm)      │    │
-│  └──────────────┘  └──────────────┘  └──────────────┘    │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │ kur1ous-light│  │ kur1ous-diff │  │ kur1ous-hash │    │
-│  │ (.krsx)      │  │              │  │              │    │
-│  └──────────────┘  └──────────────┘  └──────────────┘    │
-├──────────────────────────────────────────────────────────┤
-│                    Runtime Services                       │
-│  mmap  │  KTX2 codec  │  SHA-256  │  zip (store-mode)   │
-└──────────────────────────────────────────────────────────┘
-```
+| extension | kind | crate | payload |
+|---|---:|---|---|
+| `.krs` | `0x01` | `kur1ous-index` | the human-readable JSON twin of any member |
+| `.krsm` + `.krsgeo` | `0x02` / `0x0F` | `kur1ous-model` / `kur1ous-geometry` | geometry + material slots, and the geometry blob it names |
+| `.krsz` | `0x03` | `kur1ous-look` | texture references and material bindings, by address |
+| `.krsx` | `0x04` | `kur1ous-light` | light rig — `VERSION 0` stub |
+| `.krsc` | `0x05` | `kur1ous-combo` | a bundle: model + optional geometry, look, light, materials |
+| `.krsl` | `0x06` | `kur1ous-library` | named presets pointing at looks, lights, materials |
+| `.krsly` | `0x07` | `kur1ous-layout` | placements: node, model, parent, local transform |
+| `.krscam` | `0x08` | `kur1ous-camera` | cameras: shot parameters and a canonical placement |
+| `.krsr` | `0x09` | `kur1ous-rig` | joints with local transforms, parented by name |
+| `.krsa` | `0x0A` | `kur1ous-animation` | tracks of keyed channels on named targets |
+| `.krsf` | `0x0B` | `kur1ous-cache` | frames naming geometry payloads, canonical seconds |
+| `.krsmt` | `0x0D` | `kur1ous-material` | the material a look binding points at |
+| `.krsb` | `0x0E` | `kur1ous-blend` | shapes: per-vertex offsets over one vertex count |
 
-## Crate responsibilities
+`kur1ous-fixtures` holds the canonical fixtures and the test that they are reproduced byte for byte.
 
-| Crate           | Format | Responsibility                                  |
-|-----------------|--------|--------------------------------------------------|
-| `kur1ous-index` | all    | header + 64-byte record + mmap reader, and the `Member` trait: one `encode_member`/`decode_member` and one shared `MemberError` for every JSON member |
-| `kur1ous-hash`  | all    | SHA-256 + hex helpers                            |
-| `kur1ous-model` | `.krsm`| geometry + material slots                        |
-| `kur1ous-look`  | `.krsz`| textures + material bindings                     |
-| `kur1ous-light` | `.krsx`| light rig (stub, v0.2 reserved)                  |
-| `kur1ous-diff`  | —      | line-based diff engine                           |
-| `kur1ous-geometry` | `.krsgeo` | polygon payload: vertices, corner UVs, per-face slots, its own binary layout |
-| `kur1ous-layout` | `.krsly` | placements: name, model, parent, local transform |
-| `kur1ous-camera` | `.krscam` | camera rig: shot parameters plus a canonical placement |
-| `kur1ous-fixtures` | —    | the canonical fixtures, and the test that they are reproduced byte for byte |
+## One container, every member
+
+`[header][record × N][payloads]`: a 16-byte header, a 64-byte record per payload, then the payloads.
+
+- A **member file** is one record: its kind, the member version, and the SHA-256 of its payload.
+- A **bundle** is several records. `.krsc` record 0 is the combo manifest and the rest are the
+  payloads it names **in the manifest's order**; `unpack` checks that order and then each payload's
+  hash before trusting anything. A cache stores its frames as a manifest plus a `_frames/` store, and
+  a combo can embed its geometry and materials instead of leaving them beside it.
+- **Addresses**: a member's address is the SHA-256 of its canonical JSON payload. Geometry's
+  *canonical* address is the SHA-256 of its canonical binary form, so an ASCII and a binary blob of
+  the same mesh share one address — and that is deliberately not the hash of the file on disk. A
+  bundle or cache that names payloads addresses the **encoded bytes** it carries, which the container
+  verifies; the distinction is written down wherever it matters rather than blurred.
+- **Append-only sections.** `.krsgeo` grows by flag bits — corner UVs (bit 0), per-face material
+  slots (bit 1), skin weights (bit 2) — so an older reader refuses a file with a bit it does not know
+  instead of misreading the bytes after the sections it does.
+
+## Canonical space
+
+Geometry and every transform use one space: **right-handed, Y-up, metres, row-major 4×4 with the
+translation in the fourth column**. Each plugin converts at the boundary, so the same data hashes the
+same way whichever host produced it. Animation times are **canonical seconds**, with an explicit rate
+and span; rotations are **quaternions**, not eulers, and a clip's rate retimes the host on apply.
+
+## The Rust core
+
+| crate | responsibility |
+|---|---|
+| `kur1ous-index` | header, 64-byte record, mmap reader, multi-record builder, the `Member` trait and `member_impl!` |
+| `kur1ous-hash` | SHA-256 and hex helpers |
+| `kur1ous-geometry` | the `.krsgeo` codec: ASCII and binary, UVs, face slots, skin weights |
+| `kur1ous-diff` | line-based diff over the JSON forms |
+| `kur1ous-py` | the PyO3 extension: every member encode/decode in one macro list, buffer-protocol geometry |
+| one crate per member | its payload type, its rules, and its refusals — a member validates before writing |
+
+## The Python API
+
+One module per member (`kur1ous/model.py`, …), all built on `MemberFile` for `encode`/`decode`/
+`save`/`load`, with `store.py` (materials and textures by address), `assigner.py` (look → slot
+policy) and `dcc/` for the hosts.
 
 ## The plugin contract
 
-Every host integration is a subclass of `kur1ous.dcc._plugin.DccPlugin`. The class holds the
-orchestration **once** — the recursive `export_model` including its `.krsly` capture,
-`import_layout`, `plan_look_for_layout`, `plan_look`, and the axis/unit conversion — and each
-host supplies only the primitives that need its own API: `metres_per_unit`, `selection`,
-`iter_meshes`, `mesh_name`, `node_name`, `extract_geometry`, `mesh_geometry`, `world_matrix`,
-`parent_name`, `material_slots`, `create_empty`, `import_model`, `set_parent`,
-`set_local_transform`, `iter_targets`, and optionally `transform_matrix`/`bake_matrix`.
+`kur1ous.dcc._plugin.DccPlugin` has two halves, and the split is the point:
 
-A *mesh* is an opaque host descriptor produced by `iter_meshes`: Maya passes the
-`(path, dag, fn_mesh)` triple it already walks, Houdini the `(sop, obj, geo)` triple, so one
-walk serves geometry, transform and materials. Matrices cross the boundary in column-vector
-form whatever convention the host stores, and `node_name` exists because Maya and Houdini
-record a *container* — a transform, an OBJ — as the thing a layout places, while the model is
-named after the geometry inside it. `bake_matrix` exists because 3ds Max extracts geometry
-already in world space, so for it "bake the world" means "do not apply the transform twice".
+- **Primitives** — what only a host's API can answer: selection, meshes, names, geometry extraction,
+  world matrices, parenting, `set_local_transform`, material read/write, skeleton and animation
+  primitives (`open_skeleton`, `create_joint`, `set_frame_rate`, `set_frame`, `animation_targets`,
+  `read_animation`, `key_transform`), cameras, and the unit/axis conversion.
+- **Flows** — shared orchestration that walks the format's own order: `import_model`, `export_model`
+  (with its layout capture), `import_layout`, `export_look`, `import_camera`, `export_camera`,
+  `import_rig`, `export_rig`, `import_animation`, `export_animation`, `export_combo`, `export_cache`,
+  plus `plan_look` and `plan_look_for_layout`.
 
-The module-level functions (`kur1ous.dcc.maya.export_model`, …) remain thin wrappers over a
-plugin singleton, so existing callers and tests are unaffected, while `plugin_for(host)` and
-`load()` hand back the plugin itself. Adding a host is one subclass plus `@register_plugin`.
+Host-shaped differences are declared, not special-cased inside flows: 3ds Max is Z-up and extracts
+geometry in world space, so it overrides `bake_matrix`; its keying is atomic, so it sets
+`keys_transform` and the flow hands it the matrix instead of posing first; Houdini's animation is a
+bake, so its `read_animation` steps frames and its `animation_targets` raises. The registry is
+`register`, `plugin_for(host)` and `load()`; each host module still exposes thin wrappers so callers
+and tests never need the singleton.
 
-Still per-host, and next on the list: material *application* — `import_look`, `import_model`
-and `_apply_material_def` — which the base does not yet own.
-| `kur1ous-py`    | —      | PyO3 bindings over the Rust core                 |
+A *mesh* is an opaque host descriptor — Maya a `(path, dag, fn_mesh)` triple, Houdini a
+`(sop, obj, geo)` triple, Blender an object, Max a node — so one walk serves geometry, transform and
+materials.
 
 ## Data flow
 
-1. A DCC plugin (`python/kur1ous/dcc/*`) gathers scene state.
-2. The Python API (`python/kur1ous/`) builds domain objects.
-3. PyO3 bindings (`kur1ous-py`) cross into Rust without copying via the buffer
-   protocol where possible.
-4. The format crates hash payloads (`kur1ous-hash`), lay them into the shared
-   container (`kur1ous-index`), and return bytes.
+1. A plugin gathers scene state through its primitives.
+2. The Python API builds the member objects.
+3. The PyO3 binding crosses into Rust, using the buffer protocol for bulk geometry.
+4. The member crate validates, hashes, and lays out the container.
 5. Readers mmap the file and hand out zero-copy slices.
+
+## Testing and the gate
+
+Two layers, documented in [`tests/README.md`](../tests/README.md):
+
+- **DCC-free suites** (`tests/test_*.py`, one per member or seam) run anywhere Python runs.
+- **Hand-off suites** (`tests/dcc/`) drive the real applications — `mayapy`, `blender`,
+  `3dsmaxbatch`, `hython` — and produce canonical numbers the gate compares across hosts.
+
+Fixtures are one table in `kur1ous_fixtures::canonical_fixtures`, used by both the writer and the
+byte-for-byte test, so the two cannot disagree. The committed pre-push hook (`.githooks/pre-push`)
+runs `cargo test --workspace` and the DCC-free suites.
 
 ## Build
 
-```powershell
-# Rust only (all crates except the Python extension)
-cargo build
+Rust 1.75+, Python 3.11+ (the wheel is `abi3-py311`). The Python package is built by maturin:
 
-# Python extension (requires a Python 3.9+ interpreter)
-maturin develop
+```bash
+pip install -e .                 # builds kur1ous._native
+cargo test --workspace
+python tests/test_animation.py   # any DCC-free suite, standalone
 ```
+
+The DCC suites need the hosts installed; run them as shown in their headers, e.g.
+`mayapy tests/dcc/rig_roundtrip.py`.

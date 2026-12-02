@@ -1,5 +1,9 @@
 # kur1ous — verification report and follow-ups
 
+> **Dated report.** Everything below was measured on 2026-10-04 against the applications listed.
+> Behaviour verified since — animation, caches, combos, libraries, skinning — is covered by
+> [`tests/README.md`](../tests/README.md) and [`roadmap.md`](roadmap.md), not by this document.
+
 Date: 2026-10-04 · Applications: Maya 2027, Blender 5.2, 3ds Max 2027.2, Houdini 22.0.429
 Scope: recursive selection export, Maya UV import, transform/space correctness across DCCs.
 

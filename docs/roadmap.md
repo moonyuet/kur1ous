@@ -64,11 +64,12 @@ had to repair twice is what a second list would invite.
 
 - [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
   member has real fields, a fixture, and create/read in the hosts.
-- [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision as
-  much as a task); an `assign`/`plan` CLI that exposes the look logic already in `kur1ous.dcc`; and a
-  refresh of `docs/architecture.md`, which is missing Max and Nuke, the geometry, layout, camera and
-  fixtures crates, still claims KTX2 and zip store-mode, and says Python 3.9+ where the wheel is
-  `abi3-py311`.
+- [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision
+  as much as a task) and an `assign`/`plan` CLI that exposes the look logic already in
+  `kur1ous.dcc`. `docs/architecture.md` and the format index were refreshed 2026-12-02.
+- [ ] **Member specs** for `.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc` and `.krsl` — documented by their
+  crate docs and the roadmap today. *Done when* each has a spec beside the older ones, which is worth
+  doing when a host outside this repository implements them.
 
 ## Layer 1 — assets (content of one thing)
 
@@ -617,7 +618,7 @@ needed for the manifest-only contract a project index uses today.
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
 | Pre-push gate | **done** | `.githooks/pre-push` runs the workspace tests and the DCC-free suites; four red pushes in this project motivated it |
 | CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
-| `docs/architecture.md` | **stale** | missing Max/Nuke, missing the geometry/layout/camera/fixtures crates, claims KTX2 and zip store-mode, says Python 3.9+ (the wheel is `abi3-py311`) |
+| `docs/architecture.md` | **current** | rewritten 2026-12-02: every crate, the plugin contract's primitives and flows, the bundle pattern, canonical space, and the testing gate |
 
 ## Kind codes and extensions to allocate
 
@@ -700,7 +701,8 @@ Ordered by dependency, not by size:
    match. Open: Houdini capture (no license to verify), a bundled form, extra per-vertex attributes,
    point clouds and volumes.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-10. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
+10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
+    refreshed 2026-12-02.
 
 ## Decisions that block work
 

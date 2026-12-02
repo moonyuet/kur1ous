@@ -1,26 +1,30 @@
-# KRS — Container, Index & JSON Specification
+# KRS — Container, Index & Family Rules
 
-Status: v0.1 (draft)
-This document is the canonical home of the family-wide format rules: the shared
-container layout, the 64-byte binary index record, and the `.krs` JSON form.
+Status: v0.1 (current). This document is the canonical home of the **family-wide** rules: the shared
+container layout, the 64-byte binary index record, the record-kind and extension table, and the
+conventions every member shares. Per-member payload rules live in the member specs listed at the end
+and in each crate's documentation.
 
 ## Extension map
 
-| Extension | Name    | Purpose                                        | Status          |
-|-----------|---------|------------------------------------------------|-----------------|
-| `.krs`    | Plain   | JSON form of any family member (debug/diff/VC) | v0.1            |
-| `.krsm`   | Model   | Geometry + material slots — the look target    | v0.1            |
-| `.krsz`   | Look    | Textures + material bindings                   | v0.1            |
-| `.krsx`   | Light   | Lighting rig / HDRI / render context           | v0.2 (reserved) |
-| `.krsly`  | Layout  | Static model placement / scene transforms      | v0.1            |
-| `.krscam` | Camera  | Cameras for a shot / the camera layer          | v0.1            |
-| `.krsmt`  | Material | A material definition a look binds by address  | v0.1            |
-| `.krsc`   | Combo   | Model + Look + Light bundle                    | v0.3 (reserved) |
-| `.krsl`   | Library | Collection of looks / lights / presets         | v0.4 (reserved) |
+| Extension | Name | Purpose | Status |
+|---|---|---|---|
+| `.krs` | Plain | JSON form of any member (debug, diff, version control) | v0.1 |
+| `.krsm` + `.krsgeo` | Model + Geometry | geometry, material slots, and the geometry payload it names | v0.1 |
+| `.krsz` + `.krsmt` | Look + Material | texture references and material bindings, each material a content-addressed payload | v0.1 |
+| `.krsx` | Light | lighting rig / HDRI / render context | stub (`VERSION 0`) |
+| `.krsly` | Layout | static model placement / scene transforms | v0.1 |
+| `.krscam` | Camera | cameras for a shot / the camera layer | v0.1 |
+| `.krsr` | Rig | skeleton: joints with local transforms, parented by name | v0.1 |
+| `.krsa` | Animation | keyed channels on named targets, canonical seconds | v0.1 |
+| `.krsf` | FX cache | frames naming geometry payloads by address | v0.1 |
+| `.krsb` | Blend shapes | per-vertex offsets over one vertex count | v0.1 |
+| `.krsc` | Combo | a bundle: model + optional geometry, look, light, materials | v0.1 |
+| `.krsl` | Library | named presets pointing at looks, lights and materials | v0.1 |
 
 ## Container layout
 
-Every binary member of the family shares one container:
+Every binary member shares one container:
 
 ```
 ┌───────────────────────────────┐
@@ -28,59 +32,126 @@ Every binary member of the family shares one container:
 ├───────────────────────────────┤
 │ Index: record_count × 64 B    │  one KRSRecord per payload
 ├───────────────────────────────┤
-│ Payloads                      │  arbitrary, content-addressed blobs
+│ Payloads                      │  content-addressed blobs
 └───────────────────────────────┘
 ```
 
-Readers memory-map the file once, walk the index in place, and hand out
-zero-copy slices into the payload region — no per-record allocation.
+Readers memory-map the file once, walk the index in place, and hand out zero-copy slices into the
+payload region — no per-record allocation.
 
 ### Header (16 bytes)
 
-| Offset | Size | Field          | Notes             |
-|-------:|-----:|----------------|-------------------|
-| 0      | 4    | magic          | `KRSC`            |
-| 4      | 2    | version        | container version |
-| 6      | 2    | header_size    | always 16         |
-| 8      | 4    | record_count   | number of records |
-| 12     | 4    | reserved       | zero              |
+| Offset | Size | Field | Notes |
+|-------:|-----:|-------|-------|
+| 0 | 4 | magic | `KRSC` |
+| 4 | 2 | version | container version |
+| 6 | 2 | header_size | always 16 |
+| 8 | 4 | record_count | number of records |
+| 12 | 4 | reserved | zero |
 
 ### Record (64 bytes)
 
-| Offset | Size | Field    | Notes              |
-|-------:|-----:|----------|--------------------|
-| 0      | 4    | magic    | `KRS1`             |
-| 4      | 1    | kind     | see kind codes     |
-| 5      | 1    | flags    | zero in v0.1       |
-| 6      | 2    | version  | member version     |
-| 8      | 8    | offset   | payload start      |
-| 16     | 8    | size     | payload byte length|
-| 24     | 32   | hash     | SHA-256 of payload |
-| 56     | 8    | reserved | zero               |
+| Offset | Size | Field | Notes |
+|-------:|-----:|-------|-------|
+| 0 | 4 | magic | `KRS1` |
+| 4 | 1 | kind | see kind codes |
+| 5 | 1 | flags | zero in v0.1 |
+| 6 | 2 | version | member version |
+| 8 | 8 | offset | payload start |
+| 16 | 8 | size | payload byte length |
+| 24 | 32 | hash | SHA-256 of the payload bytes |
+| 56 | 8 | reserved | zero |
 
-All integers are little-endian. The record is exactly 64 bytes, so records can
-be iterated as a contiguous `KRSRecord` array directly over the mapped region.
+All integers are little-endian. The record is exactly 64 bytes, so records are iterated as a
+contiguous `KRSRecord` array directly over the mapped region.
 
 ### Kind codes
 
-| Code | Kind    |
-|-----:|---------|
-| 0x01 | Json    |
-| 0x02 | Model   |
-| 0x03 | Look    |
-| 0x04 | Light   |
-| 0x05 | Combo   |
-| 0x06 | Library |
-| 0x07 | Layout  |
-| 0x08 | Camera  |
-| 0x0D | Material |
-| 0x09 | Rig |
+| Code | Kind | Extension |
+|-----:|------|-----------|
+| `0x01` | Json | `.krs` |
+| `0x02` | Model | `.krsm` |
+| `0x03` | Look | `.krsz` |
+| `0x04` | Light | `.krsx` |
+| `0x05` | Combo | `.krsc` |
+| `0x06` | Library | `.krsl` |
+| `0x07` | Layout | `.krsly` |
+| `0x08` | Camera | `.krscam` |
+| `0x09` | Rig | `.krsr` |
+| `0x0A` | Animation | `.krsa` |
+| `0x0B` | Cache | `.krsf` |
+| `0x0C` | Point cloud | `.krspt` — proposed, not implemented |
+| `0x0D` | Material | `.krsmt` |
+| `0x0E` | Blend | `.krsb` |
+| `0x0F` | Geometry | `.krsgeo` — a geometry payload inside a bundle |
+
+`Unknown(u8)` exists for forward compatibility and is never written: `as_byte` returns the payload it
+carries. A reader that meets a kind it does not know can still hash and copy the payload.
+
+## Single records and bundles
+
+- **A member file holds one record.** Its hash is the SHA-256 of the member's canonical JSON payload,
+  and that value is also the member's *address* — what a look binding, a layout or a combo manifest
+  stores to point at it.
+- **A bundle holds several, and the order is format.** `.krsc` record 0 is the combo manifest, and
+  records 1..N are the payloads it names **in the manifest's order**; a reader checks the kinds
+  against that order and then each payload's hash before handing anything back. `kur1ous-index`
+  provides the multi-record builder (`build_container_multi`) and a `payload_of_kind` lookup.
+- **A combo can embed what a model and look only reference.** A model names its geometry by address
+  and a look names its materials that way; a bundle may carry both, the geometry under kind `0x0F`
+  and the materials in the look's **binding order**, so a file can be self-contained. Their manifest
+  addresses are the hashes of the **encoded payloads** in the bundle — which, for geometry, is the
+  model's canonical address only when that payload is binary. The canonical address and the payload
+  address are both defined; they are not used interchangeably.
+
+## Addresses
+
+| thing | address is | used by |
+|---|---|---|
+| a member payload | SHA-256 of its canonical JSON | `.krsz` bindings, `.krsly` model references, `.krsc`/`.krsl` manifests |
+| geometry, canonically | SHA-256 of the canonical **binary** form | `.krsm.geometry_hash` — one address for both encodings |
+| a payload inside a bundle | SHA-256 of the **encoded bytes carried** | `.krsc` records, `.krsf` frames |
+| a texture file | SHA-256 of the file bytes | `.krsz` texture references |
+| a material payload | SHA-256 of its canonical JSON | `.krsz.material_hash`, `.krsl` presets |
+
+Compression, when it is added, belongs to the **store**: the address covers the uncompressed form, so
+compressing a container never moves a hash.
+
+## `.krsgeo` encodings and append-only sections
+
+Geometry is written either as **ASCII** (compact JSON, diffable) or as a **binary** blob with the
+`KRSG` magic; `kur1ous_geometry::Geometry::decode` auto-detects which. Both decode to the same
+`Geometry`, and the canonical address is the same for both.
+
+The binary blob grows by **append-only sections behind flag bits**, so an older reader refuses a file
+whose flags carry a bit it does not know rather than misreading the bytes after it:
+
+| bit | section |
+|---:|---|
+| 0 | corner UVs |
+| 1 | per-face material slot indices |
+| 2 | skin weights: joints **by name**, indices, weights, and the influence count |
+
+The weights section is the reason the decoder's mask was widened from `!0b11` to `!0b111`: a reader
+that predates skinning now refuses a skinned file instead of reading it as an unweighted one.
+
+## Coordinate and unit conventions
+
+Geometry and every transform are stored in one **canonical space**: right-handed, **Y-up**, in
+**metres**, with matrices **row-major** and the translation in the **fourth column** (elements `[3]`,
+`[7]`, `[11]`). Each plugin converts at its boundary, so geometry hashes the same whichever host
+produced it. Hosts differ and the plugins own that difference: Blender and 3ds Max are Z-up, Max also
+extracts geometry in world space, Maya works in centimetres internally, Houdini's skeleton is a SOP's
+points.
+
+Animation is the one member with a time axis: its times are **canonical seconds**, its rotations are
+**quaternions**, and a clip carries an explicit rate and span. On apply, the clip's rate becomes the
+host's (`set_frame_rate`) so one sample is one frame.
 
 ## The `.krs` JSON form
 
-`.krs` is the human-readable twin of any member. It carries the same logical
-content as the binary sibling plus provenance for debug/diff and version
-control:
+`.krs` is the human-readable twin of any member. It carries the same logical content as the binary
+sibling plus provenance for debug, diff and version control:
 
 ```json
 {
@@ -92,29 +163,8 @@ control:
 }
 ```
 
-`data` is the member-specific payload as JSON (see the individual member
-specs). Round-tripping `.krsm` → `.krs` → `.krsm` must be lossless.
-
-## Coordinate conventions
-
-Geometry payloads are stored in a **canonical space**: right-handed, **Y-up**,
-in **meters**. Each DCC plugin converts between its native space and the
-canonical space at the boundary, so a given geometry blob hashes identically
-regardless of which tool produced it.
-
-Blender (Z-up, right-handed) maps to canonical Y-up with:
-
-```text
-(x, y, z)ᵧᵤₚ = (x, z, -y)ᵦₗₑₙₑᵣ
-```
-
-and back with `(x, -z, y)`. Blender's scene unit scale (`scale_length`) is
-applied on export so the blob is always in meters, and re-applied on import so
-the object lands at the correct real-world size in the current scene.
-
-The geometry sidecar uses the `.krsgeo` extension — either ASCII (JSON) or a
-binary blob with the `KRSG` magic — and `kur1ous_geometry::Geometry::decode`
-auto-detects the encoding.
+`data` is the member-specific payload as JSON. Round-tripping `.krsm` → `.krs` → `.krsm` must be
+lossless.
 
 ## Project layout
 
@@ -124,42 +174,37 @@ kur1ous/
 ├── pyproject.toml              # maturin
 ├── docs/
 │   ├── krs_spec.md             # ← this document
-│   ├── krsm_spec.md
-│   ├── krsz_spec.md
-│   ├── krsx_spec.md            # draft
-│   ├── krsly_spec.md
-│   └── architecture.md
-├── crates/
-│   ├── kur1ous-index/          # shared binary index (used by ALL)
-│   │   ├── src/lib.rs
-│   │   ├── src/record.rs       # 64-byte KRSRecord
-│   │   ├── src/mmap.rs         # mmap + zero-copy
-│   │   └── tests/
-│   ├── kur1ous-model/          # .krsm
-│   ├── kur1ous-look/           # .krsz
-│   ├── kur1ous-light/          # .krsx (stub for v0.2)
-│   ├── kur1ous-layout/         # .krsly
+│   ├── krsm_spec.md  krsz_spec.md  krsx_spec.md  krsmt_spec.md
+│   ├── krsly_spec.md  krsgeo_spec.md  krscam_spec.md
+│   ├── architecture.md         # the map: layers, members, plugin contract
+│   └── roadmap.md              # what exists, what remains
+├── crates/                     # one crate per member, plus:
+│   ├── kur1ous-index/          # header, record, mmap, multi-record builder
+│   ├── kur1ous-hash/           # SHA-256 helpers
+│   ├── kur1ous-geometry/       # the .krsgeo codec
 │   ├── kur1ous-diff/           # diff engine
-│   ├── kur1ous-hash/           # SHA-256 wrappers
-│   └── kur1ous-py/             # PyO3 bindings
-├── python/
-│   └── kur1ous/
-│       ├── __init__.py
-│       ├── model.py
-│       ├── look.py
-│       ├── light.py
-│       ├── layout.py
-│       ├── assigner.py
-│       └── dcc/
-│           ├── blender.py
-│           ├── maya.py
-│           └── houdini.py
+│   ├── kur1ous-fixtures/       # canonical fixtures + byte-for-byte test
+│   └── kur1ous-py/             # the PyO3 extension (_native)
+├── python/kur1ous/             # the Python API, one module per member
+│   └── dcc/                    # one plugin per host: maya, blender, max, houdini, nuke (stub)
 ├── tests/
-│   └── fixtures/
-│       ├── hero.krsm
-│       ├── hero_day.krsz
-│       ├── hero_set.krsly
-│       └── studio_soft.krsx
-└── cli/
-    └── kur1ous                  # CLI binary
+│   ├── test_*.py               # DCC-free suites, one per member or seam
+│   ├── dcc/                    # hand-off suites that drive the real applications
+│   └── fixtures/               # the canonical fixtures
+└── cli/kur1ous                  # hash / inspect / diff
 ```
+
+## Member specs
+
+- [`krsm_spec.md`](krsm_spec.md) — model + material slots
+- [`krsgeo_spec.md`](krsgeo_spec.md) — geometry payload, encodings and sections
+- [`krsz_spec.md`](krsz_spec.md) — look: bindings and texture references
+- [`krsmt_spec.md`](krsmt_spec.md) — material payload
+- [`krsx_spec.md`](krsx_spec.md) — light rig (stub)
+- [`krsly_spec.md`](krsly_spec.md) — layout placements
+- [`krscam_spec.md`](krscam_spec.md) — cameras and per-host conversions
+
+The members added after those specs (`.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc`, `.krsl`) are
+documented by their crate docs (`cargo doc -p kur1ous-<member> --no-deps`) and in
+[`roadmap.md`](roadmap.md), which is where their design decisions are argued; a spec per member is
+worth writing when a host outside this repository implements them.
