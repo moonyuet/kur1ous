@@ -20,6 +20,56 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
 
+## Open work (the todo list)
+
+Everything not done, in one place, so a session can pick the next thing without re-deriving it from
+the sections. The detail lives in those sections; this is the index, and **the rule is that whatever
+lands updates its own section and this list in the same commit** — the drift this document has
+had to repair twice is what a second list would invite.
+
+**Assets and members**
+
+- [ ] **Blender's posed corners** differ from Maya's and Max's by about 2.30 m while rest positions
+  agree exactly. The lead: the deform test hand-rolls its own pose arithmetic while the animation
+  flow's round trip is canonical. *Done when* `tests/dcc/skin_deform.py` reports all three hosts
+  agreeing to tolerance, with the numbers in the commit.
+- [ ] **`bezier` interpolation** is carried in `.krsa` and sampled linearly. *Done when* either the
+  decision is written down as a stated limitation, or per-host tangent capture exists. Tracked under
+  *Decisions that block work*, item 4.
+- [ ] **Library's bundled form** — a `.krsl` that carries its presets' payloads as records, the
+  way a combo does. The multi-record writer and every member kind already exist. *Done when*
+  `Library::bundle` round-trips with verification, as `Combo::bundle` does.
+- [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
+  host test writes a library from looked-up materials and reads it back.
+- [ ] **FX cache, Houdini capture** — implemented through the shared `export_cache` (it needs only
+  `set_frame` and `mesh_geometry`), unverified because this machine has no Houdini license. *Done
+  when* `tests/dcc/cache_capture.py` runs in `hython` and its canonical positions match Maya's.
+- [ ] **FX cache, bundled form** — the blobs travel as records instead of a `_frames/` store,
+  now that `0x0F` and the multi-record writer exist. *Done when* a cache loads with no store beside
+  it, the way a combo's geometry does.
+- [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
+  behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
+  and a reader without its flag bit refuses.
+- [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
+  *Done when* the member exists and a cache cannot hold one.
+- [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
+  detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
+- [ ] **KTX2 texture payloads** and a texture store: `textures` holds a path or an address today.
+  *Done when* a look's texture resolves from the store by address, not from a host path.
+- [ ] **Maya's overwrite flag** — the one host where `reuse_existing` still means something, because
+  it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
+  look builds beside the artist's shader instead of replacing it.
+
+**Services and tooling**
+
+- [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
+  member has real fields, a fixture, and create/read in the hosts.
+- [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision as
+  much as a task); an `assign`/`plan` CLI that exposes the look logic already in `kur1ous.dcc`; and a
+  refresh of `docs/architecture.md`, which is missing Max and Nuke, the geometry, layout, camera and
+  fixtures crates, still claims KTX2 and zip store-mode, and says Python 3.9+ where the wheel is
+  `abi3-py311`.
+
 ## Layer 1 — assets (content of one thing)
 
 ### Mesh — done, with a third section designed
