@@ -17,7 +17,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
-| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle and the index's multi-record writer, twelve tests; Python API and a host-level bundle test next |
+| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, the index's multi-record writer, and the Python API with fixtures — twenty-two tests (twelve Rust, ten Python); a host-level bundle test and an `export_combo` flow next |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
 
 ## Layer 1 — assets (content of one thing)
@@ -463,7 +463,7 @@ follow the new names.
 A combo is **one file that holds a model and the look and light that finish it**. It is a bundle:
 record 0 is the combo manifest and records 1..N are the payloads it names, each under its own kind.
 
-**Landed** — `kur1ous-combo`, kind `0x05`, twelve tests:
+**Landed** — `kur1ous-combo`, kind `0x05`: twelve Rust tests, and a Python API with ten more:
 
 - **The manifest is the format.** `Combo { name, model, look?, light? }` refers to each part by
   content address, so a **manifest-only file is valid**: a project index can point at a combo that
@@ -481,8 +481,15 @@ record 0 is the combo manifest and records 1..N are the payloads it names, each 
   `[header][record x N][payloads]`, but only a single-record builder existed, so nothing could
   write a bundle.
 
-**Remaining:** the Python member, binding and fixture (in `canonical_fixtures()`, like every other
-member); a host-level test that bundles real exported parts and re-decodes each one; and an
+- **Python API and fixtures, tested.** `Combo`, `Combo.bundle` and `Combo.unpack` across the
+  native boundary: `bundle` builds the manifest from the members themselves, so a caller cannot
+  name an address that is not what the payload hashes to; `unpack` verifies every payload before
+  returning objects. `hero_combo.krsc` (manifest-only) and `hero_bundle.krsc` (parts inside) go
+  in `canonical_fixtures()`, so the byte-for-byte test holds them without a second list, and
+  `tests/test_combo.py` covers the round trips, the record order, tamper refusal and the
+  manifest-only case.
+
+**Remaining:** a host-level test that bundles real exported parts and re-decodes each one; and an
 `export_combo` flow if the DCCs are to produce bundles rather than the CLI.
 
 **Library (`.krsl`, `0x06`) stays reserved** — a collection of looks, lights and presets, and it
@@ -575,18 +582,20 @@ Ordered by dependency, not by size:
    seconds are sampled at its own rate and Max at 30 fps exported a 24 fps clip as 30; and Max keys
    **atomically**, assigning inside `animate on`, because assigning a value the node already holds is
    a no-op — posing first collapsed every key to the last pose (`keys_transform`).
-6. **Combo bundle (`.krsc`) — started.** `kur1ous-combo`, kind `0x05`, twelve tests: record 0 is
-   the manifest (model required, look and light optional, each by content address) and records 1..N
-   are those members' payloads under their own kinds. A manifest-only file is valid; `unpack`
-   verifies every payload against its reference. It needed the index's first **multi-record
-   writer**, which is also what the cache will use. Next: Python member, binding and fixture, then a
-   host-level test bundling real exported parts.
-7. **FX cache (`.krsf`) — started, and its container question is now answered.** The manifest
-   carries no payload bytes, compression belongs to the store (the address is the *uncompressed*
-   payload's hash) and times are canonical seconds that strictly increase. The open question —
-   where the payloads live — is settled by the combo: one container with the manifest in
-   record 0 and the payloads after, which `build_container_multi` now writes. Next: Python API and
-   capture, Houdini first, once a license is available to verify it.
+6. **Combo bundle (`.krsc`) — started.** `kur1ous-combo`, kind `0x05`, twelve Rust tests and ten
+   in Python: record 0 is the manifest (model required, look and light optional, each by content
+   address) and records 1..N are those members' payloads under their own kinds. A manifest-only
+   file is valid; `unpack` verifies every payload against its reference before returning objects.
+   It needed the index's first **multi-record writer**, which is also what the cache will use.
+   `hero_combo.krsc` and `hero_bundle.krsc` are fixtures, and `tests/test_combo.py` holds the
+   Python API to them. Next: a host-level test bundling real exported parts, then an `export_combo`
+   flow.
+7. **FX cache (`.krsf`) — started, and its container question is now answered.** The
+   manifest carries no payload bytes, compression belongs to the store (the address is the
+   *uncompressed* payload's hash) and times are canonical seconds that strictly increase. The open
+   question — where the payloads live — is settled by the combo: one container with the
+   manifest in record 0 and the payloads after, which `build_container_multi` now writes. Next:
+   Python API and capture, Houdini first, once a license is available to verify it.
 8. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 9. **Tooling** — Nuke parity, an `assign`/`plan` CLI, and a refresh of `docs/architecture.md`.
 

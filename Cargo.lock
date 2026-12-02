@@ -176,6 +176,8 @@ version = "0.1.0"
 dependencies = [
  "kur1ous-blend",
  "kur1ous-camera",
+ "kur1ous-combo",
+ "kur1ous-index",
  "kur1ous-layout",
  "kur1ous-light",
  "kur1ous-look",
@@ -262,6 +264,7 @@ dependencies = [
  "kur1ous-animation",
  "kur1ous-blend",
  "kur1ous-camera",
+ "kur1ous-combo",
  "kur1ous-diff",
  "kur1ous-geometry",
  "kur1ous-hash",
@@ -273,6 +276,7 @@ dependencies = [
  "kur1ous-model",
  "kur1ous-rig",
  "pyo3",
+ "serde",
  "serde_json",
 ]
 

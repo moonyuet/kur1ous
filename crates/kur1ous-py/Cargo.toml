@@ -20,8 +20,10 @@ kur1ous-material = { workspace = true }
 kur1ous-rig = { workspace = true }
 kur1ous-animation = { workspace = true }
 kur1ous-blend = { workspace = true }
+kur1ous-combo = { workspace = true }
 kur1ous-layout = { workspace = true }
 kur1ous-diff = { workspace = true }
 kur1ous-geometry = { workspace = true }
-serde_json = { workspace = true }
+serde = { workspace = true }
+  serde_json = { workspace = true }
 pyo3 = { workspace = true }

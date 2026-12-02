@@ -7,6 +7,7 @@ use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
 use kur1ous_blend::{BlendSet, Shape};
+use kur1ous_combo::Combo;
 use kur1ous_rig::{Joint, Rig, IDENTITY};
 
 use serde_json::json;
@@ -199,6 +200,34 @@ pub fn hero_blend() -> BlendSet {
     )
 }
 
+/// The canonical `.krsc` combo fixture: `hero_combo`, a manifest naming the hero model, look and
+/// light by address.
+///
+/// Manifest-only on purpose: this is the form a project index stores, and the payloads it names are
+/// the other fixtures in the same directory.
+pub fn hero_combo() -> Combo {
+    // `member_address` rather than a per-type method: model, look and light implement `Member` by
+    // hand and so do not get the macro's `address` helper, but the address rule is the same one.
+    Combo::new(
+        "hero_combo",
+        kur1ous_index::member_address(&hero_model()).expect("a model has an address"),
+    )
+    .with_look(kur1ous_index::member_address(&hero_day_look()).expect("a look has an address"))
+    .with_light(kur1ous_index::member_address(&studio_soft_rig()).expect("a light rig has an address"))
+}
+
+/// The same combo as a **bundle**: the manifest and its three payloads in one container.
+///
+/// What `Combo::bundle` verifies, and what a reader can open without a store beside it.
+pub fn hero_bundle() -> std::io::Result<Vec<u8>> {
+    let model = serde_json::to_vec(&hero_model()).map_err(io_err)?;
+    let look = serde_json::to_vec(&hero_day_look()).map_err(io_err)?;
+    let light = serde_json::to_vec(&studio_soft_rig()).map_err(io_err)?;
+    hero_combo()
+        .bundle(&model, Some(&look), Some(&light))
+        .map_err(io_err)
+}
+
 /// Every canonical fixture: its filename and how to produce its bytes.
 ///
 /// **One list, used by both the writer and the byte-for-byte test**, so the two cannot disagree
@@ -215,6 +244,8 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
         ("hero_cams.krscam", hero_cams_rig().encode().map_err(io_err)),
         ("hero_rig.krsr", hero_rig().encode().map_err(io_err)),
         ("hero_blend.krsb", hero_blend().encode().map_err(io_err)),
+        ("hero_combo.krsc", hero_combo().encode().map_err(io_err)),
+        ("hero_bundle.krsc", hero_bundle()),
     ]
 }
 

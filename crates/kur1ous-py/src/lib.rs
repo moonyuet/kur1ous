@@ -15,6 +15,7 @@ use pyo3::types::PyBytes;
 use kur1ous_animation::Clip;
 use kur1ous_blend::BlendSet;
 use kur1ous_camera::CameraRig;
+use kur1ous_combo::Combo;
 use kur1ous_material::Material;
 use kur1ous_rig::Rig;
 use kur1ous_geometry::Geometry;
@@ -354,6 +355,75 @@ fn value_err(err: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
 
+/// A member's canonical payload bytes, from its JSON form.
+///
+/// A bundle holds **payloads**, not the members' containers: these are the same bytes a container's
+/// record hashes, which is what lets the manifest's addresses be verified against what is inside.
+fn member_payload<T: serde::de::DeserializeOwned + serde::Serialize>(json: &str) -> PyResult<Vec<u8>> {
+    let value: T = serde_json::from_str(json).map_err(value_err)?;
+    serde_json::to_vec(&value).map_err(value_err)
+}
+
+/// Build a `.krsc` bundle from the members themselves.
+///
+/// The manifest is built here rather than passed in, so a caller cannot name an address that is not
+/// what the payload hashes to: both are derived from the same bytes, and the bundle verifies them.
+#[pyfunction]
+fn bundle_combo(
+    py: Python<'_>,
+    name: &str,
+    model_json: &str,
+    look_json: Option<&str>,
+    light_json: Option<&str>,
+) -> PyResult<Py<PyBytes>> {
+    let model = member_payload::<Model>(model_json)?;
+    let look = match look_json {
+        Some(text) => Some(member_payload::<Look>(text)?),
+        None => None,
+    };
+    let light = match light_json {
+        Some(text) => Some(member_payload::<LightRig>(text)?),
+        None => None,
+    };
+
+    let mut combo = Combo::new(name, kur1ous_hash::sha256(&model));
+    if let Some(bytes) = &look {
+        combo = combo.with_look(kur1ous_hash::sha256(bytes));
+    }
+    if let Some(bytes) = &light {
+        combo = combo.with_light(kur1ous_hash::sha256(bytes));
+    }
+
+    let bytes = combo
+        .bundle(&model, look.as_deref(), light.as_deref())
+        .map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Read a `.krsc` bundle back: the manifest JSON and each part's JSON member form.
+#[pyfunction]
+fn unpack_combo(data: &[u8]) -> PyResult<(String, String, Option<String>, Option<String>)> {
+    let unpacked = kur1ous_combo::unpack(data).map_err(value_err)?;
+    let manifest = serde_json::to_string(&unpacked.combo).map_err(value_err)?;
+    let model: Model = serde_json::from_slice(unpacked.model).map_err(value_err)?;
+    let model_json = serde_json::to_string(&model).map_err(value_err)?;
+    let look = match unpacked.look {
+        Some(bytes) => {
+            let value: Look = serde_json::from_slice(bytes).map_err(value_err)?;
+            Some(serde_json::to_string(&value).map_err(value_err)?)
+        }
+        None => None,
+    };
+    let light = match unpacked.light {
+        Some(bytes) => {
+            let value: LightRig = serde_json::from_slice(bytes).map_err(value_err)?;
+            Some(serde_json::to_string(&value).map_err(value_err)?)
+        }
+        None => None,
+    };
+    Ok((manifest, model_json, look, light))
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sha256_hex, m)?)?;
@@ -370,7 +440,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         Rig, encode_rig, decode_rig, ".krsr";
         Clip, encode_animation, decode_animation, ".krsa";
         BlendSet, encode_blend, decode_blend, ".krsb";
+        Combo, encode_combo, decode_combo, ".krsc";
     );
+    m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
+    m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;

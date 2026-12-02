@@ -14,6 +14,13 @@ python tests/test_assigner.py             # look -> model slot assignment rules
 python tests/test_look_plan.py            # DCC look seam: planning, and the apply gap
 python tests/test_recursive_export.py     # recursive selection + output paths + UV weld
 python tests/test_python_api.py           # schema / transform smoke tests
+python tests/test_animation.py            # .krsa clip, tracks, sampling, rate and span
+python tests/test_blend.py                # .krsb shapes and the vertex-count check
+python tests/test_camera.py               # .krscam fields, conversions and the fixture
+python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
+python tests/test_layout_apply.py         # layout -> placements: ordering and transforms
+python tests/test_material_store.py       # .krsmt payloads and the store resolver
+python tests/test_rig.py                  # .krsr joints, hierarchy and transforms
 ```
 
 `test_geometry_codec.py` needs the native module and pins the same entry points the DCC
