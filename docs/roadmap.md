@@ -17,7 +17,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
 | FX cache | `.krsf` | `0x0B` | **started** — member, kind, dedupe maths and validations tested; Python API, container and capture next |
-| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, the index's multi-record writer, and the Python API with fixtures — twenty-two tests (twelve Rust, ten Python); a host-level bundle test and an `export_combo` flow next |
+| Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) and a host-level bundle test in Maya and Blender; twenty-two member checks plus eleven per host |
 | Library | `.krsl` | `0x06` | reserved (v0.4) |
 
 ## Layer 1 — assets (content of one thing)
@@ -489,8 +489,16 @@ record 0 is the combo manifest and records 1..N are the payloads it names, each 
   `tests/test_combo.py` covers the round trips, the record order, tamper refusal and the
   manifest-only case.
 
-**Remaining:** a host-level test that bundles real exported parts and re-decodes each one; and an
-`export_combo` flow if the DCCs are to produce bundles rather than the CLI.
+**Both next steps landed.** `export_combo` is a flow in the contract with a wrapper per host: it
+captures through the same `export_model` / `export_look` every other export uses, or composes
+parts already exported, and writes the geometry's sidecar beside the bundle. `tests/dcc/combo_bundle.py`
+proves it in Maya and Blender — capture, records, unpack, geometry and the compose path, eleven
+checks each.
+
+**What a bundle does not carry.** A model's geometry and a look's materials are *addressed* rather
+than embedded, so they travel beside the file (`<stem>.krsgeo`, `<stem>_materials/`) exactly as
+they travel beside a `.krsm` and a `.krsz`. Embedding them would need a record kind for a
+`.krsgeo` payload; that is an extension, not an omission.
 
 **Library (`.krsl`, `0x06`) stays reserved** — a collection of looks, lights and presets, and it
 is better after the combo's bundle shape has been used in anger.
@@ -588,8 +596,8 @@ Ordered by dependency, not by size:
    file is valid; `unpack` verifies every payload against its reference before returning objects.
    It needed the index's first **multi-record writer**, which is also what the cache will use.
    `hero_combo.krsc` and `hero_bundle.krsc` are fixtures, and `tests/test_combo.py` holds the
-   Python API to them. Next: a host-level test bundling real exported parts, then an `export_combo`
-   flow.
+   Both next steps are in: `export_combo` (capture or compose, with the geometry sidecar beside
+   the bundle) and `tests/dcc/combo_bundle.py`, eleven checks in Maya and eleven in Blender.
 7. **FX cache (`.krsf`) — started, and its container question is now answered.** The
    manifest carries no payload bytes, compression belongs to the store (the address is the
    *uncompressed* payload's hash) and times are canonical seconds that strictly increase. The open

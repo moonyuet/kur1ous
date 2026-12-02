@@ -645,6 +645,78 @@ class DccPlugin(ABC):
         store.write_look(path, self.read_materials(selection), name=name, textures=store.textures)
         return store
 
+    def export_combo(
+        self,
+        path,
+        name=None,
+        selection=None,
+        model_path=None,
+        look_path=None,
+        light_path=None,
+    ):
+        """Bundle a model, a look and optionally a light as one `.krsc`.
+
+        Parts named by path are used as they are; parts not named are captured through the same
+        `export_model` / `export_look` flows every other export uses, so a combo never invents a
+        second way to capture.
+
+        A combo carries **member payloads**, and two of those members refer to their data by content
+        address rather than holding it: a model names its geometry, and a look names its materials.
+        Both therefore travel **beside** the bundle - `<stem>.krsgeo` and `<stem>_materials/`, the
+        paths they already travel beside a `.krsm` and a `.krsz` - and the addresses in the manifest
+        are what resolve them.
+        """
+        import shutil
+        import tempfile
+
+        from kur1ous.combo import Combo
+        from kur1ous.dcc._export import geometry_path_for
+        from kur1ous.light import LightRig
+        from kur1ous.look import Look
+        from kur1ous.model import Model
+
+        directory = tempfile.mkdtemp(prefix="kur1ous_combo_")
+        try:
+            if model_path is not None:
+                model = Model.load(model_path)
+                geometry_source = geometry_path_for(model_path)
+            else:
+                models = self.export_model(
+                    os.path.join(directory, "model.krsm"), selection=selection
+                )
+                if len(models) != 1:
+                    raise ValueError(
+                        f"a combo names one model, but the selection holds {len(models)} meshes"
+                    )
+                model = models[0]
+                geometry_source = geometry_path_for(os.path.join(directory, "model.krsm"))
+
+            if look_path is not None:
+                look = Look.load(look_path)
+            else:
+                captured = os.path.join(directory, "look.krsz")
+                self.export_look(captured, selection=selection)
+                look = Look.load(captured)
+
+            light = LightRig.load(light_path) if light_path is not None else None
+            data = Combo.bundle(name or model.name, model, look, light)
+
+            stem = os.path.join(
+                os.path.dirname(os.path.abspath(path)),
+                os.path.splitext(os.path.basename(path))[0],
+            )
+            if os.path.isfile(geometry_source):
+                shutil.copyfile(geometry_source, geometry_path_for(path))
+            captured_materials = os.path.join(directory, "look_materials")
+            if os.path.isdir(captured_materials):
+                shutil.copytree(captured_materials, stem + "_materials", dirs_exist_ok=True)
+
+            with open(path, "wb") as handle:
+                handle.write(data)
+            return Combo.decode(data)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
     def import_camera(self, path):
         """Create every camera a `.krscam` describes; returns ``{camera name: node}``."""
         from kur1ous.camera import CameraRig

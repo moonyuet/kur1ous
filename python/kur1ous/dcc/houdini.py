@@ -1419,3 +1419,8 @@ def export_rig(path, selection=None, name=None):
 
 #: The plugin the module-level functions delegate to.
 _PLUGIN = HoudiniPlugin()
+
+
+def export_combo(path, name=None, selection=None, model_path=None, look_path=None, light_path=None):
+    """Bundle a model, a look and optionally a light as one `.krsc` - see `DccPlugin.export_combo`."""
+    return _PLUGIN.export_combo(path, name, selection, model_path, look_path, light_path)

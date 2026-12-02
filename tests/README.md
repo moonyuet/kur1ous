@@ -166,6 +166,25 @@ axis change, not merely axis-swapped), and an identity layout transform must sta
 identity in a Z-up centimetre scene. Getting that wrong is invisible in a translation-only
 test and tilts every parented child.
 
+## Combo tests (`.krsc` bundle)
+
+`python tests\test_combo.py` holds the member to its format. The bundle's **flow** is checked in a
+host, because capturing is a host's job:
+
+```
+mayapy tests\dcc\combo_bundle.py
+blender -b --factory-startup --python tests\dcc\combo_bundle.py
+```
+
+One file, any host, like the rig round trip: it captures a cube through `export_combo`, reads the
+result back with `Combo.unpack` and checks the parts against the files that went in, then composes a
+second bundle from parts exported beforehand - so capture and composition are both covered.
+
+Two things a bundle does **not** carry: the model's geometry and the look's materials are addressed
+rather than embedded, so they travel beside the file (`<stem>.krsgeo`, `<stem>_materials/`) exactly
+as they travel beside a `.krsm` and a `.krsz`. The test checks the `.krsgeo` travels with the bundle
+and decodes to the cube that was captured.
+
 ## Transform tests (canonical-space agreement)
 
 Separate from the suites above, because they answer a different question: does
