@@ -16,7 +16,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Open: Houdini capture (no license), a bundled form, extra attributes, point clouds, volumes |
+| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Open: Houdini capture (no license), extra attributes, point clouds, volumes |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
 
@@ -475,19 +475,16 @@ store once**. A 100-frame cache of a mostly-static object costs one payload, not
   to claim. The test decodes the blob, checks the eight canonical corners, and writes a summary
   the gate compares across hosts — **Maya and Blender agree on every corner** at both samples.
 
+**Bundled form (2026-12-06).** `Cache::bundle` writes one container: the manifest, then each
+distinct payload once in first-appearance order. `Cache::unpack` proves the bundle carries exactly
+what the manifest references — right kinds, no duplicate payload, every payload hashing to the
+address a frame names, and each the uncompressed size the frame declared. Python mirrors it
+(`bundle`/`unpack`/`save_bundle`/`load_bundle`), with three Rust tests and three Python ones.
+
 **Still open:**
 
 - **Houdini capture**, written but unverified: the flow needs only `set_frame` and
   `mesh_geometry`, so it should work, and the run had no Houdini license to prove it.
-- **A bundled form**, where the blobs travel as records rather than in a `_frames/` store, the way
-  a combo embeds its geometry. The multi-record writer and the `.krsgeo` kind exist, so this is a
-  small step rather than a design question.
-- **Extra per-vertex attributes** (velocity, seeds) as further append-only `.krsgeo` sections
-  behind a flag, so an older reader refuses rather than misreads.
-- **Point clouds** are a different payload, not polygons: separate member `0x0C`, still proposed.
-- **Volumes/VDB: reference, don't embed.** VDB is huge and OpenVDB and the host own it; carry the
-  path plus a content hash so moves and dedupe stay detectable.
-
 ## Layer 2 — assembly
 
 ### Layout — done, both directions
@@ -670,7 +667,7 @@ Ordered by dependency, not by size:
 8. **FX cache (`.krsf`) — done.** Format, Python API, fixture and an `export_cache` flow
    `export_cache` flow that captures in any host; `tests/dcc/cache_capture.py` proves the range,
    vertex counts, per-frame positions and the dedupe in Maya and Blender, whose canonical positions
-   match. Open: Houdini capture (no license to verify), a bundled form, extra per-vertex attributes,
+   match. Open: Houdini capture (no license to verify), extra per-vertex attributes,
    point clouds and volumes.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
