@@ -17,4 +17,11 @@ for suite in tests/test_*.py; do
         || { echo "pre-push: $suite failed, not pushing"; exit 1; }
 done
 
+# The same lint CI runs, when ruff is installed locally. It caught 13 imports a refactor orphaned
+# in a commit this hook had already called green, so the hook now runs it too.
+if ./.venv/Scripts/python.exe -m ruff --version >/dev/null 2>&1; then
+    ./.venv/Scripts/python.exe -m ruff check python tests tools >/dev/null \
+        || { echo "pre-push: ruff failed, not pushing"; exit 1; }
+fi
+
 echo "pre-push: green"
