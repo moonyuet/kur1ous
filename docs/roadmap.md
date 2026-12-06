@@ -32,9 +32,6 @@ had to repair twice is what a second list would invite.
 - [ ] **`bezier` interpolation** is carried in `.krsa` and sampled linearly. *Done when* either the
   decision is written down as a stated limitation, or per-host tangent capture exists. Tracked under
   *Decisions that block work*, item 4.
-- [ ] **Library's bundled form** — a `.krsl` that carries its presets' payloads as records, the
-  way a combo does. The multi-record writer and every member kind already exist. *Done when*
-  `Library::bundle` round-trips with verification, as `Combo::bundle` does.
 - [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
   host test writes a library from looked-up materials and reads it back.
 - [ ] **FX cache, Houdini capture** — implemented through the shared `export_cache` (it needs only
