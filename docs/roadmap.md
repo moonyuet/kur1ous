@@ -29,6 +29,30 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
+- [ ] **`bezier` interpolation** is carried in `.krsa` and sampled linearly. *Done when* either the
+  decision is written down as a stated limitation, or per-host tangent capture exists. Tracked under
+  *Decisions that block work*, item 4.
+- [ ] **Library's bundled form** — a `.krsl` that carries its presets' payloads as records, the
+  way a combo does. The multi-record writer and every member kind already exist. *Done when*
+  `Library::bundle` round-trips with verification, as `Combo::bundle` does.
+- [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
+  host test writes a library from looked-up materials and reads it back.
+- [ ] **FX cache, Houdini capture** — implemented through the shared `export_cache` (it needs only
+  `set_frame` and `mesh_geometry`), unverified because this machine has no Houdini license. *Done
+  when* `tests/dcc/cache_capture.py` runs in `hython` and its canonical positions match Maya's.
+- [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
+  behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
+  and a reader without its flag bit refuses.
+- [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
+  *Done when* the member exists and a cache cannot hold one.
+- [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
+  detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
+- [ ] **KTX2 texture payloads** and a texture store: `textures` holds a path or an address today.
+  *Done when* a look's texture resolves from the store by address, not from a host path.
+- [ ] **Maya's overwrite flag** — the one host where `reuse_existing` still means something, because
+  it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
+  look builds beside the artist's shader instead of replacing it.
+
 **Services and tooling**
 
 - [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
