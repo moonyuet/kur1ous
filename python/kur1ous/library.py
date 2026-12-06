@@ -9,7 +9,7 @@ rule, refused on writing rather than discovered on reading.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import _ensure_native
 from ._member import MemberFile
@@ -94,3 +94,37 @@ class Library(MemberFile):
             name=data["name"],
             presets=[Preset.from_dict(raw) for raw in data.get("presets", [])],
         )
+
+    def bundle(self, payloads: Dict[str, bytes]) -> bytes:
+        """One container: the manifest record, then each distinct payload once, in preset order.
+
+        ``payloads`` maps a hex address to its bytes. The core checks each payload against the address
+        its preset declares and refuses a missing, mismatched or foreign payload.
+        """
+        native = _ensure_native()
+        return bytes(
+            native.bundle_library(
+                self.encode(),
+                [(bytes.fromhex(address), bytes(data)) for address, data in payloads.items()],
+            )
+        )
+
+    @classmethod
+    def unpack(cls, data: bytes) -> Tuple["Library", Dict[str, bytes]]:
+        """Read a bundle back as ``(library, {hex address: payload})``, verified against the presets."""
+        native = _ensure_native()
+        manifest, payloads = native.unpack_library(bytes(data))
+        return cls.decode(bytes(manifest)), {
+            bytes(address).hex(): bytes(payload) for address, payload in payloads
+        }
+
+    def save_bundle(self, path: str, payloads: Dict[str, bytes]) -> None:
+        """Write a bundled library: the manifest and its payloads in one file."""
+        with open(path, "wb") as handle:
+            handle.write(self.bundle(payloads))
+
+    @classmethod
+    def load_bundle(cls, path: str) -> Tuple["Library", Dict[str, bytes]]:
+        """Read a bundled library written by :meth:`save_bundle`."""
+        with open(path, "rb") as handle:
+            return cls.unpack(handle.read())

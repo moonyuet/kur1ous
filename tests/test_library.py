@@ -5,6 +5,7 @@ Run: python tests/test_library.py
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -120,6 +121,49 @@ def test_a_library_file_can_be_written_and_read_back():
     assert Library.load(path) == library
 
 
+
+def test_a_bundle_carries_each_preset_payload_once():
+    look, light, material = b"look payload", b"light payload", b"material payload"
+    addresses = {name: hashlib.sha256(data).digest() for name, data in (("look", look), ("light", light), ("material", material))}
+    library = Library(
+        name="bundle",
+        presets=[
+            Preset("day", ".krsz", addresses["look"]),
+            Preset("soft", ".krsx", addresses["light"]),
+            Preset("skin", ".krsmt", addresses["material"]),
+            Preset("day_again", ".krsz", addresses["look"]),
+        ],
+    )
+    bundled = library.bundle({address.hex(): data for address, data in zip(addresses.values(), (look, light, material))})
+    read, payloads = Library.unpack(bundled)
+    assert read == library, "the manifest survived"
+    assert payloads == {address.hex(): data for address, data in zip(addresses.values(), (look, light, material))}
+
+
+def test_a_bundle_refuses_a_missing_or_tampered_payload():
+    look = b"look payload"
+    address = hashlib.sha256(look).digest()
+    library = Library(name="bundle", presets=[Preset("day", ".krsz", address)])
+    for payloads in ({}, {address.hex(): b"wrong"}):
+        try:
+            library.bundle(payloads)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a bundle with " + repr(payloads) + " should be refused")
+
+
+def test_a_bundle_can_be_written_and_read_back():
+    look = b"look payload"
+    address = hashlib.sha256(look).digest()
+    library = Library(name="bundle", presets=[Preset("day", ".krsz", address)])
+    directory = tempfile.mkdtemp(prefix="kur1ous_library_bundle_")
+    path = os.path.join(directory, "hero_library.krsl")
+    library.save_bundle(path, {address.hex(): look})
+    read, payloads = Library.load_bundle(path)
+    assert read == library and payloads == {address.hex(): look}
+
+
 if __name__ == "__main__":
     test_a_library_round_trips()
     test_presets_keep_their_order_and_their_lookups()
@@ -129,4 +173,7 @@ if __name__ == "__main__":
     test_an_unknown_kind_is_refused()
     test_a_placeholder_address_is_refused()
     test_a_library_file_can_be_written_and_read_back()
+    test_a_bundle_carries_each_preset_payload_once()
+    test_a_bundle_refuses_a_missing_or_tampered_payload()
+    test_a_bundle_can_be_written_and_read_back()
     print("library tests: ok")

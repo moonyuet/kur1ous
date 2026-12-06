@@ -499,6 +499,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;
     m.add_function(wrap_pyfunction!(bundle_cache, m)?)?;
+    m.add_function(wrap_pyfunction!(bundle_library, m)?)?;
+    m.add_function(wrap_pyfunction!(unpack_library, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_cache, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
@@ -540,6 +542,44 @@ fn unpack_cache(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
     let (cache, payloads) =
         Cache::unpack(data).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let manifest = cache
+        .encode()
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok((
+        manifest,
+        payloads
+            .into_iter()
+            .map(|(address, bytes)| (address.to_vec(), bytes))
+            .collect(),
+    ))
+}
+
+
+/// One container: the library manifest, then each distinct payload once, in preset order.
+#[pyfunction]
+fn bundle_library(manifest: &[u8], payloads: Vec<(Vec<u8>, Vec<u8>)>) -> PyResult<Vec<u8>> {
+    let library = Library::decode(manifest).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let mut owned: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    for (address, bytes) in payloads {
+        let address: [u8; 32] = address
+            .try_into()
+            .map_err(|_| PyValueError::new_err("an address is 32 bytes"))?;
+        owned.push((address, bytes));
+    }
+    let borrowed: Vec<([u8; 32], &[u8])> = owned
+        .iter()
+        .map(|(address, bytes)| (*address, bytes.as_slice()))
+        .collect();
+    library
+        .bundle(&borrowed)
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+/// Read a library bundle back as `(manifest, [(address, payload)])`.
+#[pyfunction]
+fn unpack_library(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
+    let (library, payloads) =
+        Library::unpack(data).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let manifest = library
         .encode()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok((

@@ -322,3 +322,238 @@ mod tests {
         assert!(error.to_string().contains("krsl"), "{error}");
     }
 }
+
+
+// -- The bundled form -------------------------------------------------------
+//
+// A library is normally a table of contents: presets naming payloads that live in a store. Bundling
+// puts those payloads in the same container, one record per distinct address in first-appearance
+// order, each under the kind its preset declares. The manifest's addresses still do the naming, so
+// `unpack` proves the bundle carries exactly what the presets reference.
+
+use kur1ous_index::{build_container_multi, Index, RecordSpec};
+
+/// Why a library could not be bundled or unbundled.
+#[derive(Debug)]
+pub enum BundleError {
+    /// The manifest could not be encoded.
+    Encode(EncodeError),
+    /// The manifest could not be decoded.
+    Member(MemberError),
+    /// The first record is not a library manifest.
+    NotALibrary,
+    /// A record's kind is not the kind of the preset that names it.
+    RecordOrder,
+    /// A preset names a payload the bundle does not carry.
+    MissingPayload([u8; 32]),
+    /// The bundle carries a payload no preset names.
+    UnreferencedPayload([u8; 32]),
+    /// A payload's bytes do not hash to the address the preset names.
+    AddressMismatch { expected: [u8; 32], found: [u8; 32] },
+}
+
+impl std::fmt::Display for BundleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BundleError::Encode(error) => write!(formatter, "{error}"),
+            BundleError::Member(error) => write!(formatter, "{error}"),
+            BundleError::NotALibrary => write!(formatter, "the first record is not a library manifest"),
+            BundleError::RecordOrder => {
+                write!(formatter, "a record's kind is not the kind its preset declares")
+            }
+            BundleError::MissingPayload(address) => write!(formatter, "no payload for {}", hex(address)),
+            BundleError::UnreferencedPayload(address) => {
+                write!(formatter, "payload {} is named by no preset", hex(address))
+            }
+            BundleError::AddressMismatch { expected, found } => write!(
+                formatter,
+                "payload hashes to {} but the preset names {}",
+                hex(found),
+                hex(expected)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+impl From<EncodeError> for BundleError {
+    fn from(error: EncodeError) -> Self {
+        BundleError::Encode(error)
+    }
+}
+
+impl From<MemberError> for BundleError {
+    fn from(error: MemberError) -> Self {
+        BundleError::Member(error)
+    }
+}
+
+fn hex(address: &[u8; 32]) -> String {
+    address.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The record kind a preset's extension declares.
+fn kind_of(extension: &str) -> Option<RecordKind> {
+    match extension {
+        ".krsz" => Some(RecordKind::Look),
+        ".krsx" => Some(RecordKind::Light),
+        ".krsmt" => Some(RecordKind::Material),
+        _ => None,
+    }
+}
+
+impl Library {
+    /// The distinct preset addresses, in first-appearance order, with the kind each declares.
+    pub fn unique_presets(&self) -> Vec<([u8; 32], RecordKind)> {
+        let mut seen: Vec<([u8; 32], RecordKind)> = Vec::new();
+        for preset in &self.presets {
+            let Some(kind) = kind_of(&preset.kind) else {
+                continue;
+            };
+            if !seen.iter().any(|(address, _)| *address == preset.address) {
+                seen.push((preset.address, kind));
+            }
+        }
+        seen
+    }
+
+    /// One container: the manifest record, then each distinct payload once, in preset order.
+    pub fn bundle(&self, payloads: &[([u8; 32], &[u8])]) -> Result<Vec<u8>, BundleError> {
+        let manifest = self.encode()?;
+        let mut records = vec![RecordSpec::new(RecordKind::Library, VERSION, &manifest)];
+        let mut carried: Vec<(RecordKind, Vec<u8>)> = Vec::new();
+        for (address, kind) in self.unique_presets() {
+            let bytes = payloads
+                .iter()
+                .find(|(candidate, _)| *candidate == address)
+                .map(|(_, bytes)| *bytes)
+                .ok_or(BundleError::MissingPayload(address))?;
+            let found = kur1ous_hash::sha256(bytes);
+            if found != address {
+                return Err(BundleError::AddressMismatch { expected: address, found });
+            }
+            carried.push((kind, bytes.to_vec()));
+        }
+        for (kind, bytes) in &carried {
+            records.push(RecordSpec::new(*kind, VERSION, bytes));
+        }
+        Ok(build_container_multi(&records))
+    }
+
+    /// Read a bundle back: the manifest and its payloads, in the order the presets first named them.
+    pub fn unpack(bytes: &[u8]) -> Result<(Library, Vec<([u8; 32], Vec<u8>)>), BundleError> {
+        let index = Index::from_bytes(bytes);
+        let records = index.records().ok_or(BundleError::NotALibrary)?;
+        let first = records.first().ok_or(BundleError::NotALibrary)?;
+        if first.kind() != RecordKind::Library {
+            return Err(BundleError::NotALibrary);
+        }
+        let manifest = index.payload(first).ok_or(BundleError::NotALibrary)?;
+        let library = Library::decode(manifest)?;
+
+        let expected = library.unique_presets();
+        if records.len() - 1 != expected.len() {
+            return Err(BundleError::RecordOrder);
+        }
+        let mut payloads: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+        for ((address, kind), record) in expected.iter().zip(&records[1..]) {
+            if record.kind() != *kind {
+                return Err(BundleError::RecordOrder);
+            }
+            let payload = index.payload(record).ok_or(BundleError::RecordOrder)?;
+            let found = kur1ous_hash::sha256(payload);
+            if found != *address {
+                return Err(BundleError::AddressMismatch { expected: *address, found });
+            }
+            payloads.push((*address, payload.to_vec()));
+        }
+        Ok((library, payloads))
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+    use kur1ous_index::record_kinds;
+
+    fn address(byte: u8) -> [u8; 32] {
+        [byte; 32]
+    }
+
+    fn library(look: [u8; 32], light: [u8; 32], material: [u8; 32]) -> Library {
+        Library::new(
+            "bundle",
+            vec![
+                Preset::new("day", ".krsz", look),
+                Preset::new("soft", ".krsx", light),
+                Preset::new("skin", ".krsmt", material),
+                Preset::new("day_again", ".krsz", look),
+            ],
+        )
+    }
+
+    fn payloads() -> ((Vec<u8>, Vec<u8>, Vec<u8>), ([u8; 32], [u8; 32], [u8; 32])) {
+        let (look, light, material) = (b"look payload".to_vec(), b"light payload".to_vec(), b"material payload".to_vec());
+        let addresses = (
+            kur1ous_hash::sha256(&look),
+            kur1ous_hash::sha256(&light),
+            kur1ous_hash::sha256(&material),
+        );
+        ((look, light, material), addresses)
+    }
+
+    #[test]
+    fn a_bundle_round_trips_and_carries_each_payload_once() {
+        let ((look, light, material), (look_address, light_address, material_address)) = payloads();
+        let library = library(look_address, light_address, material_address);
+        let bundled = library
+            .bundle(&[(look_address, &look), (light_address, &light), (material_address, &material)])
+            .expect("bundles");
+        assert_eq!(
+            record_kinds(&bundled).expect("kinds"),
+            vec![RecordKind::Library, RecordKind::Look, RecordKind::Light, RecordKind::Material]
+        );
+        let (read, payloads) = Library::unpack(&bundled).expect("unpacks");
+        assert_eq!(read, library);
+        assert_eq!(
+            payloads,
+            vec![
+                (look_address, look),
+                (light_address, light),
+                (material_address, material)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_or_mismatched_payload_is_refused() {
+        let ((look, light, _material), (look_address, light_address, material_address)) = payloads();
+        let library = library(look_address, light_address, material_address);
+        assert!(matches!(
+            library.bundle(&[(look_address, &look), (light_address, &light)]).unwrap_err(),
+            BundleError::MissingPayload(address) if address == material_address
+        ));
+        assert!(matches!(
+            library
+                .bundle(&[(look_address, b"wrong"), (light_address, &light), (material_address, b"m")])
+                .unwrap_err(),
+            BundleError::AddressMismatch { expected, .. } if expected == look_address
+        ));
+    }
+
+    #[test]
+    fn unpack_refuses_the_wrong_kind_and_a_foreign_record() {
+        let ((look, _light, _material), (look_address, light_address, material_address)) = payloads();
+        let library = library(look_address, light_address, material_address);
+        let wrong_kind = build_container_multi(&[
+            RecordSpec::new(RecordKind::Library, VERSION, &library.encode().expect("manifest")),
+            RecordSpec::new(RecordKind::Light, VERSION, &look),
+            RecordSpec::new(RecordKind::Light, VERSION, b"l"),
+            RecordSpec::new(RecordKind::Material, VERSION, b"m"),
+        ]);
+        assert!(matches!(Library::unpack(&wrong_kind).unwrap_err(), BundleError::RecordOrder));
+        let not_a_library = build_container_multi(&[RecordSpec::new(RecordKind::Cache, VERSION, b"{}")]);
+        assert!(matches!(Library::unpack(&not_a_library).unwrap_err(), BundleError::NotALibrary));
+    }
+}

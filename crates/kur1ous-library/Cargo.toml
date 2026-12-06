@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 kur1ous-index = { workspace = true }
 serde = { workspace = true }
+kur1ous-hash = { workspace = true }
 
 [dev-dependencies]
 kur1ous-hash = { workspace = true }
