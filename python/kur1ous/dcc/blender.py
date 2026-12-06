@@ -1090,3 +1090,8 @@ def export_cache(
 ):
     """Capture geometry over time as a `.krsf` cache - see `DccPlugin.export_cache`."""
     return _PLUGIN.export_cache(path, name, selection, start, end, rate, animate, encoding)
+def export_library(path, name=None, selection=None):
+    """Write a `.krsl` palette from this scene's materials; see `DccPlugin.export_library`."""
+    return _PLUGIN.export_library(path, name, selection)
+
+

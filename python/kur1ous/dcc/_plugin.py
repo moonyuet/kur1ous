@@ -709,6 +709,30 @@ class DccPlugin(ABC):
             caches.append(cache)
         return caches
 
+    def export_library(self, path, name=None, selection=None):
+        """Write a `.krsl` palette from the materials this scene already resolved.
+
+        Each material becomes a preset named after its **slot**, kind `.krsmt`, addressed by the
+        payload the store writes - so the palette is derived from the scene rather than hand-written,
+        and every address in it is one the store can resolve. The payloads live in
+        `<palette stem>_materials/`, the same convention `export_look` uses, and `Library.bundle`
+        can package them if a single file is wanted.
+        """
+        from kur1ous.library import Library, Preset
+        from kur1ous.store import MaterialStore
+
+        stem = os.path.splitext(os.path.basename(path))[0]
+        directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
+        store = MaterialStore(directory)
+        presets = []
+        for slot, material in self.read_materials(selection):
+            address = store.add(material)
+            raw = bytes.fromhex(address) if isinstance(address, str) else address
+            presets.append(Preset(slot, ".krsmt", raw))
+        library = Library(name or stem, presets)
+        library.save(path)
+        return library
+
     def export_look(self, path, selection=None, name=None, texture_directory=None):
         """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
 
