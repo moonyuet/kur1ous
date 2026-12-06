@@ -95,10 +95,11 @@ HIP_HEIGHT = 0.95
 def canonical(host: str, point, scale: float = 1.0):
     """A host's world point in canonical space: Y-up, right-handed, metres."""
     x, y, z = (float(value) / scale for value in point)
-    if host == "max":
-        # Z-up to Y-up, the standard rotation about X: canonical Y is Max Z and canonical Z is
-        # negative Max Y. The other sign - canonical Z positive Max Y - left posed corners differing
-        # from Maya's by the sign of one axis, which is what blender-versus-max was measuring.
+    if host in ("max", "blender"):
+        # Z-up to Y-up, the standard rotation about X: canonical Y is the host's Z and canonical Z is
+        # negative its Y. Max needed this; Blender is Z-up too, and leaving only Max here meant
+        # Blender's posed corners were compared in its own frame against everyone else's - which is
+        # exactly the 2.30 m difference the cross-host compare was reporting.
         return (x, z, -y)
     return (x, y, z)
 
