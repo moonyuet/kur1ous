@@ -83,6 +83,27 @@ def host():
         return "blender", module, scene
     except ImportError:
         pass
+    try:
+        import hou
+
+        from kur1ous.dcc import houdini as module
+
+        def scene():
+            # A geo node holding one box: the SOP carries the polygons, the geo carries the
+            # transform the cache bakes. Destroying the geo's default children leaves the box as the
+            # only geometry under /obj, so iter_meshes yields exactly one mesh.
+            obj = hou.node("/obj")
+            geo = obj.createNode("geo", "cache_geo")
+            for child in geo.children():
+                child.destroy()
+            box = geo.createNode("box", "cache_box")
+            box.parmTuple("size").set((1.0, 1.0, 1.0))
+            # The export flow walks the selection itself, so it wants the node, not descriptors.
+            return [geo]
+
+        return "houdini", module, scene
+    except ImportError:
+        pass
     return None, None, None
 
 
