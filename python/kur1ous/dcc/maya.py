@@ -31,7 +31,7 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
-from kur1ous.dcc._look import COLOR_CHANNELS, DEFAULT_POLICY, LookApplication, as_rgb, as_scalar, cannot_apply, resolve_material
+from kur1ous.dcc._look import COLOR_CHANNELS, DEFAULT_POLICY, LookApplication, as_rgb, as_scalar
 from kur1ous.look import Look
 from kur1ous.model import Model
 

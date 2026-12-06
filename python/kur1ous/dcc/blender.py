@@ -26,9 +26,6 @@ from kur1ous.dcc._look import (  # noqa: E402
     LookApplication,
     as_rgb,
     as_scalar,
-    cannot_apply,
-    look_report,
-    resolve_material,
 )
 from kur1ous.look import Look  # noqa: E402
 from kur1ous.model import Model  # noqa: E402

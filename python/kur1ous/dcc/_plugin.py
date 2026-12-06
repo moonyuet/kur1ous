@@ -256,7 +256,7 @@ class DccPlugin(ABC):
 
     def plan_look(self, look, policy=None, selection=None):
         """Report what applying ``look`` to this host's scene would assign."""
-        from kur1ous.dcc._look import DEFAULT_POLICY, look_report
+        from kur1ous.dcc._look import look_report
 
         return look_report(
             look, self.iter_targets(selection), DEFAULT_POLICY if policy is None else policy

@@ -33,9 +33,6 @@ from kur1ous.dcc._look import (
     LookApplication,
     as_rgb,
     as_scalar,
-    cannot_apply,
-    look_report,
-    resolve_material,
 )
 from kur1ous.look import Look
 from kur1ous.model import Model
