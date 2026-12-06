@@ -901,65 +901,19 @@ def import_look(
     shader=None,
     reuse_existing: bool = True,
 ) -> LookApplication:
-    """Apply ``look`` to the selected geometry using ``resolver``.
-
-    Every planned slot gets a material in ``/mat`` named after it, and the assignment is
-    written with a Material SOP — Houdini's documented way to put several materials on one
-    piece of geometry.
-
-    ``shader`` selects the material type: ``"principled"`` (the default,
-    ``principledshader::2.0``) or ``"materialx"`` (``mtlxstandard_surface``, for Karma and
-    Solaris), or a :class:`ShaderProfile` directly. ``reuse_existing=False`` creates fresh
-    materials (``skin_2``) instead of overwriting whatever already answers to the slot's
-    name, which is what the default does to stay round-trip name-stable.
-    """
-    if resolver is None:
-        raise cannot_apply("Houdini")
-    hou = _require_hou()
-    default_profile = shader_profile(shader)
-
-    entries = []
-    for sop, obj, geo in _collect_geometries(hou, node):
-        names, slots = _material_slot_map(_material_paths(hou, geo, obj))
-        entries.append((sop, names, slots))
-
-    report = look_report(look, [(sop.name(), names) for sop, names, _ in entries], policy)
-    by_name = {sop.name(): (sop, names, slots) for sop, names, slots in entries}
-
-    applied = []
-    skipped = []
-    notes = []
-    for target in report.targets:
-        entry = by_name.get(target.model)
-        if entry is None:
-            continue
-        sop, names, slots = entry
-        for assignment in target.slots:
-            definition = resolve_material(resolver, assignment.material, assignment.slot)
-            if definition is None:
-                skipped.append(
-                    (target.model, assignment.slot, f"no material for {assignment.material}")
-                )
-                continue
-            chosen, hint_note = profile_for_material(definition, shader)
-            _node, channel_notes = _apply_material_def(
-                hou, assignment.slot, definition, chosen, reuse_existing
-            )
-            applied.append((target.model, assignment.slot, assignment.material))
-            notes.extend((target.model, assignment.slot, note) for note in channel_notes)
-            if hint_note:
-                notes.append((target.model, assignment.slot, hint_note))
-        # Point the geometry at the materials by name, keeping the scene's own slot
-        # order so the per-polygon indices still line up.
-        _assign_materials(hou, sop, names, slots, default_profile, reuse_existing)
-
-    result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
-    if strict and not result.complete:
-        raise ValueError(
-            "Houdini: look could not be fully applied:\n  "
-            + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
-        )
-    return result
+    """Apply ``look`` to ``node`` (or the selection); the orchestration is in :meth:`DccPlugin.import_look`."""
+    # Refuse an unknown profile by name before anything is built: the base orchestrates, but only
+    # this host knows which material families it can express.
+    shader_profile(shader)
+    return _PLUGIN.import_look(
+        look,
+        resolver,
+        selection=node,
+        policy=policy,
+        strict=strict,
+        shader=shader,
+        reuse_existing=reuse_existing,
+    )
 
 
 @register_plugin
@@ -1062,6 +1016,31 @@ class HoudiniPlugin(DccPlugin):
                 )
             )
         return captured
+
+
+    def look_material(self, slot, definition, **options):
+        """Build a material in /mat, choosing a profile that can express the definition."""
+        hou = _require_hou()
+        chosen, hint_note = profile_for_material(definition, options.get("shader"))
+        node, notes = _apply_material_def(
+            hou, slot, definition, chosen, options.get("reuse_existing", True)
+        )
+        return node, list(notes) + ([hint_note] if hint_note else [])
+
+    def assign_look_materials(self, model, mesh, materials, **options):
+        """Point the geometry at the materials by name, once, keeping the scene's slot order."""
+        hou = _require_hou()
+        sop, obj, geo = mesh
+        names, slots = _material_slot_map(_material_paths(hou, geo, obj))
+        _assign_materials(
+            hou,
+            sop,
+            names,
+            slots,
+            shader_profile(options.get("shader")),
+            options.get("reuse_existing", True),
+        )
+        return []
 
     def material_slots(self, mesh):
         return _material_slot_map(_material_paths(_require_hou(), mesh[2], mesh[1]))

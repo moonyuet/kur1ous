@@ -645,52 +645,10 @@ def import_look(
     strict: bool = False,
     reuse_existing: bool = True,
 ) -> LookApplication:
-    """Apply ``look`` to the selected meshes using ``resolver``.
-
-    ``resolver`` maps a binding's hex material address to a
-    ``kur1ous.dcc._look.MaterialDef`` (a mapping or a callable). Passing none raises
-    the format-gap error, because a binding holds only content addresses.
-
-    Each planned slot gets a shader built from its definition and connected to the
-    slot's shading engine, replacing the placeholder material. ``strict`` raises when
-    any planned slot could not be built. Note that a ``.krsm`` records slot names
-    without a face-to-slot mapping, so only the slots actually assigned to a mesh
-    (its first) show the material across the geometry.
-    """
-    if resolver is None:
-        raise cannot_apply("Maya")
-    cmds = _require_cmds()
-
-    report = plan_look(look, policy)
-    applied = []
-    skipped = []
-    notes = []
-    # Creating nodes moves Maya's selection, so put it back: the caller selected the
-    # meshes they wanted looked, not the file nodes this builds.
-    previous = cmds.ls(selection=True, long=True) or []
-    try:
-        for target in report.targets:
-            for entry in target.slots:
-                definition = resolve_material(resolver, entry.material, entry.slot)
-                if definition is None:
-                    skipped.append((target.model, entry.slot, f"no material for {entry.material}"))
-                    continue
-                shader, channel_notes = _apply_material_def(cmds, entry.slot, definition, reuse_existing)
-                applied.append((target.model, entry.slot, entry.material))
-                notes.extend((target.model, entry.slot, note) for note in channel_notes)
-                del shader
-    finally:
-        remaining = [node for node in previous if cmds.objExists(node)]
-        if remaining:
-            cmds.select(remaining, replace=True)
-
-    result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
-    if strict and not result.complete:
-        raise ValueError(
-            "Maya: look could not be fully applied:\n  "
-            + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
-        )
-    return result
+    """Apply ``look`` to the selected meshes; the orchestration is in :meth:`DccPlugin.import_look`."""
+    return _PLUGIN.import_look(
+        look, resolver, policy=policy, strict=strict, reuse_existing=reuse_existing
+    )
 
 
 @register_plugin
@@ -737,6 +695,30 @@ class MayaPlugin(DccPlugin):
             return None
         above = cmds.listRelatives(transform, parent=True)
         return _layout_name(above[0]) if above else None
+
+
+    def look_scope(self, selection=None):
+        """Restore the caller's selection: building shaders moves it."""
+        from contextlib import contextmanager
+
+        cmds = _require_cmds()
+
+        @contextmanager
+        def scope():
+            previous = cmds.ls(selection=True, long=True) or []
+            try:
+                yield
+            finally:
+                remaining = [node for node in previous if cmds.objExists(node)]
+                if remaining:
+                    cmds.select(remaining, replace=True)
+
+        return scope()
+
+    def look_material(self, slot, definition, **options):
+        """Build a shader and connect it to the slot's shading engine."""
+        cmds = _require_cmds()
+        return _apply_material_def(cmds, slot, definition, options.get("reuse_existing", True))
 
     def material_slots(self, mesh):
         return _mesh_material_map(_require_cmds(), _require_api(), mesh[2])

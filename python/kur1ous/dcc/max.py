@@ -678,56 +678,8 @@ def import_look(
     policy: MatchPolicy = DEFAULT_POLICY,
     strict: bool = False,
 ) -> LookApplication:
-    """Apply ``look`` to the selected geometry using ``resolver``.
-
-    ``resolver`` maps a binding's hex material address to a
-    ``kur1ous.dcc._look.MaterialDef`` (a mapping or a callable) and comes second so
-    that ``import_look(look, {hex: material_def})`` reads naturally. Passing none
-    raises the format-gap error, because a binding holds only content addresses.
-    ``node`` follows :func:`export_model`. ``strict`` raises when a planned slot could
-    not be built.
-    """
-    if resolver is None:
-        raise cannot_apply("3ds Max")
-    try:
-        from pymxs import runtime as rt  # type: ignore
-    except ImportError as exc:  # pragma: no cover - only inside 3ds Max
-        raise RuntimeError("pymxs is only available inside 3ds Max") from exc
-
-    objects = _collect_geometry_nodes(rt, node)
-    targets = [(str(obj.name), _material_slots(rt, obj)) for obj in objects]
-    report = look_report(look, targets, policy)
-    by_name = {str(obj.name): obj for obj in objects}
-
-    applied = []
-    skipped = []
-    notes = []
-    for target in report.targets:
-        obj = by_name.get(target.model)
-        for entry in target.slots:
-            definition = resolve_material(resolver, entry.material, entry.slot)
-            if definition is None:
-                skipped.append((target.model, entry.slot, f"no material for {entry.material}"))
-                continue
-            material, channel_notes = _apply_material_def(rt, entry.slot, definition)
-            if material is None:
-                skipped.append(
-                    (target.model, entry.slot, "; ".join(channel_notes) or "no material built")
-                )
-                continue
-            if obj is not None:
-                _assign_material_to_slot(rt, obj, entry.slot, material)
-                rt.update(obj)
-            applied.append((target.model, entry.slot, entry.material))
-            notes.extend((target.model, entry.slot, note) for note in channel_notes)
-
-    result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
-    if strict and not result.complete:
-        raise ValueError(
-            "3ds Max: look could not be fully applied:\n  "
-            + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
-        )
-    return result
+    """Apply ``look`` to ``node`` (or the selection); the orchestration is in :meth:`DccPlugin.import_look`."""
+    return _PLUGIN.import_look(look, resolver, selection=node, policy=policy, strict=strict)
 
 
 def _transpose(matrix):
@@ -809,6 +761,20 @@ class MaxPlugin(DccPlugin):
     def parent_name(self, mesh):
         parent = mesh.parent
         return _node_name(parent) if parent is not None else None
+
+
+    def look_material(self, slot, definition, **options):
+        """Build a 3ds Max material from one definition."""
+        rt = _require_pymxs()
+        return _apply_material_def(rt, slot, definition)
+
+    def assign_look_materials(self, model, mesh, materials, **options):
+        """Replace each named sub-material, then refresh the object."""
+        rt = _require_pymxs()
+        for slot, material in materials.items():
+            _assign_material_to_slot(rt, mesh, slot, material)
+        rt.update(mesh)
+        return []
 
     def material_slots(self, mesh):
         # Face slots need the snapshot, so they come from mesh_geometry instead.

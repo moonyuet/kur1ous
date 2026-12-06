@@ -393,49 +393,8 @@ def import_look(
     policy: MatchPolicy = DEFAULT_POLICY,
     strict: bool = False,
 ) -> LookApplication:
-    """Apply ``look`` to the selected meshes using ``resolver``.
-
-    ``resolver`` maps a binding's hex material address to a
-    ``kur1ous.dcc._look.MaterialDef`` (a mapping or a callable), and comes second so
-    that ``import_look(look, {hex: material_def})`` reads naturally. Passing none
-    raises the format-gap error, because a binding holds only content addresses.
-    ``obj`` follows :func:`export_model`. ``strict`` raises when a planned slot could
-    not be built.
-    """
-    if resolver is None:
-        raise cannot_apply("Blender")
-    bpy = _require_bpy()
-
-    meshes = _gather_meshes(bpy, obj)
-    targets = [(mesh_obj.name, [slot.name or "" for slot in mesh_obj.material_slots]) for mesh_obj in meshes]
-    report = look_report(look, targets, policy)
-    objects = {mesh_obj.name: mesh_obj for mesh_obj in meshes}
-
-    applied = []
-    skipped = []
-    notes = []
-    for target in report.targets:
-        mesh_obj = objects.get(target.model)
-        for entry in target.slots:
-            definition = resolve_material(resolver, entry.material, entry.slot)
-            if definition is None:
-                skipped.append((target.model, entry.slot, f"no material for {entry.material}"))
-                continue
-            material, channel_notes = _apply_material_def(bpy, entry.slot, definition)
-            if mesh_obj is not None:
-                for material_slot in mesh_obj.material_slots:
-                    if (material_slot.name or "") == entry.slot:
-                        material_slot.material = material
-            applied.append((target.model, entry.slot, entry.material))
-            notes.extend((target.model, entry.slot, note) for note in channel_notes)
-
-    result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
-    if strict and not result.complete:
-        raise ValueError(
-            "Blender: look could not be fully applied:\n  "
-            + "\n  ".join(f"{target} {slot}: {reason}" for target, slot, reason in skipped)
-        )
-    return result
+    """Apply ``look`` to ``obj`` (or the selection); the orchestration is in :meth:`DccPlugin.import_look`."""
+    return _PLUGIN.import_look(look, resolver, selection=obj, policy=policy, strict=strict)
 
 
 def register():
@@ -611,6 +570,20 @@ class BlenderPlugin(DccPlugin):
 
     def parent_name(self, mesh):
         return mesh.parent.name if mesh.parent else None
+
+
+    def look_material(self, slot, definition, **options):
+        """Build a Blender material from one definition."""
+        bpy = _require_bpy()
+        return _apply_material_def(bpy, slot, definition)
+
+    def assign_look_materials(self, model, mesh, materials, **options):
+        """Set each built material on the slot of the same name."""
+        for slot, material in materials.items():
+            for material_slot in mesh.material_slots:
+                if (material_slot.name or "") == slot:
+                    material_slot.material = material
+        return []
 
     def material_slots(self, mesh):
         # Blender's per-polygon material index already indexes the recorded slots.

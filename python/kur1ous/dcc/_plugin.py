@@ -35,6 +35,7 @@ from kur1ous.dcc._layout import (
     resolve_layout_models,
     scene_matrix_to_canonical,
 )
+from kur1ous.dcc._look import DEFAULT_POLICY, LookApplication, cannot_apply, resolve_material
 from kur1ous.layout import IDENTITY, Layout
 from kur1ous.model import Model
 
@@ -260,6 +261,99 @@ class DccPlugin(ABC):
         return look_report(
             look, self.iter_targets(selection), DEFAULT_POLICY if policy is None else policy
         )
+
+    def look_scope(self, selection=None):
+        """Context manager around applying a look.
+
+        Hosts whose material builder moves the selection (Maya) restore the caller's here; the
+        default does nothing.
+        """
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+    def look_material(self, slot, definition, **options):
+        """Build one slot's material and return ``(material, notes)``.
+
+        The material is the host object the assignment step expects; ``None`` means "could not be
+        built", and the notes say why. Options such as Houdini's ``shader`` pass through.
+        """
+        raise NotImplementedError(
+            f"look application is not implemented for {getattr(self, 'name', type(self).__name__)}"
+        )
+
+    def assign_look_materials(self, model, mesh, materials, **options):
+        """Attach built materials to one target; returns notes as ``[(slot, note)]``.
+
+        The default does nothing, for hosts whose material builder already attached it (Maya
+        connects a shader to its slot's shading engine as it builds one).
+        """
+        return []
+
+    def import_look(self, look, resolver=None, selection=None, policy=None, strict=False, **options):
+        """Apply ``look`` to the planned targets through this host's two primitives.
+
+        The plan comes from :meth:`plan_look`, so what is applied is exactly what planning
+        reported. ``resolver`` maps a binding's hex material address to a
+        :class:`~kur1ous.dcc._look.MaterialDef`; without one nothing can be built, because a
+        binding holds only content addresses. ``strict`` raises when any planned slot was not
+        built.
+        """
+        if resolver is None:
+            raise cannot_apply(getattr(self, "name", type(self).__name__))
+
+        report = self.plan_look(look, policy, selection)
+        handles = {}
+        for mesh in self.iter_meshes(selection):
+            # A plan names a target the way iter_targets names it; hosts differ on whether that is
+            # the mesh or its container, so both names are mapped rather than guessed.
+            handles.setdefault(self.mesh_name(mesh), mesh)
+            handles.setdefault(self.node_name(mesh), mesh)
+        applied: List[tuple] = []
+        skipped: List[tuple] = []
+        notes: List[tuple] = []
+        with self.look_scope(selection):
+            for planned in report.targets:
+                mesh = handles.get(planned.model)
+                materials = {}
+                for entry in planned.slots:
+                    definition = resolve_material(resolver, entry.material, entry.slot)
+                    if definition is None:
+                        skipped.append(
+                            (planned.model, entry.slot, f"no material for {entry.material}")
+                        )
+                        continue
+                    material, channel_notes = self.look_material(entry.slot, definition, **options)
+                    if material is None:
+                        skipped.append(
+                            (
+                                planned.model,
+                                entry.slot,
+                                "; ".join(channel_notes) or "no material built",
+                            )
+                        )
+                        continue
+                    materials[entry.slot] = material
+                    applied.append((planned.model, entry.slot, entry.material))
+                    notes.extend(
+                        (planned.model, entry.slot, note) for note in channel_notes
+                    )
+                if mesh is not None and materials:
+                    notes.extend(
+                        (planned.model, slot, note)
+                        for slot, note in self.assign_look_materials(
+                            planned.model, mesh, materials, **options
+                        )
+                    )
+
+        result = LookApplication(report=report, applied=applied, skipped=skipped, notes=notes)
+        if strict and not result.complete:
+            host = getattr(self, "name", type(self).__name__)
+            raise ValueError(
+                f"{host}: look could not be fully applied:\n  "
+                + "\n  ".join(f"{model} {slot}: {reason}" for model, slot, reason in skipped)
+            )
+        return result
 
     def iter_cameras(self, selection=None):
         """Every camera under ``selection`` (or the current selection), in walk order."""

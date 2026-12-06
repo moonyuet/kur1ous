@@ -104,6 +104,12 @@ policy) and `dcc/` for the hosts.
   `import_rig`, `export_rig`, `import_animation`, `export_animation`, `export_combo`, `export_cache`,
   plus `plan_look` and `plan_look_for_layout`.
 
+Material application is a template method too: `import_look` plans with the host's `iter_targets`,
+resolves each binding's address through the caller's resolver, and calls two primitives —
+`look_material` (build one material) and `assign_look_materials` (attach the built ones) — with
+`look_scope` for hosts that move the selection while they build (Maya restores it). The four hosts
+had four copies of that loop; the remaining per-host code is what only that host can answer.
+
 Host-shaped differences are declared, not special-cased inside flows: 3ds Max is Z-up and extracts
 geometry in world space, so it overrides `bake_matrix`; its keying is atomic, so it sets
 `keys_transform` and the flow hands it the matrix instead of posing first; Houdini's animation is a
