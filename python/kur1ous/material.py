@@ -74,4 +74,6 @@ class Material(MemberFile):
         the same address — including when it was built with its dictionaries in a different
         order, which is why the payload uses sorted maps.
         """
+        # `encode()` is the *container* (header, record, payload); `container_hash` is the payload's
+        # SHA-256, which is the address every member and every look binding means.
         return _ensure_native().container_hash(self.encode())

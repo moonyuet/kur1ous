@@ -503,6 +503,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unpack_library, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_cache, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
+    m.add_function(wrap_pyfunction!(container_payload, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
@@ -589,4 +590,22 @@ fn unpack_library(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
             .map(|(address, bytes)| (address.to_vec(), bytes))
             .collect(),
     ))
+}
+
+
+/// The payload bytes inside a single-record member container.
+///
+/// A member's address is the SHA-256 of *this*, while `encode` returns the container around it, so a
+/// caller that needs the payload (bundles hash payloads) must ask for it rather than slice offsets.
+#[pyfunction]
+fn container_payload(data: &[u8]) -> PyResult<Vec<u8>> {
+    let index = kur1ous_index::Index::from_bytes(data);
+    let record = index
+        .records()
+        .and_then(|records| records.first())
+        .ok_or_else(|| PyValueError::new_err("not a member container"))?;
+    Ok(index
+        .payload(record)
+        .ok_or_else(|| PyValueError::new_err("the record has no payload"))?
+        .to_vec())
 }

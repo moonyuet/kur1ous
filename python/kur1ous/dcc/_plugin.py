@@ -725,10 +725,19 @@ class DccPlugin(ABC):
         directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
         store = MaterialStore(directory)
         presets = []
+        used: set = set()
         for slot, material in self.read_materials(selection):
+            # A palette's names must be unique, and a host may report one shader name for several
+            # slots (Maya does when the look created placeholders). Suffix rather than drop: the
+            # preset still describes a material, just one whose name needed disambiguation.
+            name, index = slot, 2
+            while name in used:
+                name = f"{slot}-{index}"
+                index += 1
+            used.add(name)
             address = store.add(material)
             raw = bytes.fromhex(address) if isinstance(address, str) else address
-            presets.append(Preset(slot, ".krsmt", raw))
+            presets.append(Preset(name, ".krsmt", raw))
         library = Library(name or stem, presets)
         library.save(path)
         return library
