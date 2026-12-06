@@ -38,6 +38,24 @@ pub struct Geometry {
     /// hard-codes four would misread the next version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weights: Option<Weights>,
+    /// Named per-vertex attributes, when recorded: velocity (width 3), seeds (width 1), or what a
+    /// later producer adds. The section is **self-describing** (name, width, floats), so a new
+    /// attribute needs no flag bit of its own; bit 3 announces the section, and a reader that
+    /// predates it refuses the file rather than misreading the bytes after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<Vec<Attribute>>,
+}
+
+/// One named per-vertex attribute: `width` floats per vertex, in vertex order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attribute {
+    /// The attribute's name, unique within a geometry. `velocity` and `seed` are what the cache
+    /// flow writes; the format does not close the list.
+    pub name: String,
+    /// Floats per vertex: 3 for velocity, 1 for a seed.
+    pub width: u32,
+    /// `width * vertex_count` floats, in vertex order.
+    pub data: Vec<f32>,
 }
 
 /// Skin weights for one mesh: four influences per vertex, in vertex order.
@@ -90,6 +108,7 @@ impl Geometry {
             corner_uvs: None,
             face_slots: None,
             weights: None,
+            attributes: None,
         }
     }
 
@@ -171,6 +190,38 @@ impl Geometry {
                 }
             }
         }
+        if let Some(attributes) = &self.attributes {
+            let mut seen: Vec<&str> = Vec::new();
+            for attribute in attributes {
+                if attribute.name.trim().is_empty() || seen.contains(&attribute.name.as_str()) {
+                    return Err(EncodeError::AttributeName {
+                        name: attribute.name.clone(),
+                    });
+                }
+                seen.push(attribute.name.as_str());
+                if attribute.width == 0 {
+                    return Err(EncodeError::AttributeWidth {
+                        name: attribute.name.clone(),
+                    });
+                }
+                let expected = self.verts.len() * attribute.width as usize;
+                if attribute.data.len() != expected {
+                    return Err(EncodeError::AttributeCount {
+                        name: attribute.name.clone(),
+                        expected,
+                        found: attribute.data.len(),
+                    });
+                }
+                for (index, value) in attribute.data.iter().enumerate() {
+                    if !value.is_finite() {
+                        return Err(EncodeError::NonFinite {
+                            what: "attribute",
+                            index,
+                        });
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -225,7 +276,8 @@ impl Geometry {
         out.push(
             u8::from(self.corner_uvs.is_some())
                 | (u8::from(self.face_slots.is_some()) << 1)
-                | (u8::from(self.weights.is_some()) << 2),
+                | (u8::from(self.weights.is_some()) << 2)
+                | (u8::from(self.attributes.is_some()) << 3),
         );
         put_str(&mut out, &self.up_axis);
         put_str(&mut out, &self.units);
@@ -275,6 +327,17 @@ impl Geometry {
                 put_f32(&mut out, *weight);
             }
         }
+        if let Some(attributes) = &self.attributes {
+            put_u32(&mut out, attributes.len() as u32);
+            for attribute in attributes {
+                put_str(&mut out, &attribute.name);
+                put_u32(&mut out, attribute.width);
+                for value in &attribute.data {
+                    put_f32(&mut out, *value);
+                }
+            }
+        }
+
         Ok(out)
     }
 
@@ -309,7 +372,7 @@ impl Geometry {
         }
         let flags = *bytes.get(p).ok_or(DecodeError::Truncated)?;
         p += 1;
-        if flags & !0b111 != 0 {
+        if flags & !0b1111 != 0 {
             return Err(DecodeError::BadFlags);
         }
 
@@ -400,6 +463,22 @@ impl Geometry {
         } else {
             None
         };
+          let attributes = if flags & 0b1000 != 0 {
+              let count = read_u32(bytes, &mut p)? as usize;
+              let mut attributes = Vec::with_capacity(count);
+              for _ in 0..count {
+                  let name = read_str(bytes, &mut p)?;
+                  let width = read_u32(bytes, &mut p)?;
+                  let mut data = Vec::with_capacity(vert_count * width as usize);
+                  for _ in 0..vert_count * width as usize {
+                      data.push(read_f32(bytes, &mut p)?);
+                  }
+                  attributes.push(Attribute { name, width, data });
+              }
+              Some(attributes)
+          } else {
+              None
+          };
         Ok(Self {
             up_axis,
             units,
@@ -408,6 +487,7 @@ impl Geometry {
             corner_uvs,
             face_slots,
             weights,
+              attributes,
         })
     }
 }
@@ -433,11 +513,29 @@ pub enum EncodeError {
         joint: u16,
         joints: usize,
     },
+    /// A per-vertex attribute has no name, or repeats one.
+    AttributeName { name: String },
+    /// A per-vertex attribute needs at least one float per vertex.
+    AttributeWidth { name: String },
+    /// An attribute's data does not cover every vertex at its width.
+    AttributeCount {
+        name: String,
+        expected: usize,
+        found: usize,
+    },
 }
 
 impl std::fmt::Display for EncodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::AttributeName { name } => {
+                write!(f, "attribute name {name:?} is empty or repeated")
+            }
+            Self::AttributeWidth { name } => write!(f, "attribute {name:?} has no width"),
+            Self::AttributeCount { name, expected, found } => write!(
+                f,
+                "attribute {name:?} covers {found} values, expected {expected}"
+            ),
             Self::UnknownEncoding(e) => write!(f, "unknown geometry encoding: {e}"),
             Self::NonFinite { what, index } => write!(
                 f,
@@ -816,5 +914,106 @@ mod tests {
 
         g.face_slots = Some(vec![1]);
         assert_eq!(g.clone().normalized().face_slots, Some(vec![1]));
+    }
+}
+
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::*;
+
+    fn geometry(attributes: Option<Vec<Attribute>>) -> Geometry {
+        Geometry {
+            up_axis: "Y".to_string(),
+            units: "m".to_string(),
+            verts: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            polys: vec![vec![0, 1, 0]],
+            corner_uvs: None,
+            face_slots: None,
+            weights: None,
+            attributes,
+        }
+    }
+
+    #[test]
+    fn per_vertex_attributes_round_trip_behind_bit_three() {
+        let attributes = vec![
+            Attribute {
+                name: "velocity".to_string(),
+                width: 3,
+                data: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            },
+            Attribute {
+                name: "seed".to_string(),
+                width: 1,
+                data: vec![0.5, 0.75],
+            },
+        ];
+        let original = geometry(Some(attributes));
+        let bytes = original.encode_binary().expect("encodes");
+        assert_eq!(bytes[5] & 0b1000, 0b1000, "bit 3 announces the section");
+        assert_eq!(Geometry::decode(&bytes).expect("decodes"), original);
+
+        let plain = geometry(None);
+        assert_eq!(plain.encode_binary().expect("encodes")[5] & 0b1000, 0);
+        assert_eq!(
+            Geometry::decode(&plain.encode_binary().expect("encodes")).expect("decodes"),
+            plain
+        );
+    }
+
+    #[test]
+    fn an_attribute_must_cover_every_vertex() {
+        let wrong = geometry(Some(vec![Attribute {
+            name: "velocity".to_string(),
+            width: 3,
+            data: vec![0.0; 5],
+        }]));
+        assert!(matches!(
+            wrong.encode_binary().unwrap_err(),
+            EncodeError::AttributeCount {
+                expected: 6,
+                found: 5,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn attribute_names_must_be_present_and_unique() {
+        for name in ["", "velocity"] {
+            let attributes = vec![
+                Attribute {
+                    name: name.to_string(),
+                    width: 1,
+                    data: vec![0.0, 0.0],
+                },
+                Attribute {
+                    name: "velocity".to_string(),
+                    width: 1,
+                    data: vec![0.0, 0.0],
+                },
+            ];
+            assert!(matches!(
+                geometry(Some(attributes)).encode_binary().unwrap_err(),
+                EncodeError::AttributeName { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_reader_that_does_not_know_the_bit_refuses_the_file() {
+        let mut bytes = geometry(Some(vec![Attribute {
+            name: "velocity".to_string(),
+            width: 3,
+            data: vec![0.0; 6],
+        }]))
+        .encode_binary()
+        .expect("encodes");
+        bytes[5] |= 0b10000;
+        assert!(matches!(
+            Geometry::decode(&bytes),
+            Err(DecodeError::BadFlags)
+        ));
     }
 }

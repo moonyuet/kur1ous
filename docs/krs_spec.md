@@ -131,8 +131,10 @@ whose flags carry a bit it does not know rather than misreading the bytes after 
 | 0 | corner UVs |
 | 1 | per-face material slot indices |
 | 2 | skin weights: joints **by name**, indices, weights, and the influence count |
+| 3 | named per-vertex attributes: a count, then `(name, width, floats)` per attribute |
 
-The weights section is the reason the decoder's mask was widened from `!0b11` to `!0b111`: a reader
+The weights section widened the decoder's mask from `!0b11` to `!0b111` and attributes widened it to
+`!0b1111`: a reader
 that predates skinning now refuses a skinned file instead of reading it as an unweighted one.
 
 ## Coordinate and unit conventions

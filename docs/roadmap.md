@@ -29,9 +29,6 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
-  behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
-  and a reader without its flag bit refuses.
 - [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
   *Done when* the member exists and a cache cannot hold one.
 - [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
@@ -543,6 +540,16 @@ store once**. A 100-frame cache of a mostly-static object costs one payload, not
   being the blob's name; captured moved through the hook it gives thirteen payloads and no dedupe
   to claim. The test decodes the blob, checks the eight canonical corners, and writes a summary
   the gate compares across hosts — **Maya and Blender agree on every corner** at both samples.
+
+**Per-vertex attributes (2026-12-06).** `.krsgeo` bit 3 carries named attributes: a count, then
+`(name, width, floats)` per attribute, in vertex order. The section is self-describing, so
+`velocity` (3) and `seed` (1) need no bit of their own and a later attribute needs no new flag;
+names must be unique and the data must cover every vertex. The decoder's mask widened to
+`!0b1111`, so a reader that predates the section **refuses** the file instead of reading past it.
+Python exposes it as `encode_geometry(..., attributes=[(name, floats)])` and
+`decode_geometry_attributes`, which returns `[(name, width, data)]` (empty for an older blob).
+Verified by four crate tests — round trip behind the bit, wrong coverage, empty/duplicate names,
+and an unknown bit refused — plus three Python ones.
 
 **Bundled form (2026-12-06).** `Cache::bundle` writes one container: the manifest, then each
 distinct payload once in first-appearance order. `Cache::unpack` proves the bundle carries exactly

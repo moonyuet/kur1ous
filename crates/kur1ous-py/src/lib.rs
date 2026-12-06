@@ -170,7 +170,7 @@ fn read_i32_buffer(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<i32>> {
 /// per polygon (parallel to `polys`); an all-zero buffer is the same as omitting
 /// it, so both produce the same content address.
 /// `encoding` is `"ascii"` or `"binary"`. Returns `(blob, hash32)`.
-#[pyfunction(signature = (verts, matrix, poly_offsets, indices, encoding, corner_uvs=None, face_slots=None))]
+#[pyfunction(signature = (verts, matrix, poly_offsets, indices, encoding, corner_uvs=None, face_slots=None, attributes=None))]
 fn encode_geometry(
     py: Python<'_>,
     verts: &Bound<'_, PyAny>,
@@ -180,6 +180,7 @@ fn encode_geometry(
     encoding: &str,
     corner_uvs: Option<&Bound<'_, PyAny>>,
     face_slots: Option<&Bound<'_, PyAny>>,
+    attributes: Option<Vec<(String, Vec<f32>)>>,
 ) -> PyResult<(Py<PyBytes>, Py<PyBytes>)> {
     let verts_vec = read_f32_buffer(verts, "verts")?;
     let offsets_vec = read_i32_buffer(poly_offsets, "poly_offsets")?;
@@ -214,7 +215,26 @@ fn encode_geometry(
         }
         geometry.face_slots = Some(converted);
     }
-    // "Every face uses slot 0" says nothing, so drop it: a caller passing a zeros
+    if let Some(attributes) = attributes {
+          // The width is inferred from the data and the vertex count: the caller supplies the
+          // values it has, and a buffer that does not divide evenly is refused rather than guessed.
+          let vertex_count = verts_vec.len() / 3;
+          let mut converted = Vec::with_capacity(attributes.len());
+          for (name, data) in attributes {
+              if vertex_count == 0 || data.is_empty() || data.len() % vertex_count != 0 {
+                  return Err(PyValueError::new_err(format!(
+                      "attribute {name:?} must carry the same number of floats per vertex"
+                  )));
+              }
+              converted.push(kur1ous_geometry::Attribute {
+                  name,
+                  width: (data.len() / vertex_count) as u32,
+                  data,
+              });
+          }
+          geometry.attributes = Some(converted);
+      }
+      // "Every face uses slot 0" says nothing, so drop it: a caller passing a zeros
     // buffer then gets the same address as one passing nothing at all.
     let geometry = geometry.normalized();
     let encoded = geometry.encode(encoding).map_err(value_err)?;
@@ -508,6 +528,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_full, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_attributes, m)?)?;
     m.add("RECORD_SIZE", kur1ous_index::RECORD_SIZE)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
     Ok(())
@@ -608,4 +629,19 @@ fn container_payload(data: &[u8]) -> PyResult<Vec<u8>> {
         .payload(record)
         .ok_or_else(|| PyValueError::new_err("the record has no payload"))?
         .to_vec())
+}
+
+/// The named per-vertex attributes a geometry blob carries: `[(name, width, data)]`.
+///
+/// Empty for a geometry written before the section existed, which is why this is a separate call:
+/// `decode_geometry_full` keeps its five-value shape.
+#[pyfunction]
+fn decode_geometry_attributes(data: &[u8]) -> PyResult<Vec<(String, u32, Vec<f32>)>> {
+    let geometry = kur1ous_geometry::Geometry::decode(data).map_err(value_err)?;
+    Ok(geometry
+        .attributes
+        .unwrap_or_default()
+        .into_iter()
+        .map(|attribute| (attribute.name, attribute.width, attribute.data))
+        .collect())
 }
