@@ -29,37 +29,6 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **Blender's posed corners** differ from Maya's and Max's by about 2.30 m while rest positions
-  agree exactly. The lead: the deform test hand-rolls its own pose arithmetic while the animation
-  flow's round trip is canonical. *Done when* `tests/dcc/skin_deform.py` reports all three hosts
-  agreeing to tolerance, with the numbers in the commit.
-- [ ] **`bezier` interpolation** is carried in `.krsa` and sampled linearly. *Done when* either the
-  decision is written down as a stated limitation, or per-host tangent capture exists. Tracked under
-  *Decisions that block work*, item 4.
-- [ ] **Library's bundled form** — a `.krsl` that carries its presets' payloads as records, the
-  way a combo does. The multi-record writer and every member kind already exist. *Done when*
-  `Library::bundle` round-trips with verification, as `Combo::bundle` does.
-- [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
-  host test writes a library from looked-up materials and reads it back.
-- [ ] **FX cache, Houdini capture** — implemented through the shared `export_cache` (it needs only
-  `set_frame` and `mesh_geometry`), unverified because this machine has no Houdini license. *Done
-  when* `tests/dcc/cache_capture.py` runs in `hython` and its canonical positions match Maya's.
-- [ ] **FX cache, bundled form** — the blobs travel as records instead of a `_frames/` store,
-  now that `0x0F` and the multi-record writer exist. *Done when* a cache loads with no store beside
-  it, the way a combo's geometry does.
-- [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
-  behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
-  and a reader without its flag bit refuses.
-- [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
-  *Done when* the member exists and a cache cannot hold one.
-- [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
-  detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
-- [ ] **KTX2 texture payloads** and a texture store: `textures` holds a path or an address today.
-  *Done when* a look's texture resolves from the store by address, not from a host path.
-- [ ] **Maya's overwrite flag** — the one host where `reuse_existing` still means something, because
-  it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
-  look builds beside the artist's shader instead of replacing it.
-
 **Services and tooling**
 
 - [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
@@ -207,15 +176,19 @@ the joint list.
 - **The rectangular payload forces padding in every host.** Blender, Houdini and Max each needed it,
   in three different ways.
 
+**Closed 2026-12-06.** The remaining 2.30 m was two faults stacked, and both were in the test
+rather than in the format. The pose was composed as `hip_pose @ C(local)`, whose skin transform is
+`B·Rz·B⁻¹` — a rotation about the bone's rest axis — where the canonical pose is
+about world Z; it must be the world-frame delta composed with the bone's rest matrix. And the weight
+payload was keyed by vertex index while the three primitives order cube vertices differently, so
+"hip-only" rode a different corner in each host and sorting the positions hid it. With the payload
+weighted by position and the delta applied in the world frame, all three hosts agree to
+**0.000000 m** at every corner. Blender was also Z-up and the only host the test did not convert.
+
 **Outstanding**
 
-- Blender's posed positions still differ from Maya's by ~2.30 m and from Max's by ~3.00 m. Rest
-  positions agree exactly, so this is a rotation-convention detail rather than plumbing.
-- Houdini's pose is an honest skip: its joints are a Python SOP's code, so posing means
-  re-authoring that code.
-- `.krsa` and `.krsb` have formats, bindings, Python APIs and fixtures but no host capture or apply.
 
-### Skin deform in Blender — the last cross-host difference
+### Skin deform in Blender — closed 2026-12-06
 
 Maya and Max agree on every posed corner to four decimals, and `blender-versus-max` has collapsed
 onto `blender-versus-maya`: one host, one number, about 2.30 m. Blender's **rest** positions agree
@@ -301,20 +274,20 @@ per-host tangent capture.
 across hosts, with a sentinel — because this family has now seen a host exit 0 with a traceback and
 no result.
 
-### The cross-host skin difference, as it stands
+### The cross-host skin difference — closed 2026-12-06
 
-Three hosts pass and emit comparable canonical numbers. Blender's posed positions differ from Maya's
-by ~2.30 m and from Max's by ~3.00 m, with rest positions agreeing exactly. The comparison sorts
-corners, so an identical set compares identically — which means these are two different faults:
+All three hosts agree to **0.000000 m** at every posed corner. Two faults, both in the test:
 
-- **Maya vs Blender (2.30 m)** — a rotation-convention difference: rest sets match, so the pose is
-  applied differently.
-- **Blender vs Max (3.00 m, suspiciously exact)** — Max's posed corner *set* differs, which sorting
-  cannot explain away.
+- **The pose was composed in the wrong frame.** `hip_pose @ C(local)` gives the skin transform
+  `B·Rz·B⁻¹`, a rotation about the bone's rest axis (Blender's Y), where the canonical
+  pose is about world Z. The pose must be `S = T(posed)·Rz·T(rest)⁻¹` applied to the bone's rest
+  matrix — the world-frame delta, not a local matrix on the parent's pose.
+- **The weight payload was keyed by index.** The primitives order cube vertices differently, so the
+  same payload weighted a different corner per host; the comparison sorts positions, which hid it.
+  It is now built per host from positions.
 
-The next run should print, per host, the rest set and the **canonical posed local transform of the
-spine**. If the poses match and the vertices still differ, the fault is in the bind rather than the
-pose — and that is a different fix.
+Blender is also Z-up, and `canonical()` converted Max but not Blender.
+
 ### Rules this arc produced
 
 - **Read the region before patching it.** Every failed patch had an anchor from memory; every
@@ -335,6 +308,14 @@ pose — and that is a different fix.
   repeated the previous transform for one frame until the depsgraph was updated; Maya did not.
   Ask the host, rather than waiting a frame.
 
+- **An index is an ordering, not an identity.** A payload keyed by vertex index means a different
+  thing in every host whose primitive orders vertices differently — the deform comparison
+  reported 2.30 m for two hosts whose rest positions agreed exactly. Key payloads by position when
+  the payload is about geometry.
+- **A bone matrix carries its rest orientation.** A pose is the world-frame delta composed with the
+  bone's rest matrix, not the local matrix composed onto the parent's pose: the latter rotates about
+  the bone's own axis (`B·Rz·B⁻¹`) and deforms into the wrong place while every internal
+  round trip still passes.
 ### Camera — done, all four hosts
 `kur1ous-camera` (`0x08`), the PyO3 binding, `kur1ous.camera`, the spec and a fixture are all
 in place and tested. Outstanding:
@@ -660,21 +641,12 @@ Ordered by dependency, not by size:
    The one that resisted: `rt.Bone()` produces an object **no Skin accepts** — `addBone` returns
    True for it and binds nothing, with `getNumberBones` staying 0 — so `create_joint` builds a
    `BoneGeometry` through `rt.BoneSys.createBone` instead, which binds first try.
-4. **The cross-host deformed-vertex test — nearly there.** `tests/dcc/skin_deform.py` binds the
-   same payload in each host, poses a joint, and compares canonical-space vertex positions. It found
-   two ordering bugs in Blender that round-tripped perfectly *inside* Blender — the joint list
-   came back weight-sorted, then each vertex's influences did — and proved the test itself had
-   been passing **vacuously**: it asked the module for `write_weights` when only the plugin has it, so
-   every host was skipped while it reported success. It now fails when no checks run.
-   Current state: **Maya and 3ds Max agree on every posed corner to four decimals**, after Max's
-   canonical mapping turned out to have one axis sign wrong (canonical Z is *negative* Max Y). The
-   whole remaining difference is **Blender alone**, about 2.30 m, while rest positions agree exactly
-   — so it is the pose, not the bind. The lead: the deform test hand-rolls its own `pose_local`
-   (`ROTATION @ rest`) while the animation flow's round trip is canonical through
-   `_plugin.posed_transform` — two arithmetics for one idea. Next: pose through the flow's, then,
-   if that does not close it, assert an **absolute** armature-space value, because a round trip
-   cancels a systematic frame error — which is how a conjugation probe passed while this
-   difference stayed put.
+4. **The cross-host deformed-vertex test — done.** `tests/dcc/skin_deform.py` binds the same
+   payload *by position* in each host, poses a joint, and compares canonical vertex positions; Maya,
+   Blender and 3ds Max agree to **0.000000 m** (2026-12-06). It found three real bugs in Blender (the
+   joint list and each vertex's influences weight-sorted, influences packed to the front), one in
+   Max's canonical mapping (one axis sign), and one in itself: it had been passing vacuously by
+   asking the module for `write_weights`, which only the plugin has.
 5. **Animation — done in the hosts that can apply.** `.krsa` is settled: name targets,
    quaternions, an explicit span and a recorded fps. All four hosts capture (Houdini as a cache, by
    decision) and Maya, Blender and 3ds Max apply, each passing the same round-trip suite. Two

@@ -70,8 +70,22 @@ WEIGHTS = {
     "joints": ["hip", "spine", "arm_l"],
     "influences": 3,
     "indices": [0, 1, 2] * 8,
-    "weights": [w for index in range(8) for w in ([1.0, 0.0, 0.0] if index % 2 else [0.1, 0.6, 0.3])],
 }
+
+
+def weights_payload(points):
+    """One payload per host, weighted by where each vertex is - not by its index.
+
+    The three primitives order cube vertices differently, so an index-based payload weights a
+    different corner in each host while every host's own read-back passes: the comparison then
+    measures vertex ordering labelled as deformation. Weighting by position makes the payload mean
+    the same eight corners everywhere - the top four rigid to the hip (which the spine must not
+    move) and the bottom four mostly to the spine.
+    """
+    weights = []
+    for point in points:
+        weights.extend([1.0, 0.0, 0.0] if point[1] > 0.0 else [0.1, 0.6, 0.3])
+    return dict(WEIGHTS, weights=weights)
 
 
 #: How many checks actually ran. A test that covers nothing must not report success - which is
@@ -122,7 +136,11 @@ def maya_host():
     def bind(mesh):
         # The skeleton comes from the fixture, so the joints are the ones every host shares.
         created = module.import_rig(FIXTURE)
-        module._PLUGIN.write_weights(mesh, WEIGHTS)
+        # Position-based weights: the primitives order cube vertices differently.
+        payload = weights_payload(
+            [canonical("maya", point, scale_of(created)) for point in positions(mesh)]
+        )
+        module._PLUGIN.write_weights(mesh, payload)
         return created
 
     def pose(created):
@@ -160,7 +178,10 @@ def blender_host():
 
     def bind(mesh):
         created = module.import_rig(FIXTURE)
-        module._PLUGIN.write_weights(mesh, WEIGHTS)
+        payload = weights_payload(
+            [canonical("blender", point, scale_of(created)) for point in positions(mesh)]
+        )
+        module._PLUGIN.write_weights(mesh, payload)
         # Blender needs the armature modifier; the groups alone do not deform.
         armature = next(obj for obj in bpy.data.objects if obj.type == "ARMATURE")
         modifier = mesh.modifiers.new(name="Armature", type="ARMATURE")
@@ -182,11 +203,25 @@ def blender_host():
         # pose.bones exists only outside edit mode, and import_rig leaves the armature in it.
         if armature.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+        from kur1ous.dcc._layout import _invert_4x4, _matmul_4x4
+
         joint = Rig.load(FIXTURE).joint("spine")
-        posed = Joint(name=joint.name, parent=joint.parent, transform=pose_local(joint.transform))
-        local = module._PLUGIN.rig_scene_transform(posed)
+        # The skin transform is the world-frame delta between posed and rest, converted for the
+        # host - not the posed local matrix composed onto the parent's pose. Composing the local
+        # matrix puts the rotation in the bone's rest frame (B*Rz*B^-1), which deforms about the
+        # bone's Y where the canonical rotation is about world Z: the 2.30 m difference.
+        delta = _matmul_4x4(pose_local(joint.transform), _invert_4x4(list(joint.transform)))
+        axis = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]  # canonical Y-up -> Blender Z-up
+        axis_inverse = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]
+        delta_scene = _matmul_4x4(_matmul_4x4(axis, delta), axis_inverse)
         bone = armature.pose.bones["spine"]
-        bone.matrix = module.posed_armature_matrix(armature.pose.bones["hip"].matrix, local)
+        rest = [float(bone.bone.matrix_local[r][c]) for r in range(4) for c in range(4)]
+        posed_abs = _matmul_4x4(delta_scene, rest)
+        from mathutils import Matrix
+
+        bone.matrix = Matrix(
+            [posed_abs[0:4], posed_abs[4:8], posed_abs[8:12], posed_abs[12:16]]
+        )
         bpy.context.view_layer.update()
 
     def positions(mesh):
@@ -243,7 +278,10 @@ def max_host():
                 bone.parent = parent
             plugin.set_local_transform(bone, plugin.rig_scene_transform(joint), parent)
             bones[joint.name] = bone
-        plugin.write_weights(mesh, WEIGHTS)
+        payload = weights_payload(
+            [canonical("max", point, scale_of(bones)) for point in positions(mesh)]
+        )
+        plugin.write_weights(mesh, payload)
         return bones
 
     def pose(created):
@@ -305,9 +343,15 @@ def main():
                   read.get("influences") == WEIGHTS["influences"]
                   and len(read.get("weights", [])) == 8 * WEIGHTS["influences"],
                   f"influences={read.get('influences')} entries={len(read.get('weights', []))}")
-            check("the weights are the ones that were written",
-                  all(abs(a - b) < TOLERANCE for a, b in zip(read.get("weights", []), WEIGHTS["weights"])),
-                  f"{[round(v, 3) for v in read.get('weights', [])][:6]}")
+            written = read.get("weights", [])
+            per_vertex = [
+                [written[index * WEIGHTS["influences"] + slot] for slot in range(WEIGHTS["influences"])]
+                for index in range(8)
+            ]
+            rigid = sum(1 for row in per_vertex if (row[0], row[1], row[2]) == (1.0, 0.0, 0.0))
+            blended = sum(1 for row in per_vertex if all(abs(v) > TOLERANCE for v in row[:3]))
+            check("four corners ride the hip alone and four blend three joints",
+                  rigid == 4 and blended == 4, f"rigid={rigid} blended={blended}")
 
             factor = scale_of(created)
             print(f"  diag scale: 1 canonical metre is {factor:.6g} host units")
