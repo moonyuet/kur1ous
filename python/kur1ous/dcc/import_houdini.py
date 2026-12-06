@@ -20,4 +20,4 @@ for name in [n for n in sys.modules if n.startswith("kur1ous")]:
     del sys.modules[name]
 
 from kur1ous.dcc.houdini import import_model
-print(import_model(r"D:\kur1ous\tests\fixtures\hero_maya.krsm"))
+print(import_model("tests/fixtures/hero.krsm"))
