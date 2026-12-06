@@ -29,8 +29,6 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
-  host test writes a library from looked-up materials and reads it back.
 - [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
   behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
   and a reader without its flag bit refuses.
@@ -51,9 +49,6 @@ had to repair twice is what a second list would invite.
   `kur1ous.dcc`. `docs/architecture.md` and the format index were refreshed 2026-12-02.
   *Done when* an `assign`/`plan` CLI exists, and Nuke parity is either implemented or
   reaffirmed as excluded in writing.
-- [ ] **Member specs** for `.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc` and `.krsl` — documented by their
-  crate docs and the roadmap today. *Done when* each has a spec beside the older ones, which is worth
-  doing when a host outside this repository implements them.
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited
@@ -653,7 +648,12 @@ handing the presets back (`MissingPayload`, `UnreferencedPayload`, `AddressMisma
 `RecordOrder`). Python mirrors it (`bundle`/`unpack`/`save_bundle`/`load_bundle`), with three Rust
 tests and three Python ones.
 
-**Remaining:** a host flow that writes a palette from what a scene already resolved.
+**Host flow (2026-12-06).** `export_library` writes a palette from what a scene already resolved: one
+preset per material the host reports, names uniquified because a host may report one shader name for
+two slots, payloads in `<stem>_materials/` addressed by the payloads the store writes.
+`tests/dcc/library_palette.py` proves it in **Maya, Blender, 3ds Max and Houdini** - the palette names
+what the host reports, every preset resolves and hashes to its address, reading the scene back gives
+the same materials, and the bundled form carries them all.
 
 ### Later to-do (before services and tooling)
 

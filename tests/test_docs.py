@@ -9,7 +9,10 @@ import os
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MINIMUM_ITEMS = 8
+# A floor, not the current length: the list legitimately shrinks as work lands, and what this
+# guards is the failure that already happened twice - the section heading surviving while its
+# items vanish. Three is below any honest list and above an empty one.
+MINIMUM_ITEMS = 3
 
 
 def main() -> None:

@@ -33,7 +33,7 @@ pub struct Joint {
     /// The joint this one is parented to. A name the rig does not contain is still its parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// Local to the parent, canonical space, translation in the last row.
+    /// Local to the parent, canonical space, translation in the fourth column.
     pub transform: [f32; 16],
 }
 

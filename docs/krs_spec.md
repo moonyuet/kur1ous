@@ -203,8 +203,13 @@ kur1ous/
 - [`krsx_spec.md`](krsx_spec.md) — light rig (stub)
 - [`krsly_spec.md`](krsly_spec.md) — layout placements
 - [`krscam_spec.md`](krscam_spec.md) — cameras and per-host conversions
+- [`krsr_spec.md`](krsr_spec.md) — rigs: joints, parents by name, local transforms
+- [`krsa_spec.md`](krsa_spec.md) — animation: scalar channels of named targets, seconds
+- [`krsb_spec.md`](krsb_spec.md) — blend shapes: per-vertex offsets over a vertex count
+- [`krsf_spec.md`](krsf_spec.md) — FX caches: frames naming payloads, and the bundled form
+- [`krsc_spec.md`](krsc_spec.md) — combo bundles: manifest order, embedded parts
+- [`krsl_spec.md`](krsl_spec.md) — libraries: named presets and the bundled form
 
-The members added after those specs (`.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc`, `.krsl`) are
-documented by their crate docs (`cargo doc -p kur1ous-<member> --no-deps`) and in
-[`roadmap.md`](roadmap.md), which is where their design decisions are argued; a spec per member is
-worth writing when a host outside this repository implements them.
+Every member now has a spec beside the older ones. The design arguments for each still live in
+[`roadmap.md`](roadmap.md), and the crate documentation carries the doc comments; the roadmap also
+holds what is still open.
