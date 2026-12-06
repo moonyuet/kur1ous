@@ -161,6 +161,28 @@ def main():
     else:
         check("strict mode refuses a partial resolver", False)
 
+    # The flag Maya's other hosts do not need: with reuse, an existing shader of the slot's name is
+    # kept; without it, the artist's shader is moved aside rather than deleted or overwritten.
+    import_look(look, {SKIN: resolver[SKIN]}, reuse_existing=False)
+    check(
+        "reuse_existing=False moves the artist's shader aside",
+        cmds.objExists("skin_replaced") and cmds.objExists("skin"),
+        f"replaced={bool(cmds.objExists('skin_replaced'))}",
+    )
+    check(
+        "and builds a new shader of the requested type for the slot",
+        slot_shader("skin") == "skin" and cmds.nodeType("skin") == "standardSurface",
+        f"{cmds.nodeType('skin') if cmds.objExists('skin') else 'missing'}",
+    )
+    moved_before = len(cmds.ls("*_replaced") or [])
+    import_look(look, {SKIN: resolver[SKIN]})
+    moved_after = len(cmds.ls("*_replaced") or [])
+    check(
+        "with the default, the existing shader is reused and nothing moves aside again",
+        moved_before == moved_after and cmds.objExists("skin_replaced"),
+        f"{moved_before} -> {moved_after}",
+    )
+
     print()
     if _FAILURES:
         print(f"FAILED ({len(_FAILURES)}): " + "; ".join(_FAILURES))

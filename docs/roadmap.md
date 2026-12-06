@@ -29,9 +29,6 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **`bezier` interpolation** is carried in `.krsa` and sampled linearly. *Done when* either the
-  decision is written down as a stated limitation, or per-host tangent capture exists. Tracked under
-  *Decisions that block work*, item 4.
 - [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
   host test writes a library from looked-up materials and reads it back.
 - [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
@@ -43,9 +40,6 @@ had to repair twice is what a second list would invite.
   detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
 - [ ] **KTX2 texture payloads** and a texture store: `textures` holds a path or an address today.
   *Done when* a look's texture resolves from the store by address, not from a host path.
-- [ ] **Maya's overwrite flag** — the one host where `reuse_existing` still means something, because
-  it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
-  look builds beside the artist's shader instead of replacing it.
 
 
 **Services and tooling**
@@ -208,7 +202,7 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
 5. ~~**Decisions still open.**~~ **Resolved 2026-10-11.** *Specular*: Principled applies it
    to `reflect` with a note, MaterialX reports it as unexpressible — documented per profile
    rather than dropped. *Overwriting*: Houdini takes `reuse_existing`, and `False` builds beside
-   the artist's material (`skin_2`) instead of replacing it — the half of this that is still owed
+   the artist's material (`skin_2`) instead of replacing it — and Maya's half landed 2026-12-06 (below)
 - **Applying a look touches only the slots it names.** A store and `import_look` leave a material
   for an unmentioned slot alone, which the unbound-slot checks assert. Overwriting is an explicit
   choice: `reuse_existing=False` builds `skin_2` beside the artist's material. Maya is the host
@@ -342,9 +336,13 @@ each joint through the same `set_local_transform` route the rig already uses —
 at each key's time. Capturing needs the decision above, and a host's curve data before it can be
 sampled.
 
-**Outstanding, named rather than omitted:** `bezier` is carried in the format and sampled linearly,
-so a host's tangent handles are lost on the way out. Either accept that in writing or implement
-per-host tangent capture.
+**`bezier` — decided 2026-12-06: linear, and said so.** The format carries the interpolation name
+and the hosts' keying APIs all expose tangents, but a canonical Bezier is not one thing: Maya and
+3ds Max use auto/weighted tangents, Blender's handles are per-segment vectors, and each host's
+auto-tangent law differs — so "capture the tangents" would import one host's easing into another.
+Sampling is linear between keys, and the spec and this section say so rather than promising a curve
+the format cannot describe. Revisiting it is a v2 decision: a per-segment tangent encoding (in/out
+handles in canonical space) plus a documented auto-tangent policy, priced as a format change.
 
 **The suite** should look like the others: key a joint in each host, export, compare sampled poses
 across hosts, with a sentinel — because this family has now seen a host exit 0 with a traceback and
@@ -498,9 +496,9 @@ string** — so one member carries skeleton animation (`("hip", "tx")`) and shap
 (`("jaw_open", "weight")`) instead of two formats differing only in what the target names. Time is
 canonical **seconds**, values are scalars, so the format never takes a position on quaternion
 order or Euler convention. Sampling holds before the first key and after the last, a `held`
-key holds until the next, and `bezier` is carried as a name but sampled linearly — it needs
-tangents this version does not store, and saying so beats a name a reader treats as something
-else. Binding, Python API (`duration`, `targets`, `track`, `pose`) and seven Rust + seven Python
+key holds until the next, and `bezier` is carried as a name but sampled linearly — decided
+2026-12-06, because a canonical curve would import one host's auto-tangent law into another; the
+decision is argued in the animation section rather than half-implemented here. Binding, Python API (`duration`, `targets`, `track`, `pose`) and seven Rust + seven Python
 tests are in.
 
 To do:
