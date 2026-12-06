@@ -47,10 +47,6 @@ had to repair twice is what a second list would invite.
   it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
   look builds beside the artist's shader instead of replacing it.
 
-- [ ] **Plugin conformance suite** — `tests/dcc/plugin_conformance.py`, a DCC-free suite that
-  imports every registered plugin, asserts no abstract method is left, and checks the public entry
-  points exist. It is what makes a new host self-verifying. *Done when* it runs over all five
-  registered plugins and fails a deliberately-broken one.
 
 **Services and tooling**
 
@@ -64,6 +60,11 @@ had to repair twice is what a second list would invite.
 - [ ] **Member specs** for `.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc` and `.krsl` — documented by their
   crate docs and the roadmap today. *Done when* each has a spec beside the older ones, which is worth
   doing when a host outside this repository implements them.
+
+**The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
+imports every host module, asserts the plugin instantiation, the primitives and the inherited
+template methods, checks a resolver-less look explains the format gap, and proves a broken plugin
+is refused. It runs in the gate and CI, and it is what makes a new host's gaps visible.
 
 ## Satellites (later, separate repositories)
 

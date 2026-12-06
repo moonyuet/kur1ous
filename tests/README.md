@@ -16,6 +16,7 @@ python tests/test_recursive_export.py     # recursive selection + output paths +
 python tests/test_python_api.py           # schema / transform smoke tests
 python tests/test_animation.py            # .krsa clip, tracks, sampling, rate and span
 python tests/test_blend.py                # .krsb shapes and the vertex-count check
+python tests/test_plugin_conformance.py  # every registered plugin implements the contract
 python tests/test_cache.py               # .krsf frames, the range and the dedupe maths
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
