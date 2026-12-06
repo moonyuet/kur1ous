@@ -8,7 +8,7 @@ A *pose* bone's `matrix` is a different quantity again - bone-space, including t
 orientation. So rather than reason further, this runs four routes against the same rig and prints
 what each produces, next to Maya's emitted corners.
 """
-import json, os, sys, tempfile
+import sys
 
 sys.path.insert(0, r"D:\kur1ous\python")
 import bpy
@@ -36,7 +36,7 @@ def scene():
     bpy.ops.mesh.primitive_cube_add(size=2.0)
     mesh = bpy.context.active_object
     plugin = module._PLUGIN
-    created = module.import_rig(FIXTURE)
+    module.import_rig(FIXTURE)
     plugin.write_weights(mesh, {
         "joints": ["hip", "spine", "arm_l"],
         "influences": 3,

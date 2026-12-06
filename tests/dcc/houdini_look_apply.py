@@ -102,7 +102,7 @@ def main():
     model_path = os.path.join(root, "mats.krsm")
     geometry_path = os.path.join(root, "mats.krsgeo")
 
-    source = build_scene()
+    build_scene()
     model = export_model(model_path)[0]
     _v, _o, _i, _uvs, face_slots = _ensure_native().decode_geometry_full(
         open(geometry_path, "rb").read(), "Y", 1.0
@@ -212,7 +212,7 @@ def main():
         f"{[note for _model, _slot, note in specular_only.notes]}",
     )
 
-    materialx = import_look(
+    import_look(
         look, resolver, node=assigned, shader="materialx", reuse_existing=False
     )
     mx = hou.node("/mat/skin_2")

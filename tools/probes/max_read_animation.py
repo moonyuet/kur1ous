@@ -8,7 +8,6 @@ own units are - the conversion read_skeleton already does.
 import sys
 
 sys.path.insert(0, r"D:\kur1ous\python")
-import pymxs
 
 from kur1ous.dcc.max import _PLUGIN
 FAILURES = []

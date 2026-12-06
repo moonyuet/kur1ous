@@ -75,7 +75,7 @@ def loop_uvs(obj):
 
 
 def decoded(blob):
-    verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(blob, "Y", 1.0)
+    _verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(blob, "Y", 1.0)
     return list(offsets), list(indices), (None if uvs is None else list(uvs))
 
 

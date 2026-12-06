@@ -41,7 +41,6 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
 
 from kur1ous import _ensure_native  # noqa: E402
 from kur1ous.library import Library  # noqa: E402
-from kur1ous.model import Model  # noqa: E402
 
 MODEL = os.path.join(_ROOT, "tests", "fixtures", "hero.krsm")
 LOOK = os.path.join(_ROOT, "tests", "fixtures", "hero_day.krsz")
@@ -62,7 +61,7 @@ def host():
     module = None
     name = ""
     try:
-        import maya.standalone
+        import maya.standalone  # noqa: F401 - the import is the availability check
 
         from kur1ous.dcc import maya as module
 
@@ -83,7 +82,7 @@ def host():
             pass
     if module is None:
         try:
-            import hou
+            import hou  # noqa: F401 - the import is the availability check
 
             from kur1ous.dcc import houdini as module
 
@@ -92,7 +91,7 @@ def host():
             pass
     if module is None:
         try:
-            import pymxs
+            import pymxs  # noqa: F401 - the import is the availability check
 
             from kur1ous.dcc import max as module
 
@@ -146,7 +145,6 @@ def main():
         sys.exit(0)
 
     plugin = module._PLUGIN
-    expected_slots = sorted(Model.load(MODEL).material_slots)
     root = tempfile.mkdtemp(prefix="kur1ous_library_palette_")
     try:
         path = os.path.join(root, "palette.krsl")

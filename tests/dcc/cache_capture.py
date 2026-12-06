@@ -35,7 +35,6 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
     raise SystemExit(f"loading kur1ous from {kur1ous.__file__}, not the checkout")
 
 from kur1ous import _ensure_native  # noqa: E402
-from kur1ous.cache import Cache  # noqa: E402
 from kur1ous.rig import Joint  # noqa: E402
 
 _FAILURES: list = []

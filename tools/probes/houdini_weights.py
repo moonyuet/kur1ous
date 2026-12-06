@@ -2,9 +2,8 @@
 
 Run: python tools/probe.py houdini tools/probes/houdini_weights.py
 """
-import sys, tempfile, os
+import sys
 sys.path.insert(0, r"D:\kur1ous\python")
-import hou
 from kur1ous.dcc.houdini import _PLUGIN, import_rig
 
 created = import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")

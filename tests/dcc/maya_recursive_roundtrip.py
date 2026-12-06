@@ -72,7 +72,7 @@ def uv_shell_count(node):
     selector.add(shape)
     fn = api.MFnMesh(selector.getDagPath(0))
     u_values, _ = fn.getUVs()
-    counts, ids = fn.getAssignedUVs()
+    _counts, ids = fn.getAssignedUVs()
 
     parent = list(range(len(u_values)))
 

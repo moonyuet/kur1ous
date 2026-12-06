@@ -89,7 +89,6 @@ def main():
             payload is not None and payload.shader == "principled",
             f"{payload.shader if payload else None}",
         )
-        named = [material for material in store.names() if material == "eyes"]
         materialx = MaterialStore(os.path.join(root, "captured_materials")).by_name("eyes")
         check(
             "a MaterialX material captures through its own profile",

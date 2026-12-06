@@ -9,7 +9,6 @@ that is what a canonical bake has to report - a number the reader cannot get rig
 import sys
 
 sys.path.insert(0, r"D:\kur1ous\python")
-import hou
 
 from kur1ous.dcc.houdini import _PLUGIN, import_rig
 

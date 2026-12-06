@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{decode_member, encode_member, Member, RecordKind};
+use kur1ous_index::{encode_member};
 
 /// Member version for `.krscam`.
 pub const VERSION: u16 = 1;
@@ -151,6 +151,7 @@ impl From<kur1ous_index::MemberError> for EncodeError {
 
 #[cfg(test)]
 mod tests {
+    use kur1ous_index::{decode_member, Member, RecordKind};
     use super::*;
 
     fn sample() -> CameraRig {

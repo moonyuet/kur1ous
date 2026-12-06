@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{MemberError, RecordKind};
+use kur1ous_index::{RecordKind};
 
 pub use kur1ous_index::MemberError as DecodeError;
 
@@ -197,6 +197,7 @@ kur1ous_index::member_impl!(Clip, RecordKind::Animation, VERSION);
 
 #[cfg(test)]
 mod tests {
+    use kur1ous_index::MemberError;
     use super::*;
 
     fn walk() -> Clip {

@@ -110,7 +110,7 @@ def corner_uvs(geo):
 
 
 def decoded(blob):
-    verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(blob, "Y", 1.0)
+    _verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(blob, "Y", 1.0)
     return list(offsets), list(indices), (None if uvs is None else list(uvs))
 
 
@@ -123,7 +123,7 @@ def main():
     try:
         for case, uvs, expected_shells in probe.CASES:
             for codec in ("ascii", "binary"):
-                container, sop = build(uvs)
+                _container, sop = build(uvs)
                 geo = sop.geometry()
                 source = corner_uvs(geo)
                 offsets, indices = topology(geo)

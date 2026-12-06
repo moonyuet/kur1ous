@@ -306,7 +306,6 @@ def max_host():
 
 
 def houdini_host():
-    import hou
 
     from kur1ous.dcc import houdini as module
 

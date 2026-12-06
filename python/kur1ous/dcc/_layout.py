@@ -13,7 +13,10 @@ integration only has to talk to its own API.
 from __future__ import annotations
 
 import os
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
+
+if TYPE_CHECKING:  # the annotation below names Model; the body imports it for real
+    from kur1ous.model import Model
 
 from kur1ous.layout import Layout, LayoutNode
 

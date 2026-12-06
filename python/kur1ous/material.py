@@ -12,12 +12,10 @@ to an integration with no adapter, and :meth:`Material.from_def` goes the other 
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 from . import _ensure_native
-from ._json import payload
 from ._member import MemberFile
 
 

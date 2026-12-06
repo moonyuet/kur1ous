@@ -124,8 +124,8 @@ def test_recursive_export(root):
     reset()
     collection = bpy.data.collections.new("inst_coll")
     bpy.context.scene.collection.children.link(collection)
-    coll_a = add_mesh("coll_a", collection)
-    coll_b = add_mesh("coll_b", collection)
+    add_mesh("coll_a", collection)
+    add_mesh("coll_b", collection)
     empty = add_empty("coll_empty")
     empty.instance_type = "COLLECTION"
     empty.instance_collection = collection

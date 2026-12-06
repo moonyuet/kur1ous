@@ -103,7 +103,7 @@ def resolve(imported):
 
 def decoded(path):
     with open(os.path.splitext(path)[0] + ".krsgeo", "rb") as fh:
-        verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(
+        _verts, offsets, indices, uvs = _ensure_native().decode_geometry_uv(
             fh.read(), "Z", 1.0
         )
     return list(offsets), list(indices), (None if uvs is None else list(uvs))

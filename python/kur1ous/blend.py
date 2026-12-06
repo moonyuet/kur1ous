@@ -9,12 +9,9 @@ shapes disagree.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from . import _ensure_native
-from ._json import payload
 from ._member import MemberFile
 
 #: Three floats per vertex.

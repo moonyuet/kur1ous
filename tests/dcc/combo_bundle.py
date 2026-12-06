@@ -137,7 +137,7 @@ def main():
             str([record[0] for record in records]),
         )
 
-        unpacked, model, look, light, embedded_geometry, materials = Combo.unpack(data)
+        _unpacked, model, look, light, embedded_geometry, materials = Combo.unpack(data)
         check("the look is the one that went in", look == Look.load(_LOOK))
         check("the light is the one that went in", light == LightRig.load(_LIGHT))
 

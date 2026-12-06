@@ -86,7 +86,6 @@ def _apply_matrix(m, x, y, z):
 
 
 def test_maya_transform_matrix():
-    from kur1ous.dcc import maya
 
     identity = [
         1.0, 0.0, 0.0, 0.0,
