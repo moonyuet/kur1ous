@@ -174,6 +174,8 @@ test and tilts every parented child.
 host, because capturing is a host's job:
 
 ```
+mayapy tests\dcc\library_palette.py   # a palette derived from the scene, then bundled
+blender -b --factory-startup --python tests\dcc\library_palette.py
 mayapy tests\dcc\combo_bundle.py
 blender -b --factory-startup --python tests\dcc\combo_bundle.py
 ```

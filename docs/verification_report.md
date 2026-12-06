@@ -174,11 +174,11 @@ Ordered by value. Each has an acceptance criterion.
 - [x] **Clear error for face-less geometry** (§2.2). Done: all four DCCs now raise
       `no polygons found in '<node>' (nothing to export)` and write nothing, and the
       native binding tolerates empty buffers instead of raising `BufferError`.
-- [x] **Blender + Houdini UV import** (your existing `todo_list.md` item). Done: both pass
+- [x] **Blender + Houdini UV import** (an item that was then in `docs/roadmap.md`). Done: both pass
       a corner-UV and shell-count round trip in both encodings, to the same standard as
       Maya's tests; no code change was needed — see §8.6.
 - [x] **ASCII/binary encoding issue** and **encoder/decoder round trip**
-      (`todo_list.md`). Both codecs validate identically (non-finite coordinates are
+      (the same list). Both codecs validate identically (non-finite coordinates are
       rejected by both instead of ASCII writing an undecodable `null`), round trips are
       bit-exact, and the content address is now codec-independent — see §8.4.
 - [x] **`.krsly` hierarchy hand-off** (§3.1). Done 2026-10-09: `import_layout(path, models=None)`
@@ -555,7 +555,7 @@ touching any integration.
 
 ### 9.5 Still open
 
-Tracked as the open items at the top of `python/kur1ous/dcc/todo_list.md`, each with its
+Tracked in `docs/roadmap.md` under *Open work (the todo list)*, each with its
 acceptance criteria:
 
 * **Houdini material slots** — Houdini geometry exports none, so Houdini's

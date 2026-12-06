@@ -47,6 +47,11 @@ had to repair twice is what a second list would invite.
   it reuses a shader of the slot's name. *Done when* `tests/dcc/maya_look_apply.py` asserts that a
   look builds beside the artist's shader instead of replacing it.
 
+- [ ] **Plugin conformance suite** — `tests/dcc/plugin_conformance.py`, a DCC-free suite that
+  imports every registered plugin, asserts no abstract method is left, and checks the public entry
+  points exist. It is what makes a new host self-verifying. *Done when* it runs over all five
+  registered plugins and fails a deliberately-broken one.
+
 **Services and tooling**
 
 - [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
