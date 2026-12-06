@@ -62,6 +62,9 @@ def host():
     name = ""
     try:
         import maya.standalone  # noqa: F401 - the import is the availability check
+        # Importing the module does not start Maya; without this, MFnMesh.create fails with a
+        # bare kFailure, and every other suite initialises before it touches the API.
+        maya.standalone.initialize(name="python")
 
         from kur1ous.dcc import maya as module
 
