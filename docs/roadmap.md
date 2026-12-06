@@ -16,7 +16,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Open: Houdini capture (no license), extra attributes, point clouds, volumes |
+| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Open: extra attributes, point clouds, volumes |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
 
@@ -34,9 +34,6 @@ had to repair twice is what a second list would invite.
   *Decisions that block work*, item 4.
 - [ ] **Library host flow** — a palette written from what a scene already resolved. *Done when* a
   host test writes a library from looked-up materials and reads it back.
-- [ ] **FX cache, Houdini capture** — implemented through the shared `export_cache` (it needs only
-  `set_frame` and `mesh_geometry`), unverified because this machine has no Houdini license. *Done
-  when* `tests/dcc/cache_capture.py` runs in `hython` and its canonical positions match Maya's.
 - [ ] **Per-vertex cache attributes** (velocity, seeds) as further append-only `.krsgeo` sections
   behind a flag, so an older reader refuses rather than misreads. *Done when* a section round-trips
   and a reader without its flag bit refuses.
@@ -554,11 +551,14 @@ what the manifest references — right kinds, no duplicate payload, every payloa
 address a frame names, and each the uncompressed size the frame declared. Python mirrors it
 (`bundle`/`unpack`/`save_bundle`/`load_bundle`), with three Rust tests and three Python ones.
 
+**Houdini capture (2026-12-06).** Verified with the license restored: `hython` 22.0.429 runs
+`tests/dcc/cache_capture.py` through the shared `export_cache` unchanged, and its canonical positions
+match Maya's and Blender's — thirteen frames over one payload still, one blob named by the frame
+addresses, thirteen payloads when the object moves. The one host-shaped detail: Houdini's selection is
+the geo **node**, which the flow walks, not a mesh descriptor.
+
 **Still open:**
 
-- **Houdini capture**, written but unverified: the flow needs only `set_frame` and
-  `mesh_geometry`, so it should work, and the run had no Houdini license to prove it.
-## Layer 2 — assembly
 
 ### Layout — done, both directions
 
@@ -745,7 +745,7 @@ Ordered by dependency, not by size:
 8. **FX cache (`.krsf`) — done.** Format, Python API, fixture and an `export_cache` flow
    `export_cache` flow that captures in any host; `tests/dcc/cache_capture.py` proves the range,
    vertex counts, per-frame positions and the dedupe in Maya and Blender, whose canonical positions
-   match. Open: Houdini capture (no license to verify), extra per-vertex attributes,
+   match. Open: extra per-vertex attributes,
    point clouds and volumes.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
