@@ -640,9 +640,14 @@ model.
 - `hero_library.krsl` joins the canonical fixtures and points at the look, light and material
   fixtures beside it.
 
-**Remaining:** a bundled form (a library that carries its presets' payloads as records, the way a
-combo does) and a host flow that writes a palette from what a scene already resolved. Neither is
-needed for the manifest-only contract a project index uses today.
+**The bundled form (2026-12-06).** `Library::bundle` writes the manifest and each distinct preset
+payload once, in preset order, under the kind its preset declares — look, light or material —
+and `unpack` proves the kinds, the addresses and the presence of every referenced payload before
+handing the presets back (`MissingPayload`, `UnreferencedPayload`, `AddressMismatch`,
+`RecordOrder`). Python mirrors it (`bundle`/`unpack`/`save_bundle`/`load_bundle`), with three Rust
+tests and three Python ones.
+
+**Remaining:** a host flow that writes a palette from what a scene already resolved.
 
 ### Later to-do (before services and tooling)
 

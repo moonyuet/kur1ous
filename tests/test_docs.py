@@ -1,0 +1,33 @@
+"""The roadmap must keep its open work: an item list that silently empties is a plan that lies.
+
+This exists because a single roadmap edit dropped eleven items while leaving the section heading in
+place - the gate reads code, not prose, so nothing noticed for commits. The file is checked for shape
+rather than content: a section, an item count floor, and a done-condition on every item.
+"""
+
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MINIMUM_ITEMS = 8
+
+
+def main() -> None:
+    path = os.path.join(ROOT, "docs", "roadmap.md")
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+
+    assert "## Open work (the todo list)" in text, "the open work section is missing"
+    section = text.split("## Open work (the todo list)", 1)[1].split("\n## ", 1)[0]
+    items = re.findall(r"^- \[ \] \*\*(.+?)\*\*", section, flags=re.M)
+    assert len(items) >= MINIMUM_ITEMS, (
+        f"the open work list has {len(items)} items, expected at least {MINIMUM_ITEMS}: {items}"
+    )
+    blocks = re.split(r"^- \[ \]", section, flags=re.M)[1:]
+    for name, block in zip(items, blocks):
+        assert "Done when" in block, f"open work item '{name}' has no done-condition"
+    print(f"docs: {len(items)} open items, each with a done-condition")
+
+
+if __name__ == "__main__":
+    main()
