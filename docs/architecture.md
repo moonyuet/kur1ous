@@ -104,6 +104,12 @@ policy) and `dcc/` for the hosts.
   `import_rig`, `export_rig`, `import_animation`, `export_animation`, `export_combo`, `export_cache`,
   plus `plan_look` and `plan_look_for_layout`.
 
+Model import is a template method as well: `import_model` reads the sidecar, decodes it for the
+host's axis and unit, and hands the arrays to `create_model_mesh`, which builds the mesh, its slots
+and its per-face assignment. Houdini overrides nothing but the primitive itself — it points its hidden
+decode asset at the files instead of rebuilding the mesh in Python, so the decoded arrays are unused
+there and the files are the interface.
+
 Material application is a template method too: `import_look` plans with the host's `iter_targets`,
 resolves each binding's address through the caller's resolver, and calls two primitives —
 `look_material` (build one material) and `assign_look_materials` (attach the built ones) — with

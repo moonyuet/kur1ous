@@ -28,12 +28,10 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 from kur1ous.dcc._look import COLOR_CHANNELS, DEFAULT_POLICY, LookApplication, as_rgb, as_scalar
 from kur1ous.look import Look
-from kur1ous.model import Model
 
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
 UP_AXIS = "Y"
@@ -368,69 +366,8 @@ def export_model(path, encoding="ascii", mesh=None, layout=None, bake=None):
 
 
 def import_model(path):
-    """Rebuild a mesh from a ``.krsm`` model + its ``.krsgeo`` blob.
-
-    Creates the mesh geometry, the material for every slot the model names, and a
-    transform, then applies those materials **per face** using the geometry's
-    ``face_slots`` (one material index per polygon) and selects the transform. When
-    no assignment was recorded every face takes slot 0, which is what older sidecars
-    mean. UVs are welded by :func:`_weld_uv_corners`, so the mesh arrives with
-    continuous UV shells instead of one shell per face. Returns the new transform
-    name.
-    """
-    cmds = _require_cmds()
-    api = _require_api()
-    native = _ensure_native()
-
-    model = Model.load(path)
-
-    geometry_path = os.path.splitext(path)[0] + ".krsgeo"
-    with open(geometry_path, "rb") as fh:
-        data = fh.read()
-
-    verts_flat, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
-        data, "Y", _INTERNAL_METERS_PER_UNIT
-    )
-
-    points = api.MPointArray()
-    for i in range(0, len(verts_flat), 3):
-        points.append(api.MPoint(verts_flat[i], verts_flat[i + 1], verts_flat[i + 2]))
-
-    counts = api.MIntArray()
-    for i in range(len(offsets) - 1):
-        counts.append(offsets[i + 1] - offsets[i])
-
-    connects = api.MIntArray()
-    for index in indices:
-        connects.append(index)
-
-    fn_mesh = api.MFnMesh()
-    fn_mesh.create(points, counts, connects)
-    if corner_uvs is not None:
-        u_values, v_values, uv_indices = _weld_uv_corners(indices, corner_uvs)
-        fn_mesh.setUVs(array("f", u_values), array("f", v_values))
-        fn_mesh.assignUVs(counts, array("i", uv_indices))
-
-    shape_path = fn_mesh.name()
-    transform = cmds.listRelatives(shape_path, parent=True, fullPath=True)[0]
-    transform = cmds.rename(transform, model.name)
-
-    engines = [_ensure_material(cmds, slot)[0] for slot in model.material_slots]
-    shapes = cmds.listRelatives(transform, shapes=True, fullPath=True) or []
-    if engines and shapes:
-        shape = shapes[0]
-        groups = {}
-        for face, slot in enumerate(face_slots or []):
-            if 0 <= slot < len(engines):
-                groups.setdefault(slot, []).append(face)
-        if not groups:
-            # No assignment recorded: the whole mesh takes the first slot.
-            groups = {0: list(range(len(offsets) - 1))}
-        for slot, faces in groups.items():
-            cmds.sets(_face_components(shape, faces), edit=True, forceElement=engines[slot])
-
-    cmds.select(transform, replace=True)
-    return transform
+    """Import a ``.krsm`` + ``.krsgeo`` pair; the orchestration is in :meth:`DccPlugin.import_model`."""
+    return _PLUGIN.import_model(path)
 
 
 def _face_components(shape, faces):
@@ -720,15 +657,59 @@ class MayaPlugin(DccPlugin):
         cmds = _require_cmds()
         return _apply_material_def(cmds, slot, definition, options.get("reuse_existing", True))
 
+    def create_model_mesh(
+        self, model, verts_flat, offsets, indices, corner_uvs, face_slots, name=None, **options
+    ):
+        """Build the mesh, its shading engines and its per-face assignment; select the transform."""
+        cmds = _require_cmds()
+        api = _require_api()
+
+        points = api.MPointArray()
+        for i in range(0, len(verts_flat), 3):
+            points.append(api.MPoint(verts_flat[i], verts_flat[i + 1], verts_flat[i + 2]))
+
+        counts = api.MIntArray()
+        for i in range(len(offsets) - 1):
+            counts.append(offsets[i + 1] - offsets[i])
+
+        connects = api.MIntArray()
+        for index in indices:
+            connects.append(index)
+
+        fn_mesh = api.MFnMesh()
+        fn_mesh.create(points, counts, connects)
+        if corner_uvs is not None:
+            u_values, v_values, uv_indices = _weld_uv_corners(indices, corner_uvs)
+            fn_mesh.setUVs(array("f", u_values), array("f", v_values))
+            fn_mesh.assignUVs(counts, array("i", uv_indices))
+
+        shape_path = fn_mesh.name()
+        transform = cmds.listRelatives(shape_path, parent=True, fullPath=True)[0]
+        transform = cmds.rename(transform, model.name)
+
+        engines = [_ensure_material(cmds, slot)[0] for slot in model.material_slots]
+        shapes = cmds.listRelatives(transform, shapes=True, fullPath=True) or []
+        if engines and shapes:
+            shape = shapes[0]
+            groups = {}
+            for face, slot in enumerate(face_slots or []):
+                if 0 <= slot < len(engines):
+                    groups.setdefault(slot, []).append(face)
+            if not groups:
+                # No assignment recorded: the whole mesh takes the first slot.
+                groups = {0: list(range(len(offsets) - 1))}
+            for slot, faces in groups.items():
+                cmds.sets(_face_components(shape, faces), edit=True, forceElement=engines[slot])
+
+        cmds.select(transform, replace=True)
+        return transform
+
     def material_slots(self, mesh):
         return _mesh_material_map(_require_cmds(), _require_api(), mesh[2])
 
     def create_empty(self, name):
         # A group with no members is Maya's empty transform.
         return _require_cmds().group(empty=True, name=name)
-
-    def import_model(self, path, name=None):
-        return import_model(path)
 
     def set_parent(self, child, parent):
         moved = _require_cmds().parent(child, parent)

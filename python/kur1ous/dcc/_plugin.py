@@ -470,13 +470,53 @@ class DccPlugin(ABC):
     # the format's own order and hands each item to a primitive, so a host never sorts,
     # guesses, or re-implements the format.
 
-    @abstractmethod
-    def import_model(self, path, name=None):
+    def geometry_up_axis(self) -> str:
+        """The axis decoded geometry is expressed in for this host's scene.
+
+        Blender and 3ds Max decode Z-up; Maya and Houdini Y-up. The default is the host's
+        ``up_axis``, and a caller may override it per import.
+        """
+        return self.up_axis
+
+    def geometry_metres_per_unit(self) -> float:
+        """One canonical metre in this host's scene units (the host's own conversion)."""
+        return self.metres_per_unit()
+
+    def create_model_mesh(
+        self, model, verts, offsets, indices, corner_uvs, face_slots, name=None, **options
+    ):
+        """Create a host mesh from decoded geometry: the model's slots, then its per-face mapping.
+
+        ``name`` is a hint for the container a host creates; Houdini places each model in its own
+        object, so it uses it.
+        """
+        raise NotImplementedError(
+            f"model import is not implemented for {getattr(self, 'name', type(self).__name__)} yet"
+        )
+
+    def import_model(self, path, name=None, **options):
         """Import a ``.krsm`` + ``.krsgeo`` pair and return the node it created.
 
-        ``name`` is the layout node's name and is a hint a host may use for the container
-        it creates — Houdini puts each placement in its own object, so it does.
+        The payload is read, decoded for this host's axis and unit, and handed to
+        :meth:`create_model_mesh` with the model's material slots and the geometry's per-face
+        assignment - so no host repeats the file handling or the decode.
         """
+        from kur1ous import _ensure_native
+
+        native = _ensure_native()
+        model = Model.load(path)
+        geometry_path = os.path.splitext(path)[0] + ".krsgeo"
+        with open(geometry_path, "rb") as handle:
+            payload = handle.read()
+
+        verts, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
+            payload,
+            options.get("up_axis") or self.geometry_up_axis(),
+            self.geometry_metres_per_unit(),
+        )
+        return self.create_model_mesh(
+            model, verts, offsets, indices, corner_uvs, face_slots, name, path=path, **options
+        )
 
     def export_model(self, path, encoding="ascii", selection=None, layout=None, bake=None):
         """Export every mesh under ``selection`` as a ``.krsm`` model (plus its ``.krsgeo``).

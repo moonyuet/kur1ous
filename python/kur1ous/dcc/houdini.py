@@ -35,7 +35,6 @@ from kur1ous.dcc._look import (
     as_scalar,
 )
 from kur1ous.look import Look
-from kur1ous.model import Model
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
@@ -801,70 +800,8 @@ def _install_hda(hou, cache):
 
 
 def import_model(path, node=None, cache=False):
-    """Import a ``.krsm`` + ``.krsgeo`` pair as a hidden custom node.
-
-    Ensures the ``kur1ous::krsgeo`` digital asset is installed with hidden
-    contents (so the decode logic can't be read or edited), then creates an
-    instance with ``file`` and ``sceneup`` set. When ``cache`` is true the
-    cached decode variant is used. The node is created inside ``node`` (or a
-    new geo container when omitted) and its path is returned. ``scene_up`` is
-    the target scene's up axis.
-    """
-    hou = _require_hou()
-    model = Model.load(path)
-    geometry_path = os.path.splitext(path)[0] + ".krsgeo"
-
-    face_slots = None
-    if model.material_slots:
-        # The decoded geometry lives inside the created node, so the per-polygon
-        # assignment is read from the sidecar here and written with a Material SOP
-        # downstream of that node (see _assign_materials).
-        with open(geometry_path, "rb") as fh:
-            _verts, _offsets, _indices, _uvs, face_slots = _ensure_native().decode_geometry_full(
-                fh.read(), "Y", _scene_unit_scale(hou)
-            )
-
-    if node is None:
-        container = hou.node("/obj").createNode("geo", model.name)
-        container.setDisplayFlag(True)
-        container.setCurrent(True, clear_all_selected=True)
-    else:
-        container = hou.node(node) if isinstance(node, str) else node
-
-    node_type = _install_hda(hou, cache)
-    if node_type is not None:
-        sop = container.createNode(node_type.name(), model.name)
-        if sop.parm("file") is not None:
-            sop.parm("file").set(geometry_path)
-            sop.parm("sceneup").set("Y")
-            sop.setDisplayFlag(True)
-            sop.setRenderFlag(True)
-            sop.allowEditingOfContents(False)
-            _assign_materials(hou, sop, model.material_slots, face_slots)
-            return sop.path()
-        sop.destroy()
-
-    # Fallback (e.g. createDigitalAsset unavailable): a subnet with a
-    # soft-locked decode node, so it still cooks but can't be edited.
-    subnet = container.createNode("subnet", model.name)
-    subnet.addSpareParmTuple(hou.StringParmTemplate("file", "KRS Geometry", 1))
-    subnet.addSpareParmTuple(hou.StringParmTemplate("sceneup", "Up Axis", 1))
-    subnet.parm("file").set(geometry_path)
-    subnet.parm("sceneup").set("Y")
-
-    decode = subnet.createNode("python", "decode")
-    decode.parm("python").set(_DECODE_CODE_CACHE if cache else _DECODE_CODE)
-    decode.hide(True)
-    decode.setDisplayFlag(True)
-    decode.setRenderFlag(True)
-    decode.allowEditingOfContents(False)
-
-    subnet.setDisplayFlag(True)
-    subnet.setRenderFlag(True)
-    subnet.allowEditingOfContents(False)
-    _assign_materials(hou, subnet, model.material_slots, face_slots)
-
-    return subnet.path()
+    """Import a ``.krsm`` + ``.krsgeo`` pair; the orchestration is in :meth:`DccPlugin.import_model`."""
+    return _PLUGIN.import_model(path, node=node, cache=cache)
 
 
 def import_layout(path, models=None):
@@ -1039,19 +976,75 @@ class HoudiniPlugin(DccPlugin):
         )
         return []
 
+    def create_model_mesh(
+        self, model, verts, offsets, indices, corner_uvs, face_slots, name=None, path=None, **options
+    ):
+        """Build the host mesh from decoded geometry; see :meth:`DccPlugin.create_model_mesh`."""
+        hou = _require_hou()
+        node = options.get("node")
+        cache = options.get("cache", False)
+        geometry_path = os.path.splitext(path)[0] + ".krsgeo"
+
+        face_slots = None
+        if model.material_slots:
+            # The decoded geometry lives inside the created node, so the per-polygon
+            # assignment is read from the sidecar here and written with a Material SOP
+            # downstream of that node (see _assign_materials).
+            with open(geometry_path, "rb") as fh:
+                _verts, _offsets, _indices, _uvs, face_slots = _ensure_native().decode_geometry_full(
+                    fh.read(), "Y", _scene_unit_scale(hou)
+                )
+
+        if node is None:
+            container = hou.node("/obj").createNode("geo", model.name)
+            container.setDisplayFlag(True)
+            container.setCurrent(True, clear_all_selected=True)
+        else:
+            container = hou.node(node) if isinstance(node, str) else node
+
+        node_type = _install_hda(hou, cache)
+        if node_type is not None:
+            sop = container.createNode(node_type.name(), model.name)
+            if sop.parm("file") is not None:
+                sop.parm("file").set(geometry_path)
+                sop.parm("sceneup").set("Y")
+                sop.setDisplayFlag(True)
+                sop.setRenderFlag(True)
+                sop.allowEditingOfContents(False)
+                _assign_materials(hou, sop, model.material_slots, face_slots)
+                return sop.path()
+            sop.destroy()
+
+        # Fallback (e.g. createDigitalAsset unavailable): a subnet with a
+        # soft-locked decode node, so it still cooks but can't be edited.
+        subnet = container.createNode("subnet", model.name)
+        subnet.addSpareParmTuple(hou.StringParmTemplate("file", "KRS Geometry", 1))
+        subnet.addSpareParmTuple(hou.StringParmTemplate("sceneup", "Up Axis", 1))
+        subnet.parm("file").set(geometry_path)
+        subnet.parm("sceneup").set("Y")
+
+        decode = subnet.createNode("python", "decode")
+        decode.parm("python").set(_DECODE_CODE_CACHE if cache else _DECODE_CODE)
+        decode.hide(True)
+        decode.setDisplayFlag(True)
+        decode.setRenderFlag(True)
+        decode.allowEditingOfContents(False)
+
+        subnet.setDisplayFlag(True)
+        subnet.setRenderFlag(True)
+        subnet.allowEditingOfContents(False)
+        _assign_materials(hou, subnet, model.material_slots, face_slots)
+
+        return subnet.path()
+
+
+
     def material_slots(self, mesh):
         return _material_slot_map(_material_paths(_require_hou(), mesh[2], mesh[1]))
 
     def create_empty(self, name):
         # An OBJ Null is a transform with nothing in it.
         return _require_hou().node("/obj").createNode("null", name)
-
-    def import_model(self, path, name=None):
-        hou = _require_hou()
-        stem = name or os.path.splitext(os.path.basename(path))[0]
-        container = hou.node("/obj").createNode("geo", stem)
-        import_model(path, node=container)
-        return container
 
     def set_parent(self, child, parent):
         # Houdini parents OBJ nodes through their input, which is what import_layout writes.

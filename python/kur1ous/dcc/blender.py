@@ -18,7 +18,6 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from kur1ous import _ensure_native  # noqa: E402
 from kur1ous.assigner import AssignmentReport, MatchPolicy  # noqa: E402
 from kur1ous.dcc._look import (  # noqa: E402
     COLOR_CHANNELS,
@@ -28,7 +27,6 @@ from kur1ous.dcc._look import (  # noqa: E402
     as_scalar,
 )
 from kur1ous.look import Look  # noqa: E402
-from kur1ous.model import Model  # noqa: E402
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 bl_info = {
@@ -234,59 +232,8 @@ def export_model(obj, path: str, encoding: str = "ascii", layout=None, bake=None
 
 
 def import_model(path: str, up_axis: str = "Z"):
-    """Rebuild a mesh in the scene from a ``.krsm`` model + its ``.krsgeo`` blob.
-
-    Creates the mesh geometry, material slots, and a scene object. ``up_axis``
-    is the axis the data is converted into: "Z" for Blender's Z-up scene (the
-    default), "Y" to keep the data Y-up. Returns the new object.
-    """
-    bpy = _require_bpy()
-    native = _ensure_native()
-    np = _numpy()
-    model = Model.load(path)
-
-    geometry_path = os.path.splitext(path)[0] + ".krsgeo"
-    with open(geometry_path, "rb") as fh:
-        data = fh.read()
-
-    verts_flat, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
-        data, up_axis, _scene_unit_scale(bpy)
-    )
-    verts = np.asarray(verts_flat, dtype=np.float32).reshape(-1, 3)
-    polys = [indices[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
-
-    mesh = bpy.data.meshes.new(model.name)
-    mesh.from_pydata(verts, [], polys)
-    mesh.update()
-    if corner_uvs is not None:
-        uv_layer = mesh.uv_layers.new(name="UVMap")
-        uv_layer.data.foreach_set("uv", np.asarray(corner_uvs, dtype=np.float32))
-
-    for slot_name in model.material_slots:
-        material = bpy.data.materials.new(slot_name or model.name + ".slot")
-        mesh.materials.append(material)
-
-    # Per-face materials, when the sidecar recorded them. With no mapping every
-    # polygon keeps index 0, which is exactly "all faces use slot 0".
-    if face_slots is not None:
-        for polygon, slot in zip(mesh.polygons, face_slots):
-            if 0 <= int(slot) < len(model.material_slots):
-                polygon.material_index = int(slot)
-
-    obj = bpy.data.objects.new(model.name, mesh)
-    collection = getattr(bpy.context, "collection", None) or bpy.context.scene.collection
-    collection.objects.link(obj)
-
-    view_layer = getattr(bpy.context, "view_layer", None)
-    if view_layer is not None:
-        try:
-            bpy.ops.object.select_all(action="DESELECT")
-        except RuntimeError:
-            pass
-        obj.select_set(True)
-        view_layer.objects.active = obj
-
-    return obj
+    """Import a ``.krsm`` + ``.krsgeo`` pair; the orchestration is in :meth:`DccPlugin.import_model`."""
+    return _PLUGIN.import_model(path, up_axis=up_axis)
 
 
 def import_layout(path, models=None):
@@ -582,6 +529,48 @@ class BlenderPlugin(DccPlugin):
                     material_slot.material = material
         return []
 
+    def create_model_mesh(
+        self, model, verts_flat, offsets, indices, corner_uvs, face_slots, name=None, **options
+    ):
+        """Build the mesh, its material slots and its per-face assignment; select and activate it."""
+        bpy = _require_bpy()
+        np = _numpy()
+
+        verts = np.asarray(verts_flat, dtype=np.float32).reshape(-1, 3)
+        polys = [indices[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
+
+        mesh = bpy.data.meshes.new(model.name)
+        mesh.from_pydata(verts, [], polys)
+        mesh.update()
+        if corner_uvs is not None:
+            uv_layer = mesh.uv_layers.new(name="UVMap")
+            uv_layer.data.foreach_set("uv", np.asarray(corner_uvs, dtype=np.float32))
+
+        for slot_name in model.material_slots:
+            material = bpy.data.materials.new(slot_name or model.name + ".slot")
+            mesh.materials.append(material)
+
+        # Per-face materials, when the sidecar recorded them. With no mapping every polygon keeps
+        # index 0, which is exactly "all faces use slot 0".
+        if face_slots is not None:
+            for polygon, slot in zip(mesh.polygons, face_slots):
+                if 0 <= int(slot) < len(model.material_slots):
+                    polygon.material_index = int(slot)
+
+        obj = bpy.data.objects.new(model.name, mesh)
+        collection = getattr(bpy.context, "collection", None) or bpy.context.scene.collection
+        collection.objects.link(obj)
+
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            try:
+                bpy.ops.object.select_all(action="DESELECT")
+            except RuntimeError:
+                pass
+            obj.select_set(True)
+            view_layer.objects.active = obj
+        return obj
+
     def material_slots(self, mesh):
         # Blender's per-polygon material index already indexes the recorded slots.
         return (
@@ -594,9 +583,6 @@ class BlenderPlugin(DccPlugin):
         empty = bpy.data.objects.new(name, None)
         bpy.context.scene.collection.objects.link(empty)
         return empty
-
-    def import_model(self, path, name=None):
-        return import_model(path)
 
     def set_parent(self, child, parent):
         from mathutils import Matrix

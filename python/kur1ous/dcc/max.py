@@ -26,11 +26,9 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from kur1ous import _ensure_native
 from kur1ous.assigner import AssignmentReport, MatchPolicy
 from kur1ous.dcc._look import DEFAULT_POLICY, LookApplication, as_rgb, as_scalar
 from kur1ous.look import Look
-from kur1ous.model import Model
 from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
@@ -410,102 +408,8 @@ def _add_uv_modifier(rt, obj, kind):
 
 
 def import_model(path, uv_modifier=None):
-    """Rebuild an Editable Mesh from a ``.krsm`` model + its ``.krsgeo`` blob.
-
-    Creates the mesh geometry, writes the decoded UVs to map channel 1,
-    assigns placeholder materials, and selects the new object. Geometry is
-    decoded straight into 3ds Max's Z-up system units, so the decoded vertices
-    are used exactly as they are.
-
-    ``uv_modifier`` optionally stacks a UV modifier on the new object:
-    ``"unwrap"`` adds an Unwrap UVW modifier (channel 1, edited in place, so
-    the imported UVs are preserved), ``"uvwmap"`` adds a UVW Map modifier
-    (procedural projection that replaces channel 1 — see ``_add_uv_modifier``).
-    Returns the new object.
-    """
-    rt = _require_pymxs()
-    native = _ensure_native()
-
-    model = Model.load(path)
-
-    geometry_path = os.path.splitext(path)[0] + ".krsgeo"
-    with open(geometry_path, "rb") as fh:
-        data = fh.read()
-
-    # Z-up: canonical space is Y-up, so decode straight into 3ds Max's Z-up
-    # system units. The vertices are used as-is — no extra vertex rotation and
-    # no extra scaling, both of which only compensated for the old export's
-    # double transform.
-    verts_flat, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
-        data, "Z", _scene_unit_scale(rt)
-    )
-
-    verts = [
-        (verts_flat[i], verts_flat[i + 1], verts_flat[i + 2])
-        for i in range(0, len(verts_flat), 3)
-    ]
-
-    # 3ds Max mesh faces are triangles, so fan-triangulate decoded polygons. The
-    # per-face material index is carried along per polygon and repeated across the
-    # triangles it fans out into.
-    tris = []
-    tri_uvs = []
-    tri_slots = []
-    for p in range(len(offsets) - 1):
-        start, end = offsets[p], offsets[p + 1]
-        face = indices[start:end]
-        for j in range(1, len(face) - 1):
-            tris.append((face[0], face[j], face[j + 1]))
-            if corner_uvs is not None:
-                tri_uvs.extend((start, start + j, start + j + 1))
-            if face_slots is not None:
-                tri_slots.append(int(face_slots[p]))
-
-    # Build a TriMesh value, then convert it into an Editable_Mesh scene node.
-    # Size the mesh via its properties rather than constructor keywords, which
-    # not every 3ds Max release applies reliably. Assigning the value to a
-    # node's `.mesh` property does not stick in 3ds Max 2027, so use convertTo.
-    mesh = rt.mesh()
-    mesh.numverts = len(verts)
-    mesh.numfaces = len(tris)
-    for i, (x, y, z) in enumerate(verts):
-        rt.setVert(mesh, i + 1, rt.point3(x, y, z))
-    for i, (a, b, c) in enumerate(tris):
-        rt.setFace(mesh, i + 1, rt.point3(a + 1, b + 1, c + 1))
-    # UVs are written after convertTo: a TriMesh *value* cannot be given
-    # TVFaces, so the map channel is built on the scene node instead
-    # (see _apply_corner_uvs).
-    rt.update(mesh)
-    obj = rt.convertTo(mesh, rt.Editable_mesh)
-    obj.name = model.name
-    rt.resetTransform(obj)
-    rt.resetScale(obj)
-    rt.update(obj)
-
-    if corner_uvs is not None:
-        _apply_corner_uvs(rt, obj, tris, tri_uvs, corner_uvs)
-        rt.update(obj)
-
-    rt.select(obj)
-
-    if verts and int(rt.getNumVerts(obj)) == 0:
-        raise RuntimeError("failed to assign decoded mesh to the Editable_Mesh node")
-
-    _assign_materials(rt, obj, model)
-
-    # Per-face materials: Max reads a face's material id as an index into the
-    # multi-material's sub-materials, so id = slot + 1. Faces with no recorded
-    # mapping keep Max's default id, which addresses the first sub-material.
-    if tri_slots and model.material_slots:
-        for face, slot in enumerate(tri_slots):
-            if 0 <= slot < len(model.material_slots):
-                rt.setFaceMatID(obj, face + 1, slot + 1)
-        rt.update(obj)
-
-    if uv_modifier is not None:
-        _add_uv_modifier(rt, obj, uv_modifier)
-
-    return obj
+    """Import a ``.krsm`` + ``.krsgeo`` pair; the orchestration is in :meth:`DccPlugin.import_model`."""
+    return _PLUGIN.import_model(path, uv_modifier=uv_modifier)
 
 
 def import_layout(path, models=None):
@@ -776,6 +680,81 @@ class MaxPlugin(DccPlugin):
         rt.update(mesh)
         return []
 
+    def create_model_mesh(
+        self, model, verts_flat, offsets, indices, corner_uvs, face_slots, name=None, **options
+    ):
+        """Build the host mesh from decoded geometry; see :meth:`DccPlugin.create_model_mesh`."""
+        rt = _require_pymxs()
+        uv_modifier = options.get("uv_modifier")
+        verts = [
+            (verts_flat[i], verts_flat[i + 1], verts_flat[i + 2])
+            for i in range(0, len(verts_flat), 3)
+        ]
+
+        # 3ds Max mesh faces are triangles, so fan-triangulate decoded polygons. The
+        # per-face material index is carried along per polygon and repeated across the
+        # triangles it fans out into.
+        tris = []
+        tri_uvs = []
+        tri_slots = []
+        for p in range(len(offsets) - 1):
+            start, end = offsets[p], offsets[p + 1]
+            face = indices[start:end]
+            for j in range(1, len(face) - 1):
+                tris.append((face[0], face[j], face[j + 1]))
+                if corner_uvs is not None:
+                    tri_uvs.extend((start, start + j, start + j + 1))
+                if face_slots is not None:
+                    tri_slots.append(int(face_slots[p]))
+
+        # Build a TriMesh value, then convert it into an Editable_Mesh scene node.
+        # Size the mesh via its properties rather than constructor keywords, which
+        # not every 3ds Max release applies reliably. Assigning the value to a
+        # node's `.mesh` property does not stick in 3ds Max 2027, so use convertTo.
+        mesh = rt.mesh()
+        mesh.numverts = len(verts)
+        mesh.numfaces = len(tris)
+        for i, (x, y, z) in enumerate(verts):
+            rt.setVert(mesh, i + 1, rt.point3(x, y, z))
+        for i, (a, b, c) in enumerate(tris):
+            rt.setFace(mesh, i + 1, rt.point3(a + 1, b + 1, c + 1))
+        # UVs are written after convertTo: a TriMesh *value* cannot be given
+        # TVFaces, so the map channel is built on the scene node instead
+        # (see _apply_corner_uvs).
+        rt.update(mesh)
+        obj = rt.convertTo(mesh, rt.Editable_mesh)
+        obj.name = model.name
+        rt.resetTransform(obj)
+        rt.resetScale(obj)
+        rt.update(obj)
+
+        if corner_uvs is not None:
+            _apply_corner_uvs(rt, obj, tris, tri_uvs, corner_uvs)
+            rt.update(obj)
+
+        rt.select(obj)
+
+        if verts and int(rt.getNumVerts(obj)) == 0:
+            raise RuntimeError("failed to assign decoded mesh to the Editable_Mesh node")
+
+        _assign_materials(rt, obj, model)
+
+        # Per-face materials: Max reads a face's material id as an index into the
+        # multi-material's sub-materials, so id = slot + 1. Faces with no recorded
+        # mapping keep Max's default id, which addresses the first sub-material.
+        if tri_slots and model.material_slots:
+            for face, slot in enumerate(tri_slots):
+                if 0 <= slot < len(model.material_slots):
+                    rt.setFaceMatID(obj, face + 1, slot + 1)
+            rt.update(obj)
+
+        if uv_modifier is not None:
+            _add_uv_modifier(rt, obj, uv_modifier)
+
+        return obj
+
+
+
     def material_slots(self, mesh):
         # Face slots need the snapshot, so they come from mesh_geometry instead.
         return _material_slots(_require_pymxs(), mesh), None
@@ -794,9 +773,6 @@ class MaxPlugin(DccPlugin):
         dummy = rt.Dummy()
         dummy.name = name
         return dummy
-
-    def import_model(self, path, name=None):
-        return import_model(path)
 
     def set_parent(self, child, parent):
         child.parent = parent
