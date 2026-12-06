@@ -335,3 +335,243 @@ mod tests {
         assert!(error.to_string().contains("krsf"), "{error}");
     }
 }
+
+
+// -- The bundled form -------------------------------------------------------
+//
+// A cache normally leaves its payloads in a store beside it. Bundling puts them in the same
+// container, the way a combo embeds its geometry, and keeps the manifest's addressing: every frame
+// still names its geometry by content address, so `unpack` proves the bundle carries exactly the
+// payloads the manifest references - no more, no fewer, each hashing to the address a frame names,
+// and each the uncompressed size that frame declared.
+
+use kur1ous_index::{build_container_multi, Index, RecordSpec};
+
+/// Why a cache could not be bundled or unbundled.
+#[derive(Debug)]
+pub enum BundleError {
+    /// The manifest could not be encoded.
+    Encode(EncodeError),
+    /// The manifest could not be decoded.
+    Member(MemberError),
+    /// The first record is not a cache manifest.
+    NotACache,
+    /// A record after the manifest is not geometry, or the same payload appears twice.
+    RecordOrder,
+    /// A frame names a payload the bundle does not carry.
+    MissingPayload([u8; 32]),
+    /// The bundle carries a payload no frame names.
+    UnreferencedPayload([u8; 32]),
+    /// A payload's bytes do not hash to the address the manifest names.
+    AddressMismatch { expected: [u8; 32], found: [u8; 32] },
+    /// A frame's declared uncompressed size and its payload's length disagree.
+    SizeMismatch { address: [u8; 32], declared: u64, found: u64 },
+}
+
+impl std::fmt::Display for BundleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BundleError::Encode(error) => write!(formatter, "{error}"),
+            BundleError::Member(error) => write!(formatter, "{error}"),
+            BundleError::NotACache => write!(formatter, "the first record is not a cache manifest"),
+            BundleError::RecordOrder => write!(formatter, "the records are not the manifest's payloads"),
+            BundleError::MissingPayload(address) => {
+                write!(formatter, "no payload for {}", hex(address))
+            }
+            BundleError::UnreferencedPayload(address) => {
+                write!(formatter, "payload {} is named by no frame", hex(address))
+            }
+            BundleError::AddressMismatch { expected, found } => write!(
+                formatter,
+                "payload hashes to {} but the manifest names {}",
+                hex(found),
+                hex(expected)
+            ),
+            BundleError::SizeMismatch { address, declared, found } => write!(
+                formatter,
+                "payload {} is {found} bytes, the frame declared {declared}",
+                hex(address)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+impl From<EncodeError> for BundleError {
+    fn from(error: EncodeError) -> Self {
+        BundleError::Encode(error)
+    }
+}
+
+impl From<MemberError> for BundleError {
+    fn from(error: MemberError) -> Self {
+        BundleError::Member(error)
+    }
+}
+
+fn hex(address: &[u8; 32]) -> String {
+    address.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Cache {
+    /// The distinct payload addresses this cache names, in first-appearance order.
+    pub fn unique_addresses(&self) -> Vec<[u8; 32]> {
+        let mut seen: Vec<[u8; 32]> = Vec::new();
+        for frame in &self.frames {
+            if !seen.contains(&frame.geometry) {
+                seen.push(frame.geometry);
+            }
+        }
+        seen
+    }
+
+    /// One container: the manifest record, then each distinct payload once, in first-appearance order.
+    pub fn bundle(&self, payloads: &[([u8; 32], &[u8])]) -> Result<Vec<u8>, BundleError> {
+        let manifest = self.encode()?;
+        let mut records = vec![RecordSpec::new(RecordKind::Cache, VERSION, &manifest)];
+        let mut carried: Vec<Vec<u8>> = Vec::new();
+        for address in self.unique_addresses() {
+            let bytes = payloads
+                .iter()
+                .find(|(candidate, _)| *candidate == address)
+                .map(|(_, bytes)| *bytes)
+                .ok_or(BundleError::MissingPayload(address))?;
+            let found = kur1ous_hash::sha256(bytes);
+            if found != address {
+                return Err(BundleError::AddressMismatch { expected: address, found });
+            }
+            if let Some(frame) = self.frames.iter().find(|frame| frame.geometry == address) {
+                if frame.size != bytes.len() as u64 {
+                    return Err(BundleError::SizeMismatch {
+                        address,
+                        declared: frame.size,
+                        found: bytes.len() as u64,
+                    });
+                }
+            }
+            carried.push(bytes.to_vec());
+        }
+        for bytes in &carried {
+            records.push(RecordSpec::new(RecordKind::Geometry, VERSION, bytes));
+        }
+        Ok(build_container_multi(&records))
+    }
+
+    /// Read a bundle back: the manifest and its payloads, in the order the manifest first named them.
+    pub fn unpack(bytes: &[u8]) -> Result<(Cache, Vec<([u8; 32], Vec<u8>)>), BundleError> {
+        let index = Index::from_bytes(bytes);
+        let records = index.records().ok_or(BundleError::NotACache)?;
+        let first = records.first().ok_or(BundleError::NotACache)?;
+        if first.kind() != RecordKind::Cache {
+            return Err(BundleError::NotACache);
+        }
+        let manifest = index.payload(first).ok_or(BundleError::NotACache)?;
+        let cache = Cache::decode(manifest)?;
+
+        let mut payloads: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+        for record in &records[1..] {
+            if record.kind() != RecordKind::Geometry {
+                return Err(BundleError::RecordOrder);
+            }
+            let payload = index.payload(record).ok_or(BundleError::RecordOrder)?;
+            let address = kur1ous_hash::sha256(payload);
+            if !cache.frames.iter().any(|frame| frame.geometry == address) {
+                return Err(BundleError::UnreferencedPayload(address));
+            }
+            if payloads.iter().any(|(candidate, _)| *candidate == address) {
+                return Err(BundleError::RecordOrder);
+            }
+            if let Some(frame) = cache.frames.iter().find(|frame| frame.geometry == address) {
+                if frame.size != payload.len() as u64 {
+                    return Err(BundleError::SizeMismatch {
+                        address,
+                        declared: frame.size,
+                        found: payload.len() as u64,
+                    });
+                }
+            }
+            payloads.push((address, payload.to_vec()));
+        }
+        for address in cache.unique_addresses() {
+            if !payloads.iter().any(|(candidate, _)| *candidate == address) {
+                return Err(BundleError::MissingPayload(address));
+            }
+        }
+        Ok((cache, payloads))
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+
+    fn sample() -> (Cache, Vec<u8>, Vec<u8>) {
+        let still = b"still payload".to_vec();
+        let moved = b"moved payload".to_vec();
+        let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));
+        let frame = |time: f32, address: [u8; 32], bytes: &[u8]| Frame::new(time, address, bytes.len() as u64);
+        let cache = Cache::new(
+            "bundle",
+            vec![
+                frame(0.0, still_address, &still),
+                frame(0.5, moved_address, &moved),
+                frame(1.0, still_address, &still),
+            ],
+        );
+        (cache, still, moved)
+    }
+
+    #[test]
+    fn a_bundle_round_trips_and_carries_each_payload_once() {
+        let (cache, still, moved) = sample();
+        let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));
+        let bundled = cache
+            .bundle(&[(still_address, &still), (moved_address, &moved)])
+            .expect("bundles");
+        assert_eq!(
+            kur1ous_index::record_kinds(&bundled).expect("kinds"),
+            vec![RecordKind::Cache, RecordKind::Geometry, RecordKind::Geometry]
+        );
+        let (read, payloads) = Cache::unpack(&bundled).expect("unpacks");
+        assert_eq!(read, cache);
+        assert_eq!(payloads, vec![(still_address, still), (moved_address, moved)]);
+    }
+
+    #[test]
+    fn a_missing_or_mismatched_payload_is_refused() {
+        let (cache, still, moved) = sample();
+        let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));
+        assert!(matches!(
+            cache.bundle(&[(still_address, &still)]).unwrap_err(),
+            BundleError::MissingPayload(address) if address == moved_address
+        ));
+        assert!(matches!(
+            cache.bundle(&[(still_address, b"wrong"), (moved_address, &moved)]).unwrap_err(),
+            BundleError::AddressMismatch { expected, found }
+                if expected == still_address && found == kur1ous_hash::sha256(b"wrong")
+        ));
+    }
+
+    #[test]
+    fn unpack_refuses_a_payload_no_frame_names_and_a_wrong_first_record() {
+        let (cache, still, moved) = sample();
+        let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));
+        let bundled = cache
+            .bundle(&[(still_address, &still), (moved_address, &moved)])
+            .expect("bundles");
+        let extra = kur1ous_hash::sha256(b"extra");
+        let with_extra = build_container_multi(&[
+            RecordSpec::new(RecordKind::Cache, VERSION, &cache.encode().expect("manifest")),
+            RecordSpec::new(RecordKind::Geometry, VERSION, &still),
+            RecordSpec::new(RecordKind::Geometry, VERSION, b"extra"),
+        ]);
+        assert!(matches!(
+            Cache::unpack(&with_extra).unwrap_err(),
+            BundleError::UnreferencedPayload(address) if address == extra
+        ));
+        let not_a_cache = build_container_multi(&[RecordSpec::new(RecordKind::Look, VERSION, b"{}")]);
+        assert!(matches!(Cache::unpack(&not_a_cache).unwrap_err(), BundleError::NotACache));
+        assert_eq!(Cache::unpack(&bundled).expect("still reads").0, cache);
+    }
+}

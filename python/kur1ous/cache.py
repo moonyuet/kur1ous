@@ -19,9 +19,10 @@ cache hash stays stable while caches shrink.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ._member import MemberFile
+from . import _ensure_native
 
 #: An unset reference. The core refuses one, because an all-zero address names nothing.
 EMPTY_ADDRESS = b"\x00" * 32
@@ -124,3 +125,38 @@ class Cache(MemberFile):
             name=data["name"],
             frames=[Frame.from_dict(raw) for raw in data.get("frames", [])],
         )
+
+    def bundle(self, payloads: Dict[str, bytes]) -> bytes:
+        """One container: the manifest record, then each distinct payload once.
+
+        ``payloads`` maps a hex address to its bytes. The core verifies each one against the address
+        the manifest names and the size its frame declared, and refuses a missing or mismatched
+        payload - so a bundle cannot carry something the manifest does not describe.
+        """
+        native = _ensure_native()
+        return bytes(
+            native.bundle_cache(
+                self.encode(),
+                [(bytes.fromhex(address), bytes(data)) for address, data in payloads.items()],
+            )
+        )
+
+    @classmethod
+    def unpack(cls, data: bytes) -> Tuple["Cache", Dict[str, bytes]]:
+        """Read a bundle back as ``(cache, {hex address: payload})``, verified against the manifest."""
+        native = _ensure_native()
+        manifest, payloads = native.unpack_cache(bytes(data))
+        return cls.decode(bytes(manifest)), {
+            bytes(address).hex(): bytes(payload) for address, payload in payloads
+        }
+
+    def save_bundle(self, path: str, payloads: Dict[str, bytes]) -> None:
+        """Write a bundled cache: the manifest and its payloads in one file."""
+        with open(path, "wb") as handle:
+            handle.write(self.bundle(payloads))
+
+    @classmethod
+    def load_bundle(cls, path: str) -> Tuple["Cache", Dict[str, bytes]]:
+        """Read a bundled cache written by :meth:`save_bundle`."""
+        with open(path, "rb") as handle:
+            return cls.unpack(handle.read())

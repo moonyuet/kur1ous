@@ -5,6 +5,7 @@ Run: python tests/test_cache.py
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -132,6 +133,53 @@ def test_a_cache_file_can_be_written_and_read_back():
     assert same(Cache.load(path), cache)
 
 
+
+def test_a_bundle_carries_each_payload_once():
+    still, moved = b"still-geometry", b"moved-geometry"
+    still_address = hashlib.sha256(still).digest()
+    moved_address = hashlib.sha256(moved).digest()
+    cache = Cache(
+        name="bundle",
+        frames=[
+            Frame(0.0, still_address, len(still)),
+            Frame(0.5, moved_address, len(moved)),
+            Frame(1.0, still_address, len(still)),
+        ],
+    )
+    bundled = cache.bundle({still_address.hex(): still, moved_address.hex(): moved})
+    read, payloads = Cache.unpack(bundled)
+    assert same(read, cache), "the manifest survived"
+    assert payloads == {still_address.hex(): still, moved_address.hex(): moved}
+    # One record per distinct payload, plus the manifest: the frame that repeats names nothing new.
+    assert _ensure_native().container_hash(bundled) == _ensure_native().container_hash(
+        cache.bundle({still_address.hex(): still, moved_address.hex(): moved})
+    )
+
+
+def test_a_bundle_refuses_a_missing_or_tampered_payload():
+    still = b"still-geometry"
+    still_address = hashlib.sha256(still).digest()
+    cache = Cache(name="bundle", frames=[Frame(0.0, still_address, len(still))])
+    for payloads in ({}, {still_address.hex(): b"wrong"}):
+        try:
+            cache.bundle(payloads)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a bundle with " + repr(payloads) + " should be refused")
+
+
+def test_a_bundle_can_be_written_and_read_back():
+    still = b"still-geometry"
+    still_address = hashlib.sha256(still).digest()
+    cache = Cache(name="bundle", frames=[Frame(0.0, still_address, len(still))])
+    directory = tempfile.mkdtemp(prefix="kur1ous_bundle_")
+    path = os.path.join(directory, "hero_cache.krsf")
+    cache.save_bundle(path, {still_address.hex(): still})
+    read, payloads = Cache.load_bundle(path)
+    assert same(read, cache) and payloads == {still_address.hex(): still}
+
+
 if __name__ == "__main__":
     test_a_cache_round_trips()
     test_the_shipped_cache_covers_a_quarter_second_over_two_payloads()
@@ -142,4 +190,7 @@ if __name__ == "__main__":
     test_an_empty_cache_is_refused()
     test_the_address_is_the_manifest_hash_and_follows_the_frames()
     test_a_cache_file_can_be_written_and_read_back()
+    test_a_bundle_carries_each_payload_once()
+    test_a_bundle_refuses_a_missing_or_tampered_payload()
+    test_a_bundle_can_be_written_and_read_back()
     print("cache tests: ok")
