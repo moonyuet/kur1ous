@@ -10,10 +10,11 @@ set -e
 echo "pre-push: cargo test --workspace"
 cargo test --workspace --quiet || { echo "pre-push: cargo tests failed, not pushing"; exit 1; }
 
-for suite in test_rig test_camera test_material_store test_python_api test_layout_apply \
-             test_look_plan test_assigner test_geometry_codec test_recursive_export; do
-    ./.venv/Scripts/python.exe "tests/$suite.py" >/dev/null \
-        || { echo "pre-push: tests/$suite.py failed, not pushing"; exit 1; }
+# Every DCC-free suite, by glob rather than by list: the list went stale when the newer members
+# landed (animation, blend, cache, combo, library, docs) and a green hook then meant less than it said.
+for suite in tests/test_*.py; do
+    ./.venv/Scripts/python.exe "$suite" >/dev/null \
+        || { echo "pre-push: $suite failed, not pushing"; exit 1; }
 done
 
 echo "pre-push: green"

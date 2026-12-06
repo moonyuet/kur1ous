@@ -57,6 +57,8 @@ had to repair twice is what a second list would invite.
 - [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision
   as much as a task) and an `assign`/`plan` CLI that exposes the look logic already in
   `kur1ous.dcc`. `docs/architecture.md` and the format index were refreshed 2026-12-02.
+  *Done when* an `assign`/`plan` CLI exists, and Nuke parity is either implemented or
+  reaffirmed as excluded in writing.
 - [ ] **Member specs** for `.krsr`, `.krsa`, `.krsb`, `.krsf`, `.krsc` and `.krsl` — documented by their
   crate docs and the roadmap today. *Done when* each has a spec beside the older ones, which is worth
   doing when a host outside this repository implements them.

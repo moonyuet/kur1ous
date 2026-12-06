@@ -25,7 +25,10 @@ def main() -> None:
     )
     blocks = re.split(r"^- \[ \]", section, flags=re.M)[1:]
     for name, block in zip(items, blocks):
-        assert "Done when" in block, f"open work item '{name}' has no done-condition"
+        # Emphasis and line wrapping are document formatting, not content: "*Done\n  when*" is
+        # still a done-condition, and a check that reads raw text calls it missing.
+        plain = " ".join(block.replace("*", "").replace("`", "").split())
+        assert "Done when" in plain, f"open work item '{name}' has no done-condition"
     print(f"docs: {len(items)} open items, each with a done-condition")
 
 
