@@ -64,6 +64,56 @@ had to repair twice is what a second list would invite.
   crate docs and the roadmap today. *Done when* each has a spec beside the older ones, which is worth
   doing when a host outside this repository implements them.
 
+## Satellites (later, separate repositories)
+
+Two pieces are designed but deliberately **not built here**: each is its own product with its own
+release cadence, audience and dependencies, and neither should make this workspace heavier. They were
+deferred on 2026-12-06; this section is where the decisions live so a future session does not re-derive
+them. Nothing below is tracked as open work in this repository.
+
+### `kur1ous-optics` — layered keys and visions
+
+The security layer: content-addressed payloads stay in the family's formats, while **who can read
+which layer** becomes explicit.
+
+- **Key hierarchy.** `K_workspace` derives `K_layer` per layer (the layer-specific key) and one
+  `K_view` per **role's ordered layer set** (the interlocking key). A payload's data key is sealed by
+  both, so a role with a layer key but no matching view key cannot open it — that is the
+  "double-encrypted" requirement, and the view transcript (every layer's root address) is what binds
+  layers together and fails closed when a layer is swapped.
+- **Addressing decision (pending).** Plaintext-hash addressing preserves dedupe and cross-file
+  identity and leaks equality; ciphertext-hash hides equality and loses cross-user dedupe. The
+  recommendation is plaintext-hash, documented, so the family's content addressing keeps working.
+- **Custody (pending).** A passphrase-protected `<project>.krskeystore` is the recommendation
+  (works with DCCs and CI); OS keystore and environment variables are the alternatives.
+- **Roles (proposed).** `modeler` (geometry, layout), `look-dev` (geometry, look, materials),
+  `lighter` (look, light), `animator` (rig, animation), `supervisor` (all + the chain key).
+- **Shape.** Rust crate `kur1ous-optics` (hkdf, chacha20poly1305, zeroize) + PyO3 package + `seal`,
+  `open`, `keystore grant` CLI. It consumes the `kur1ous` crates, pinned.
+- **What stays here when it is built:** the envelope **contract** — a reserved record kind
+  (`0x10` proposed) and a `docs/sealed_envelope.md` that fixes the bytes — plus a fake-envelope
+  contract test with no crypto dependency, so this repository never gains one.
+- **Limits to state plainly:** it protects data at rest and from other users on a share. It is not
+  DRM: a user who can run the host app can see what that app renders, and keys in their memory are
+  theirs.
+
+### `kur1ous-enigma` — the visualizer and configurator
+
+A GPU viewer for the family, and later the place where a role's "vision" is visible.
+
+- **Backend:** wgpu 31 with **Vulkan as the primary backend**, falling back to Metal/DX12; headless
+  rendering for tests, software Vulkan (lavapipe/SwiftShader) in CI. Raw Vulkan via `ash` remains
+  possible as a later backend behind the render crate.
+- **Shape:** `enigma-core` (members to a scene, no GPU, unit-tested), `enigma-render` (wgpu),
+  `enigma-ui` (egui), and the `enigma` binary with a headless `render` command.
+- **Phases.** 1: open a model/geometry/combo, orbit, per-face slot colours, an inspector of every
+  record (kind, address, size, verification), golden-image tests. 2: layout, cameras, skeletons,
+  animation and cache playback, store-resolved textures. 3: the configurator — layer toggles as
+  a vision, slot look preview and editing, the library as a palette, and `kur1ous-optics` roles shown
+  as locked or open layers.
+- **Constraint:** GitHub runners have no GPU, so logic tests gate every push and visual tests run on
+  software Vulkan (nightly, tolerant goldens).
+
 ## Layer 1 — assets (content of one thing)
 
 ### Mesh — done, with a third section designed
