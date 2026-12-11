@@ -765,6 +765,101 @@ class MayaPlugin(DccPlugin):
         )
         return camera
 
+    _MAYA_LIGHT_TYPES = {
+        "area": "areaLight",
+        "directional": "directionalLight",
+        "point": "pointLight",
+        "spot": "spotLight",
+        "dome": "ambientLight",
+    }
+    _MAYA_LIGHT_KINDS = {
+        "areaLight": "area",
+        "directionalLight": "directional",
+        "pointLight": "point",
+        "spotLight": "spot",
+        "ambientLight": "dome",
+        "aiSkyDomeLight": "dome",
+    }
+
+    def iter_lights(self, selection=None):
+        cmds = _require_cmds()
+        nodes = list(selection) if selection else (cmds.ls(selection=True) or [])
+        shapes = []
+        light_types = tuple(self._MAYA_LIGHT_KINDS)
+        for node in nodes:
+            if cmds.objectType(node) in light_types:
+                shapes.append(node)
+                continue
+            for shape in cmds.listRelatives(node, shapes=True) or []:
+                if cmds.objectType(shape) in light_types:
+                    shapes.append(shape)
+        return shapes
+
+    def create_light(self, light, name=None):
+        cmds = _require_cmds()
+        kind = str(light.kind).lower()
+        node_type = self._MAYA_LIGHT_TYPES.get(kind, "pointLight")
+        if kind == "dome" and cmds.pluginInfo("mtoa", query=True, loaded=True):
+            node_type = "aiSkyDomeLight"
+        label = name or light.name or "kur1ous_light"
+        shape = cmds.shadingNode(node_type, asLight=True)
+        transform = (cmds.listRelatives(shape, parent=True, fullPath=True) or [shape])[0]
+        transform = cmds.rename(transform, label)
+        shape = (cmds.listRelatives(transform, shapes=True, fullPath=True) or [shape])[0]
+        cmds.setAttr(f"{shape}.intensity", float(light.intensity))
+        cmds.setAttr(
+            f"{shape}.color",
+            float(light.color[0]),
+            float(light.color[1]),
+            float(light.color[2]),
+            type="double3",
+        )
+        if cmds.attributeQuery("aiExposure", node=shape, exists=True):
+            cmds.setAttr(f"{shape}.aiExposure", float(light.exposure))
+        if node_type == "spotLight":
+            if light.cone_angle is not None:
+                cmds.setAttr(f"{shape}.coneAngle", float(light.cone_angle))
+            if light.penumbra_angle is not None:
+                cmds.setAttr(f"{shape}.penumbraAngle", float(light.penumbra_angle))
+        cmds.xform(transform, matrix=self.light_scene_transform(light))
+        return transform
+
+    def read_light(self, node):
+        from kur1ous.light import Light
+
+        cmds = _require_cmds()
+        transform = (cmds.listRelatives(node, parent=True) or [node])[0]
+        node_type = cmds.objectType(node)
+        kind = self._MAYA_LIGHT_KINDS.get(node_type, "point")
+        color_rgb = cmds.getAttr(f"{node}.color")[0]
+        exposure = (
+            float(cmds.getAttr(f"{node}.aiExposure"))
+            if cmds.attributeQuery("aiExposure", node=node, exists=True)
+            else 0.0
+        )
+        cone_angle = (
+            float(cmds.getAttr(f"{node}.coneAngle"))
+            if node_type == "spotLight"
+            else None
+        )
+        penumbra_angle = (
+            float(cmds.getAttr(f"{node}.penumbraAngle"))
+            if node_type == "spotLight"
+            else None
+        )
+        return Light(
+            name=_layout_name(transform),
+            kind=kind,
+            intensity=float(cmds.getAttr(f"{node}.intensity")),
+            exposure=exposure,
+            color=(float(color_rgb[0]), float(color_rgb[1]), float(color_rgb[2])),
+            cone_angle=cone_angle,
+            penumbra_angle=penumbra_angle,
+            transform=self.light_canonical_transform(
+                cmds.xform(transform, query=True, matrix=True)
+            ),
+        )
+
     def iter_skeletons(self, selection=None):
         cmds = _require_cmds()
         nodes = list(selection) if selection else (cmds.ls(selection=True) or [])
@@ -1072,6 +1167,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def export_look(path, selection=None, name=None, texture_directory=None):

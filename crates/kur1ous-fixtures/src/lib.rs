@@ -102,21 +102,28 @@ pub fn hero_day_materials() -> Vec<Material> {
     ]
 }
 
-/// The canonical `.krsx` light rig fixture: `studio_soft` (provisional).
+/// The canonical `.krsx` light rig fixture: `studio_soft`.
 pub fn studio_soft_rig() -> LightRig {
+    let mut key = Light::new("key", "area");
+    key.intensity = 2.5;
+    key.exposure = 1.0;
+    key.width = Some(1.2);
+    key.height = Some(0.8);
+    key.transform[3] = 2.0;
+    key.transform[7] = 3.0;
+    key.transform[11] = 2.0;
+
+    let mut rim = Light::new("rim", "directional");
+    rim.intensity = 1.0;
+    rim.color = [0.85, 0.92, 1.0];
+    rim.transform[3] = -2.0;
+    rim.transform[7] = 2.0;
+    rim.transform[11] = -3.0;
+
     LightRig {
         name: "studio_soft".into(),
         hdri: Some([0x77u8; 32]),
-        lights: vec![
-            Light {
-                name: "key".into(),
-                kind: "area".into(),
-            },
-            Light {
-                name: "rim".into(),
-                kind: "directional".into(),
-            },
-        ],
+        lights: vec![key, rim],
     }
 }
 

@@ -400,6 +400,36 @@ class DccPlugin(ABC):
         """This host's scene units back to canonical metres."""
         return float(value) * self.metres_per_unit()
 
+    def iter_lights(self, selection=None):
+        """Every light under ``selection`` (or the current selection), in walk order."""
+        raise NotImplementedError(f"light export is not implemented for {self.name} yet")
+
+    def create_light(self, light, name=None):
+        """Create a host light carrying a `.krsx` :class:`~kur1ous.light.Light`."""
+        raise NotImplementedError(f"light import is not implemented for {self.name} yet")
+
+    def read_light(self, node):
+        """Read a host light back into a :class:`~kur1ous.light.Light`."""
+        raise NotImplementedError(f"light export is not implemented for {self.name} yet")
+
+    def light_scene_transform(self, light, row_vector=None):
+        """A light's canonical placement in this host's axes and units."""
+        return canonical_matrix_to_scene(
+            light.transform,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
+    def light_canonical_transform(self, flat, row_vector=None):
+        """A host light placement back in canonical space."""
+        return scene_matrix_to_canonical(
+            flat,
+            self.up_axis,
+            self.metres_per_unit(),
+            self.row_vector if row_vector is None else row_vector,
+        )
+
     def iter_skeletons(self, selection=None):
         """Every skeleton under ``selection`` (or the current selection), in walk order."""
         raise NotImplementedError(f"skeleton export is not implemented for {self.name} yet")
@@ -993,6 +1023,25 @@ class DccPlugin(ABC):
         rig = CameraRig(
             name=name or os.path.splitext(os.path.basename(path))[0],
             cameras=[self.read_camera(node) for node in nodes],
+        )
+        rig.save(path)
+        return rig
+
+    def import_light(self, path):
+        """Create every light a `.krsx` describes; returns ``{light name: node}``."""
+        from kur1ous.light import LightRig
+
+        rig = LightRig.load(path)
+        return {light.name: self.create_light(light, light.name) for light in rig.lights}
+
+    def export_light(self, path, selection=None, name=None):
+        """Write the selected lights as a `.krsx`; returns the :class:`LightRig`."""
+        from kur1ous.light import LightRig
+
+        nodes = list(self.iter_lights(selection))
+        rig = LightRig(
+            name=name or os.path.splitext(os.path.basename(path))[0],
+            lights=[self.read_light(node) for node in nodes],
         )
         rig.save(path)
         return rig
