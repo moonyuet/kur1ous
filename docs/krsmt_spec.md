@@ -16,12 +16,13 @@ together with the materials it refers to.
 
 ## Logical model
 
-| Field      | Type                  | Notes                                                             |
-|------------|-----------------------|-------------------------------------------------------------------|
-| `name`     | string                | display name; a store indexes by it as well as by address           |
-| `shader`   | string                | free-form host hint (`principled`, `materialx`, …); a hint the host knows selects that profile, an unknown one is reported and the default used, empty = default |
-| `textures` | map<string, string>   | canonical channel → a texture's content address, or a path while texture payloads are deferred |
-| `values`   | map<string, any>      | canonical channel → value: a colour is three numbers, the rest scalars |
+| Field         | Type                  | Notes                                                             |
+|---------------|-----------------------|-------------------------------------------------------------------|
+| `name`        | string                | display name; a store indexes by it as well as by address           |
+| `shader`      | string                | free-form host hint (`principled`, `materialx`, …); a hint the host knows selects that profile, an unknown one is reported and the default used, empty = default |
+| `textures`    | map<string, string>   | canonical channel → a texture's content address, `<UDIM>` pattern address, or path |
+| `values`      | map<string, any>      | canonical channel → value: a colour is three numbers, the rest scalars |
+| `colorspaces` | map<string, string>   | optional per-channel colour space override (`"srgb"`, `"raw"`, …); omitted when empty |
 
 ```json
 {
@@ -49,9 +50,10 @@ together with the materials it refers to.
   look; a material for a slot the look does not mention is left exactly as it is. That is why
   the unbound-slot checks in the DCC suites matter.
 - **Channels** are the canonical set — `color`, `roughness`, `metallic`, `specular`,
-  `emission`, `opacity`. A host that cannot express one says so in the application notes rather
-  than dropping it silently (Houdini's MaterialX profile notes `specular` and `opacity`; its
-  Principled profile maps `specular` onto `reflect`).
+  `emission`, `opacity`, `normal`, `bump`, `displacement`. Colour channels (`color`, `emission`)
+  default to `"srgb"`; non-colour data channels default to `"raw"`. A host that cannot express one
+  says so in the application notes rather than dropping it silently (Houdini's MaterialX profile
+  notes `specular` and `opacity`; its Principled profile maps `specular` onto `reflect`).
 
 ## API
 
@@ -66,7 +68,7 @@ together with the materials it refers to.
 
 ## Not in this version
 
-- **Texture payloads.** `textures` holds a path or an address today; KTX2 texture members and a
-  content-addressed texture store are the next step, and the field already accepts an address.
-- **Material layers, blending, and per-channel colour spaces.** Additions rather than changes:
-  extra optional fields are ignored by older readers.
+- **KTX2 binary texture members.** Image files and `<UDIM>` tile sequences resolve through `TextureStore`
+  by content address today; KTX2 binary members can travel beside `.krsmt` in bundles later.
+- **Material layers and shader graphs.** Additions rather than changes: extra optional fields are
+  ignored by older readers.

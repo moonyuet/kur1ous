@@ -530,6 +530,19 @@ def _set_channel(cmds, node, attribute, value):
         return False
 
 
+def _set_maya_colorspace(cmds, file_node, colorspace):
+    """Apply canonical `'srgb'` or `'raw'` colour space to a Maya file node safely."""
+    if not cmds.attributeQuery("colorSpace", node=file_node, exists=True):
+        return
+    wanted = "Raw" if str(colorspace).lower() in {"raw", "non-color", "linear"} else "sRGB"
+    for candidate in (wanted, "Raw" if wanted == "Raw" else "Utility - sRGB - Texture"):
+        try:
+            cmds.setAttr(f"{file_node}.colorSpace", candidate, type="string")
+            return
+        except RuntimeError:
+            continue
+
+
 def _apply_material_def(cmds, slot, definition, reuse=True):
     """Build ``definition`` as the material for ``slot``.
 
@@ -562,12 +575,37 @@ def _apply_material_def(cmds, slot, definition, reuse=True):
     cmds.connectAttr(f"{shader}.outColor", f"{engine}.surfaceShader", force=True)
 
     for channel, path in definition.textures.items():
+        if channel in {"normal", "bump"}:
+            if not cmds.attributeQuery("normalCamera", node=shader, exists=True):
+                notes.append(f"{shader_type} has no channel for {channel!r}")
+                continue
+            file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
+            cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+            _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
+            bump_node = cmds.shadingNode("bump2d", asUtility=True, name=f"{base}_{channel}_bump")
+            cmds.setAttr(f"{bump_node}.bumpInterp", 1 if channel == "normal" else 0)
+            cmds.connectAttr(f"{file_node}.outAlpha", f"{bump_node}.bumpValue", force=True)
+            cmds.connectAttr(f"{bump_node}.outNormal", f"{shader}.normalCamera", force=True)
+            continue
+        if channel == "displacement":
+            file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
+            cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+            _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
+            disp_node = cmds.shadingNode(
+                "displacementShader", asShader=True, name=f"{base}_disp"
+            )
+            cmds.connectAttr(f"{file_node}.outAlpha", f"{disp_node}.displacement", force=True)
+            cmds.connectAttr(
+                f"{disp_node}.displacement", f"{engine}.displacementShader", force=True
+            )
+            continue
         attribute = _MAYA_CHANNELS.get(channel)
         if attribute is None or not cmds.attributeQuery(attribute, node=shader, exists=True):
             notes.append(f"{shader_type} has no channel for {channel!r}")
             continue
         file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
         cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+        _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
         # A colour channel takes the texture's colour, a scalar channel its alpha.
         source = "outColor" if channel in COLOR_CHANNELS else "outAlpha"
         cmds.connectAttr(f"{file_node}.{source}", f"{shader}.{attribute}", force=True)
@@ -1012,6 +1050,7 @@ class MayaPlugin(DccPlugin):
 
             values = {}
             textures = {}
+            colorspaces = {}
             for channel, attribute in _MAYA_CHANNELS.items():
                 if not cmds.attributeQuery(attribute, node=shader, exists=True):
                     continue
@@ -1028,6 +1067,12 @@ class MayaPlugin(DccPlugin):
                     path = cmds.getAttr(file_node + ".fileTextureName")
                     if path:
                         textures[channel] = str(path)
+                        if cmds.attributeQuery("colorSpace", node=file_node, exists=True):
+                            cs = str(cmds.getAttr(f"{file_node}.colorSpace") or "").lower()
+                            if "raw" in cs:
+                                colorspaces[channel] = "raw"
+                            elif "srgb" in cs:
+                                colorspaces[channel] = "srgb"
                         continue
                 try:
                     raw = cmds.getAttr(f"{shader}.{attribute}")
@@ -1038,6 +1083,20 @@ class MayaPlugin(DccPlugin):
                 else:
                     values[channel] = float(raw)
 
+            if cmds.attributeQuery("normalCamera", node=shader, exists=True):
+                for bump_node in cmds.listConnections(f"{shader}.normalCamera", source=True) or []:
+                    if cmds.nodeType(bump_node) != "bump2d":
+                        continue
+                    interp = cmds.getAttr(f"{bump_node}.bumpInterp")
+                    ch = "normal" if int(interp) == 1 else "bump"
+                    for fnode in cmds.listConnections(f"{bump_node}.bumpValue", source=True) or []:
+                        if cmds.nodeType(fnode) == "file":
+                            path = cmds.getAttr(f"{fnode}.fileTextureName")
+                            if path:
+                                textures[ch] = str(path)
+                                colorspaces[ch] = "raw"
+                            break
+
             name = _layout_name(shader)
             captured.append(
                 (
@@ -1047,6 +1106,7 @@ class MayaPlugin(DccPlugin):
                         shader=cmds.nodeType(shader),
                         values=values,
                         textures=textures,
+                        colorspaces=colorspaces,
                     ),
                 )
             )
