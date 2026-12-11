@@ -170,7 +170,7 @@ fn read_i32_buffer(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<i32>> {
 /// per polygon (parallel to `polys`); an all-zero buffer is the same as omitting
 /// it, so both produce the same content address.
 /// `encoding` is `"ascii"` or `"binary"`. Returns `(blob, hash32)`.
-#[pyfunction(signature = (verts, matrix, poly_offsets, indices, encoding, corner_uvs=None, face_slots=None, attributes=None))]
+#[pyfunction(signature = (verts, matrix, poly_offsets, indices, encoding, corner_uvs=None, face_slots=None, attributes=None, corner_normals=None, uv_sets=None))]
 fn encode_geometry(
     py: Python<'_>,
     verts: &Bound<'_, PyAny>,
@@ -181,6 +181,8 @@ fn encode_geometry(
     corner_uvs: Option<&Bound<'_, PyAny>>,
     face_slots: Option<&Bound<'_, PyAny>>,
     attributes: Option<Vec<(String, Vec<f32>)>>,
+    corner_normals: Option<&Bound<'_, PyAny>>,
+    uv_sets: Option<Vec<(String, Vec<f32>)>>,
 ) -> PyResult<(Py<PyBytes>, Py<PyBytes>)> {
     let verts_vec = read_f32_buffer(verts, "verts")?;
     let offsets_vec = read_i32_buffer(poly_offsets, "poly_offsets")?;
@@ -234,6 +236,47 @@ fn encode_geometry(
           }
           geometry.attributes = Some(converted);
       }
+    if let Some(corner_normals) = corner_normals {
+        let normals_vec = read_f32_buffer(corner_normals, "corner_normals")?;
+        if normals_vec.len() != indices_vec.len() * 3 {
+            return Err(PyValueError::new_err(
+                "corner normal buffer must contain one XYZ vector per polygon index",
+            ));
+        }
+        let nm = normal_matrix(&matrix);
+        geometry.corner_normals = Some(
+            normals_vec
+                .chunks_exact(3)
+                .map(|n| {
+                    let tx = nm[0] * n[0] + nm[1] * n[1] + nm[2] * n[2];
+                    let ty = nm[3] * n[0] + nm[4] * n[1] + nm[5] * n[2];
+                    let tz = nm[6] * n[0] + nm[7] * n[1] + nm[8] * n[2];
+                    let len_sq = tx * tx + ty * ty + tz * tz;
+                    if len_sq.is_finite() && len_sq > 0.0 {
+                        let inv_len = len_sq.sqrt().recip();
+                        [tx * inv_len, ty * inv_len, tz * inv_len]
+                    } else {
+                        [tx, ty, tz]
+                    }
+                })
+                .collect(),
+        );
+    }
+    if let Some(uv_sets) = uv_sets {
+        let mut converted = Vec::with_capacity(uv_sets.len());
+        for (name, data) in uv_sets {
+            if data.len() != indices_vec.len() * 2 {
+                return Err(PyValueError::new_err(format!(
+                    "UV set {name:?} must contain one U/V pair per polygon index"
+                )));
+            }
+            converted.push(kur1ous_geometry::UvSet {
+                name,
+                uvs: data.chunks_exact(2).map(|uv| [uv[0], uv[1]]).collect(),
+            });
+        }
+        geometry.uv_sets = Some(converted);
+    }
       // "Every face uses slot 0" says nothing, so drop it: a caller passing a zeros
     // buffer then gets the same address as one passing nothing at all.
     let geometry = geometry.normalized();
@@ -422,6 +465,39 @@ fn build_geometry(
     Ok(Geometry::new(out_verts, polys))
 }
 
+fn normal_matrix(matrix: &[f32; 16]) -> [f32; 9] {
+    let (a, b, c) = (matrix[0], matrix[1], matrix[2]);
+    let (d, e, f) = (matrix[4], matrix[5], matrix[6]);
+    let (g, h, i) = (matrix[8], matrix[9], matrix[10]);
+
+    let c00 = e * i - f * h;
+    let c01 = -(d * i - f * g);
+    let c02 = d * h - e * g;
+    let c10 = -(b * i - c * h);
+    let c11 = a * i - c * g;
+    let c12 = -(a * h - b * g);
+    let c20 = b * f - c * e;
+    let c21 = -(a * f - c * d);
+    let c22 = a * e - b * d;
+
+    let det = a * c00 + b * c01 + c * c02;
+    if !det.is_finite() || det.abs() <= 1e-12 {
+        return [a, b, c, d, e, f, g, h, i];
+    }
+    let inv_det = 1.0 / det;
+    [
+        c00 * inv_det,
+        c01 * inv_det,
+        c02 * inv_det,
+        c10 * inv_det,
+        c11 * inv_det,
+        c12 * inv_det,
+        c20 * inv_det,
+        c21 * inv_det,
+        c22 * inv_det,
+    ]
+}
+
 fn canonical_to_scene(x: f32, y: f32, z: f32, scene_up: &str) -> (f32, f32, f32) {
     if scene_up == "Y" {
         (x, y, z)
@@ -587,6 +663,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_geometry_full, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_attributes, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_normals, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_uv_sets, m)?)?;
     m.add("RECORD_SIZE", kur1ous_index::RECORD_SIZE)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
     Ok(())
@@ -701,5 +779,33 @@ fn decode_geometry_attributes(data: &[u8]) -> PyResult<Vec<(String, u32, Vec<f32
         .unwrap_or_default()
         .into_iter()
         .map(|attribute| (attribute.name, attribute.width, attribute.data))
+        .collect())
+}
+
+/// Optional per-corner shading normals in scene space as a flat XYZ list, or `None`.
+#[pyfunction]
+fn decode_geometry_normals(data: &[u8], scene_up: &str) -> PyResult<Option<Vec<f32>>> {
+    let geometry = kur1ous_geometry::Geometry::decode(data).map_err(value_err)?;
+    Ok(geometry.corner_normals.map(|normals| {
+        let mut out = Vec::with_capacity(normals.len() * 3);
+        for n in normals {
+            let (x, y, z) = canonical_to_scene(n[0], n[1], n[2], scene_up);
+            out.push(x);
+            out.push(y);
+            out.push(z);
+        }
+        out
+    }))
+}
+
+/// Optional named per-corner UV sets beyond `corner_uvs`: `[(name, flat_uvs)]`.
+#[pyfunction]
+fn decode_geometry_uv_sets(data: &[u8]) -> PyResult<Vec<(String, Vec<f32>)>> {
+    let geometry = kur1ous_geometry::Geometry::decode(data).map_err(value_err)?;
+    Ok(geometry
+        .uv_sets
+        .unwrap_or_default()
+        .into_iter()
+        .map(|set| (set.name, set.uvs.into_iter().flatten().collect()))
         .collect())
 }
