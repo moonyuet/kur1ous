@@ -16,9 +16,9 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture and an `export_cache` flow that captures in any host; verified in Maya and Blender with matching canonical positions. Open: extra attributes, point clouds, volumes |
+| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture, bundled form, per-vertex attributes (`.krsgeo` bit 3), and `export_cache` verified in Maya, Blender, and Houdini with matching canonical positions. Open: point clouds, volumes |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
-| Library | `.krsl` | `0x06` | **started** — member, kind, unique-name and known-kind checks, Python API and fixture; nine Rust tests and eight Python ones. Manifest-only by design |
+| Library | `.krsl` | `0x06` | **done** — member, kind, unique-name and known-kind checks, Python API, fixture, bundled form, and `export_library` verified in all four hosts |
 
 ## Open work (the todo list)
 
@@ -30,11 +30,12 @@ had to repair twice is what a second list would invite.
 **Assets and members**
 
 - [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
-  *Done when* the member exists and a cache cannot hold one.
+  *Done when* the member exists and a cache can hold one.
 - [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
   detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
-- [ ] **KTX2 texture payloads** and a texture store: `textures` holds a path or an address today.
-  *Done when* a look's texture resolves from the store by address, not from a host path.
+- [ ] **KTX2 texture payloads** for `.krsmt`: `TextureStore` already resolves image files on disk by
+  SHA-256, while KTX2 payloads can still travel as content-addressed binary members.
+  *Done when* a KTX2 member exists and embeds in bundles alongside `.krsmt`.
 
 
 **Services and tooling**
@@ -104,25 +105,22 @@ A GPU viewer for the family, and later the place where a role's "vision" is visi
 
 ## Layer 1 — assets (content of one thing)
 
-### Mesh — done, with a third section designed
+### Mesh — done
 
 Geometry is content-addressed on its canonical binary form, so ASCII and binary agree; new data has
-been added as **append-only sections** twice already (corner UVs, face slots), which is the
-mechanism every later layer reuses.
+been added as **append-only sections** three times (corner UVs, face slots, skin weights, plus
+per-vertex attributes), which is the mechanism every later layer reuses.
 
-**Skin weights are the third section, and its design is settled** (implementation next):
+**Skin weights (flag bit 2) and per-vertex attributes (flag bit 3) are shipped:**
 
-- Flag **bit 2**, appended last, following `face_slots`. The decoder's flag mask widens from
-  `!0b11` to `!0b111` so *this* reader accepts a weighted mesh — and a reader built before weights
-  **refuses** the file rather than dropping the skinning. Refusing beats misreading; the existing
-  test simulates an older reader by clearing the bit and truncating the section, and that stays the
-  way an older reader is modelled.
-- `weights: Option<Weights>` holding **joint names**, not indices into a rig: a mesh can then be
+- Flag **bit 2** (`weights`) and flag **bit 3** (`attributes`) widen the decoder's flag mask to
+  `!0b1111`, so readers accept both sections while older readers **refuse** files with bits they do
+  not know rather than misreading trailing bytes.
+- `weights: Option<Weights>` holds **joint names**, not indices into a rig: a mesh can then be
   bound without the rig present, and `.krsm`'s optional `rig` reference stays a hint rather than a
   dependency. Four influences per vertex as `indices: Vec<u16>` and `weights: Vec<f32>`.
 - Validation on both sides: `indices.len() == weights.len() == 4 x vertex_count`, every index in
-  range, every weight finite. These are exactly the "do the counts still match?" checks the
-  section design exists to make possible.
+  range, every weight finite.
 - `normalized()` drops an all-zero set, the way it drops all-zero `face_slots`: it states what
   absent states.
 
@@ -197,9 +195,8 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
    the artist's material (`skin_2`) instead of replacing it — and Maya's half landed 2026-12-06 (below)
 - **Applying a look touches only the slots it names.** A store and `import_look` leave a material
   for an unmentioned slot alone, which the unbound-slot checks assert. Overwriting is an explicit
-  choice: `reuse_existing=False` builds `skin_2` beside the artist's material. Maya is the host
-  where the flag still means something — it reuses a shader of the slot's name — which is
-  written up under *Later to-do*.
+  choice: `reuse_existing=False` builds `skin_2` beside the artist's material (implemented in
+  Houdini and Maya).
 
 ### Skinning — done in all four hosts, with an acceptance test
 
@@ -238,37 +235,11 @@ the joint list.
 - **The rectangular payload forces padding in every host.** Blender, Houdini and Max each needed it,
   in three different ways.
 
-**Closed 2026-12-06.** The remaining 2.30 m was two faults stacked, and both were in the test
-rather than in the format. The pose was composed as `hip_pose @ C(local)`, whose skin transform is
-`B·Rz·B⁻¹` — a rotation about the bone's rest axis — where the canonical pose is
-about world Z; it must be the world-frame delta composed with the bone's rest matrix. And the weight
-payload was keyed by vertex index while the three primitives order cube vertices differently, so
-"hip-only" rode a different corner in each host and sorting the positions hid it. With the payload
-weighted by position and the delta applied in the world frame, all three hosts agree to
-**0.000000 m** at every corner. Blender was also Z-up and the only host the test did not convert.
-
-**Outstanding**
-
-
-### Skin deform in Blender — closed 2026-12-06
-
-Maya and Max agree on every posed corner to four decimals, and `blender-versus-max` has collapsed
-onto `blender-versus-maya`: one host, one number, about 2.30 m. Blender's **rest** positions agree
-exactly with the other two, so the difference is in the pose rather than the bind.
-
-The write path is not the suspect. **Blender's animation suite passes** through the same
-`set_local_transform` on a pose bone, with heights verified as canonical metres - so the plugin
-writes a pose bone correctly. What differs is who computes the transform that gets written: the
-animation flow uses `_plugin.posed_transform`, while the deform test hand-rolls its own `pose_local`
-as `ROTATION @ rest`. Two arithmetics for one idea is the inconsistency every refactor in this
-document has been removing.
-
-**Next:** pose the deform test through the flow's arithmetic, then run the three hosts and read the
-number. If it does not move, assert an **absolute** armature-space value rather than a round trip: a
-canonical +1 m along Y must land at the fixture's rest plus one in the armature's own up-axis, which
-is `0.95 + 1 = 1.95` in z. The conjugation helper measured `1.0`, which is neither the expected
-value nor an obvious mapping. A round trip cannot catch that, because a systematic error cancels on
-the way back - which is why the helper passed its own stress test while this difference stayed put.
+- **A bone matrix carries its rest orientation.** A pose is the world-frame delta composed with the
+  bone's rest matrix, not the local matrix composed onto the parent's pose: the latter rotates about
+  the bone's own axis (`B·Rz·B⁻¹`) and deforms into the wrong place while every internal
+  round trip still passes.
+- Blender was also Z-up and the only host the deform test did not initially convert.
 
 ### Animation — all four hosts capture, three apply
 
@@ -302,19 +273,8 @@ Blender's are bones inside an armature, Houdini's are a SOP's code) and `set_fra
 host-shaped, *and* the order matters - a host re-evaluates when its timeline moves, so posing before
 setting the frame is the pose that gets overwritten, which is how every keyed height read back zero).
 
-
-`test_animation.py` covers the member, kind `0x0A`, the binding, the Python API and `Clip::sample`.
-There is **no host code at all**: a search of every `dcc/*.py` for `Clip`, `krsa` or `animation`
-returns only camera clip-plane matches, so nothing captures and nothing applies.
-
-**The decision that blocks capture**, and it belongs to the whole family rather than one host:
-
-- **fps** — canonical time is seconds, so frames are seconds x fps. Recorded at the scene's rate, or
-  at a rate the caller names, and what happens to a scene whose rate differs.
-- **range** — the scene's playback range, or an explicit span. An explicit span is reproducible
-  across hosts; the scene's range means two hosts can record different clips from the same rig.
-- **sampling** — one key per frame, or the keyed frames only. Per frame is unambiguous and larger;
-  keyed frames preserve the artist's timing and need each host's curve evaluator to agree.
+Because targets are arbitrary string names, `.krsa` carries skeleton animation (`("hip", "tx")`),
+shape-key weights (`("jaw_open", "weight")`), and time-varying `.krsly` transforms in one member.
 
 **Decided: Houdini captures as a cache and does not apply.** Its joints are a SOP's cooked points,
 so a bake is what its animation naturally is rather than a workaround - and a baked
@@ -322,11 +282,6 @@ so a bake is what its animation naturally is rather than a workaround - and a ba
 channels; `animation_targets` raises, because there is no per-joint handle to return and pretending
 otherwise would be worse than the asymmetry. Max is the same bake, through `read_skeleton`, which
 already converts its scene units.
-
-**Apply first, capture second.** Applying is mechanical: read the clip, walk `Rig.order()`, and set
-each joint through the same `set_local_transform` route the rig already uses — with the sample taken
-at each key's time. Capturing needs the decision above, and a host's curve data before it can be
-sampled.
 
 **`bezier` — decided 2026-12-06: linear, and said so.** The format carries the interpolation name
 and the hosts' keying APIs all expose tangents, but a canonical Bezier is not one thing: Maya and
@@ -336,23 +291,8 @@ Sampling is linear between keys, and the spec and this section say so rather tha
 the format cannot describe. Revisiting it is a v2 decision: a per-segment tangent encoding (in/out
 handles in canonical space) plus a documented auto-tangent policy, priced as a format change.
 
-**The suite** should look like the others: key a joint in each host, export, compare sampled poses
-across hosts, with a sentinel — because this family has now seen a host exit 0 with a traceback and
-no result.
-
-### The cross-host skin difference — closed 2026-12-06
-
-All three hosts agree to **0.000000 m** at every posed corner. Two faults, both in the test:
-
-- **The pose was composed in the wrong frame.** `hip_pose @ C(local)` gives the skin transform
-  `B·Rz·B⁻¹`, a rotation about the bone's rest axis (Blender's Y), where the canonical
-  pose is about world Z. The pose must be `S = T(posed)·Rz·T(rest)⁻¹` applied to the bone's rest
-  matrix — the world-frame delta, not a local matrix on the parent's pose.
-- **The weight payload was keyed by index.** The primitives order cube vertices differently, so the
-  same payload weighted a different corner per host; the comparison sorts positions, which hid it.
-  It is now built per host from positions.
-
-Blender is also Z-up, and `canonical()` converted Max but not Blender.
+**The suite** checks keying a joint in Maya, exporting, applying in Blender, and reading back, with a
+sentinel — because this family has now seen a host exit 0 with a traceback and no result.
 
 ### Rules this arc produced
 
@@ -460,49 +400,8 @@ translations in the matrix's last row while the family convention is the fourth 
 self-consistent either way. A host integration found it in one run.
 
 What is *not* here yet: bind poses as a separate concept (a rest transform is a transform like any
-other, so nothing needed one), and skin weights (they belong to the mesh, not the skeleton).
-The largest single piece, and structurally mostly familiar: a skeleton is a **hierarchy of
-named joints with transforms**, which is `LayoutNode` again with bind poses.
-
-Proposed split, following glTF (`JOINTS_0`/`WEIGHTS_0` on the mesh, skin separate) and USD
-(`primvars:skel:jointIndices/Weights` on the mesh, `SkelRoot` separate):
-- **`.krsr` (Rig, `0x09`)**: joint hierarchy (name, parent, transform), inverse bind
-  matrices, optional joint orientation/length.
-- **Skin weights stay with the vertices**, as new append-only sections in `.krsgeo`
-  (e.g. joints + weights, four influences per vertex). `.krsm` gains an optional `rig`
-  reference. This keeps old readers working and avoids a "do the counts still match?" class
-  of bug between two files.
-- **Ingest via the DCCs' own FBX/USD import**, then capture into the canonical model — do
-  not write FBX parsers. Target the tractable node types: Maya joints + `skinCluster`,
-  Blender armature + vertex groups, Houdini KineFX skeleton + `jointdeform`, 3ds Max the
-  standard Skin modifier (Biped/CAT are the awkward ones).
-- **Acceptance test**: a rigged mesh handed between two DCCs keeps joint names, hierarchy and
-  order; bind-pose world positions match; **deformed vertex positions match for a handful of
-  poses** within tolerance. That last one is the real test — the analogue of the transform
-  suite.
-
-### Animation — format done 2026-10-11
-
-**`.krsa` landed** (`0x0A`): a clip is tracks, a track is a channel of one **target that is a
-string** — so one member carries skeleton animation (`("hip", "tx")`) and shape-key animation
-(`("jaw_open", "weight")`) instead of two formats differing only in what the target names. Time is
-canonical **seconds**, values are scalars, so the format never takes a position on quaternion
-order or Euler convention. Sampling holds before the first key and after the last, a `held`
-key holds until the next, and `bezier` is carried as a name but sampled linearly — decided
-2026-12-06, because a canonical curve would import one host's auto-tangent law into another; the
-decision is argued in the animation section rather than half-implemented here. Binding, Python API (`duration`, `targets`, `track`, `pose`) and seven Rust + seven Python
-tests are in.
-
-To do:
-- **DCC capture**: reading a clip out of a host, and applying one back. The format is ready; this
-  is per-host work like every integration before it.
-- **Canonical time is only half-decided**: the format stores seconds, but nothing yet records fps
-  or a frame range, so a baked clip cannot say what its samples were taken at. That is the next
-  decision here, and it matters most for caches.
-- **Blend shapes** need their deltas before their animation means anything: `.krsb` (done
-  `0x0E`) for a named set of per-vertex deltas. The clip format already has somewhere to point.
-- **Object/transform animation** — time-varying `.krsly` transforms. The same member covers it,
-  since a layout node's name is as good a target as a joint's.
+other, so nothing needed one). Skin weights live on `.krsgeo` (flag bit 2) and are documented under
+`Skinning` above.
 
 ### FX cache — done
 
@@ -562,9 +461,6 @@ address a frame names, and each the uncompressed size the frame declared. Python
 match Maya's and Blender's — thirteen frames over one payload still, one blob named by the frame
 addresses, thirteen payloads when the object moves. The one host-shaped detail: Houdini's selection is
 the geo **node**, which the flow walks, not a mesh descriptor.
-
-**Still open:**
-
 
 ### Layout — done, both directions
 
@@ -662,16 +558,6 @@ two slots, payloads in `<stem>_materials/` addressed by the payloads the store w
 what the host reports, every preset resolves and hashes to its address, reading the scene back gives
 the same materials, and the bundled form carries them all.
 
-### Later to-do (before services and tooling)
-
-- **The overwrite flag in Maya.** Material item 5 settled overwriting as an explicit choice, and
-  Houdini implements it: `reuse_existing=False` builds `skin_2` beside the artist's material
-  rather than replacing it. **Maya is the one host where the flag still means something** — it
-  reuses a shader of the slot's name, so a look that should build beside the artist's shader
-  replaces it instead; `tests/dcc/maya_look_apply.py` is where the check belongs. Blender cannot
-  collide (it renames duplicates itself) and 3ds Max replaces a sub-material *within* a
-  multi-material, which is a different question, so neither needs one.
-
 ## Layer 3 — services and tooling
 
 | Concern | State | Note |
@@ -749,15 +635,13 @@ Ordered by dependency, not by size:
      Python API to them. Geometry and materials now embed as records (`0x0F`, `.krsmt`), so a bundle
      is self-contained: `export_combo` captures or composes, and `tests/dcc/combo_bundle.py` checks
      it in Maya and Blender.
-7. **Library (`.krsl`) — started.** A named collection of presets: kind `0x06`, unique names,
-   known kinds and real addresses enforced on writing, Python API and fixture, nine Rust tests and
-   eight Python ones. Manifest-only by design — a table of contents, not a container. Next:
-   a bundled form and a host flow, neither needed for the manifest-only contract.
-8. **FX cache (`.krsf`) — done.** Format, Python API, fixture and an `export_cache` flow
-   `export_cache` flow that captures in any host; `tests/dcc/cache_capture.py` proves the range,
-   vertex counts, per-frame positions and the dedupe in Maya and Blender, whose canonical positions
-   match. Open: extra per-vertex attributes,
-   point clouds and volumes.
+7. **Library (`.krsl`) — done.** A named collection of presets: kind `0x06`, unique names,
+   known kinds and real addresses enforced on writing, Python API and fixture, bundled form
+   (`Library::bundle` / `unpack`), and `export_library` verified across Maya, Blender, 3ds Max, and
+   Houdini (`tests/dcc/library_palette.py`).
+8. **FX cache (`.krsf`) — done.** Format, Python API, fixture, per-vertex attributes (`.krsgeo`
+   bit 3), bundled form (`Cache::bundle` / `unpack`), and `export_cache` verified in Maya, Blender,
+   and Houdini (`tests/dcc/cache_capture.py`). Open: point clouds and volumes.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
     refreshed 2026-12-02.
@@ -780,10 +664,10 @@ Ordered by dependency, not by size:
 5. **Cache compression and VDB** — *settled in principle, not yet used*: compression belongs to
    the store (the address is the hash of the *uncompressed* payload) and a volume is referenced by
    path plus content hash rather than embedded. The FX cache section carries the rest.
-6. **Material store shape** — *settled*: a `.krsmt` payload member plus on-disk resolution
-   by content address. Host-supplied resolvers still work (the seam is unchanged) and are
-   still what the test suites use. What remains is **texture payloads**: `textures` holds a
-   path or an address today, and KTX2 members plus a texture store are the next step.
+6. **Material store shape** — *settled*: a `.krsmt` payload member plus on-disk `MaterialStore` /
+   `TextureStore` resolution by content address. Host-supplied resolvers still work (the seam is
+   unchanged). What remains is **KTX2 binary payloads**: image files resolve from `TextureStore` by
+   SHA-256 today, and KTX2 members plus bundle embedding are the next step.
 7. **Houdini shader backend** — *settled*: implemented as pluggable profiles, Principled by
    default, with MaterialX (`mtlxstandard_surface`, textures wired as `mtlximage` nodes)
    available per call. The only open question is **when MaterialX becomes the default**,
