@@ -20,6 +20,7 @@ import os
 import shutil
 from typing import Any, Dict, Iterable, Iterator, List, Optional
 
+from . import _ensure_native
 from .look import Look, MaterialBinding
 from .material import Material
 
@@ -191,8 +192,14 @@ class MaterialStore:
     want; give it a directory and every added material is written beside the rest.
     """
 
-    def __init__(self, directory: Optional[str] = None, textures=None) -> None:
+    def __init__(
+        self,
+        directory: Optional[str] = None,
+        textures=None,
+        compress: bool = False,
+    ) -> None:
         self.directory = directory
+        self.compress = compress
         self._by_address: Dict[str, Material] = {}
         self._by_name: Dict[str, str] = {}
         # A texture store, or a directory to make one from. Given one, `resolve` hands back
@@ -220,7 +227,12 @@ class MaterialStore:
             # The address is in the file name so a store survives being copied around, while
             # the name stays readable for the humans who ask for "skin".
             stem = material.name or "material"
-            material.save(os.path.join(self.directory, f"{stem}_{address[:12]}{EXTENSION}"))
+            dest = os.path.join(self.directory, f"{stem}_{address[:12]}{EXTENSION}")
+            if self.compress:
+                with open(dest, "wb") as handle:
+                    handle.write(_ensure_native().compress_container(material.encode()))
+            else:
+                material.save(dest)
         return address
 
     def load(self, directory: Optional[str] = None) -> int:
