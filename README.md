@@ -30,7 +30,7 @@ between hosts.
 | Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **4 DCCs** |
 | Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
 | Animation | `.krsa` | capture in **4**, apply in **3** |
-| FX cache | `.krsf` | capture in **2**, dedupe verified (one blob for 13 still frames) |
+| FX cache | `.krsf` | capture in **3** (Maya, Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
 | Blend shapes | `.krsb` | format + API |
 | Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |
 | Light rig | `.krsx` | stub |
@@ -96,5 +96,5 @@ The DCC hand-off suites need the host binaries: `mayapy`, `blender`, `3dsmaxbatc
 
 - [`docs/krs_spec.md`](docs/krs_spec.md) — the format index and the conventions every member shares
 - [`docs/roadmap.md`](docs/roadmap.md) — what exists, what each member means, and the open work
-- [`docs/architecture.md`](docs/architecture.md) — the layers (being refreshed)
+- [`docs/architecture.md`](docs/architecture.md) — the layers, crates, and plugin contract
 - [`tests/README.md`](tests/README.md) — the suites, including what a DCC hand-off test can reach
