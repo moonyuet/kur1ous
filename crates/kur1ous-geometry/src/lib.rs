@@ -382,6 +382,7 @@ impl Geometry {
         let poly_count = read_u32(bytes, &mut p)? as usize;
         let index_count = read_u32(bytes, &mut p)? as usize;
 
+        check_remaining(bytes, p, vert_count, 12)?;
         let mut verts = Vec::with_capacity(vert_count);
         for _ in 0..vert_count {
             verts.push([
@@ -390,10 +391,13 @@ impl Geometry {
                 read_f32(bytes, &mut p)?,
             ]);
         }
-        let mut offsets = Vec::with_capacity(poly_count + 1);
-        for _ in 0..=poly_count {
+        let offset_count = poly_count.checked_add(1).ok_or(DecodeError::Truncated)?;
+        check_remaining(bytes, p, offset_count, 4)?;
+        let mut offsets = Vec::with_capacity(offset_count);
+        for _ in 0..offset_count {
             offsets.push(read_u32(bytes, &mut p)? as usize);
         }
+        check_remaining(bytes, p, index_count, 4)?;
         let mut indices = Vec::with_capacity(index_count);
         for _ in 0..index_count {
             indices.push(read_u32(bytes, &mut p)?);
@@ -409,6 +413,7 @@ impl Geometry {
             polys.push(indices[start..end].to_vec());
         }
         let corner_uvs = if flags & 1 != 0 {
+            check_remaining(bytes, p, index_count, 8)?;
             let mut uvs = Vec::with_capacity(index_count);
             for _ in 0..index_count {
                 uvs.push([read_f32(bytes, &mut p)?, read_f32(bytes, &mut p)?]);
@@ -418,6 +423,7 @@ impl Geometry {
             None
         };
         let face_slots = if flags & 0b10 != 0 {
+            check_remaining(bytes, p, poly_count, 2)?;
             let mut slots = Vec::with_capacity(poly_count);
             for _ in 0..poly_count {
                 slots.push(read_u16(bytes, &mut p)?);
@@ -430,11 +436,15 @@ impl Geometry {
             let influences = *bytes.get(p).ok_or(DecodeError::Truncated)?;
             p += 1;
             let joint_count = read_u32(bytes, &mut p)? as usize;
+            check_remaining(bytes, p, joint_count, 1)?;
             let mut joints = Vec::with_capacity(joint_count);
             for _ in 0..joint_count {
                 joints.push(read_str(bytes, &mut p)?);
             }
-            let count = vert_count * influences as usize;
+            let count = vert_count
+                .checked_mul(influences as usize)
+                .ok_or(DecodeError::Truncated)?;
+            check_remaining(bytes, p, count, 6)?;
             let mut indices = Vec::with_capacity(count);
             for _ in 0..count {
                 indices.push(read_u16(bytes, &mut p)?);
@@ -463,22 +473,27 @@ impl Geometry {
         } else {
             None
         };
-          let attributes = if flags & 0b1000 != 0 {
-              let count = read_u32(bytes, &mut p)? as usize;
-              let mut attributes = Vec::with_capacity(count);
-              for _ in 0..count {
-                  let name = read_str(bytes, &mut p)?;
-                  let width = read_u32(bytes, &mut p)?;
-                  let mut data = Vec::with_capacity(vert_count * width as usize);
-                  for _ in 0..vert_count * width as usize {
-                      data.push(read_f32(bytes, &mut p)?);
-                  }
-                  attributes.push(Attribute { name, width, data });
-              }
-              Some(attributes)
-          } else {
-              None
-          };
+        let attributes = if flags & 0b1000 != 0 {
+            let count = read_u32(bytes, &mut p)? as usize;
+            check_remaining(bytes, p, count, 5)?;
+            let mut attributes = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name = read_str(bytes, &mut p)?;
+                let width = read_u32(bytes, &mut p)?;
+                let data_count = vert_count
+                    .checked_mul(width as usize)
+                    .ok_or(DecodeError::Truncated)?;
+                check_remaining(bytes, p, data_count, 4)?;
+                let mut data = Vec::with_capacity(data_count);
+                for _ in 0..data_count {
+                    data.push(read_f32(bytes, &mut p)?);
+                }
+                attributes.push(Attribute { name, width, data });
+            }
+            Some(attributes)
+        } else {
+            None
+        };
         Ok(Self {
             up_axis,
             units,
@@ -487,7 +502,7 @@ impl Geometry {
             corner_uvs,
             face_slots,
             weights,
-              attributes,
+            attributes,
         })
     }
 }
@@ -639,29 +654,49 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(bytes);
 }
 
+fn check_remaining(
+    bytes: &[u8],
+    pos: usize,
+    count: usize,
+    item_bytes: usize,
+) -> Result<(), DecodeError> {
+    let needed = count
+        .checked_mul(item_bytes)
+        .ok_or(DecodeError::Truncated)?;
+    let remaining = bytes.len().saturating_sub(pos);
+    if needed > remaining {
+        return Err(DecodeError::Truncated);
+    }
+    Ok(())
+}
+
 fn read_u16(bytes: &[u8], p: &mut usize) -> Result<u16, DecodeError> {
-    let s = bytes.get(*p..*p + 2).ok_or(DecodeError::Truncated)?;
-    *p += 2;
+    let end = p.checked_add(2).ok_or(DecodeError::Truncated)?;
+    let s = bytes.get(*p..end).ok_or(DecodeError::Truncated)?;
+    *p = end;
     Ok(u16::from_le_bytes(s.try_into().expect("2 bytes")))
 }
 
 fn read_u32(bytes: &[u8], p: &mut usize) -> Result<u32, DecodeError> {
-    let s = bytes.get(*p..*p + 4).ok_or(DecodeError::Truncated)?;
-    *p += 4;
+    let end = p.checked_add(4).ok_or(DecodeError::Truncated)?;
+    let s = bytes.get(*p..end).ok_or(DecodeError::Truncated)?;
+    *p = end;
     Ok(u32::from_le_bytes(s.try_into().expect("4 bytes")))
 }
 
 fn read_f32(bytes: &[u8], p: &mut usize) -> Result<f32, DecodeError> {
-    let s = bytes.get(*p..*p + 4).ok_or(DecodeError::Truncated)?;
-    *p += 4;
+    let end = p.checked_add(4).ok_or(DecodeError::Truncated)?;
+    let s = bytes.get(*p..end).ok_or(DecodeError::Truncated)?;
+    *p = end;
     Ok(f32::from_le_bytes(s.try_into().expect("4 bytes")))
 }
 
 fn read_str(bytes: &[u8], p: &mut usize) -> Result<String, DecodeError> {
     let len = *bytes.get(*p).ok_or(DecodeError::Truncated)? as usize;
-    *p += 1;
-    let s = bytes.get(*p..*p + len).ok_or(DecodeError::Truncated)?;
-    *p += len;
+    let start = p.checked_add(1).ok_or(DecodeError::Truncated)?;
+    let end = start.checked_add(len).ok_or(DecodeError::Truncated)?;
+    let s = bytes.get(start..end).ok_or(DecodeError::Truncated)?;
+    *p = end;
     String::from_utf8(s.to_vec()).map_err(|_| DecodeError::BadUtf8)
 }
 
@@ -1014,6 +1049,61 @@ mod attribute_tests {
         assert!(matches!(
             Geometry::decode(&bytes),
             Err(DecodeError::BadFlags)
+        ));
+    }
+
+    #[test]
+    fn truncated_counts_do_not_oom() {
+        let mut header = Vec::new();
+        header.extend_from_slice(&BINARY_MAGIC);
+        header.push(BINARY_VERSION);
+        header.push(0);
+        put_str(&mut header, "Y");
+        put_str(&mut header, "meters");
+
+        // Huge vert_count / poly_count / index_count with no payload must fail cleanly.
+        for counts in [
+            [u32::MAX, 0, 0],
+            [0, u32::MAX, 0],
+            [0, 0, u32::MAX],
+        ] {
+            let mut blob = header.clone();
+            for count in counts {
+                put_u32(&mut blob, count);
+            }
+            assert!(matches!(Geometry::decode(&blob), Err(DecodeError::Truncated)));
+        }
+
+        // Huge attribute count / width in truncated blob.
+        let base = Geometry::new(vec![[0.0, 0.0, 0.0]], vec![vec![0]])
+            .encode_binary()
+            .expect("encodes");
+        let mut attr_count_overflow = base.clone();
+        attr_count_overflow[5] |= 0b1000;
+        put_u32(&mut attr_count_overflow, u32::MAX);
+        assert!(matches!(
+            Geometry::decode(&attr_count_overflow),
+            Err(DecodeError::Truncated)
+        ));
+
+        let mut attr_width_overflow = base.clone();
+        attr_width_overflow[5] |= 0b1000;
+        put_u32(&mut attr_width_overflow, 1);
+        put_str(&mut attr_width_overflow, "v");
+        put_u32(&mut attr_width_overflow, u32::MAX);
+        assert!(matches!(
+            Geometry::decode(&attr_width_overflow),
+            Err(DecodeError::Truncated)
+        ));
+
+        // Huge weights joint_count in truncated blob.
+        let mut weights_overflow = base;
+        weights_overflow[5] |= 0b100;
+        weights_overflow.push(4);
+        put_u32(&mut weights_overflow, u32::MAX);
+        assert!(matches!(
+            Geometry::decode(&weights_overflow),
+            Err(DecodeError::Truncated)
         ));
     }
 }

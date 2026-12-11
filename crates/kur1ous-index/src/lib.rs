@@ -14,7 +14,7 @@ pub use member::{decode_member, encode_member, member_address, Member, MemberErr
 pub use mmap::MappedFile;
 pub use record::{KRSRecord, RecordKind, MAGIC, RECORD_SIZE};
 
-use bytemuck::{bytes_of, try_cast_slice, try_from_bytes};
+use bytemuck::{bytes_of, pod_read_unaligned, try_cast_slice, try_from_bytes};
 
 /// Zero-copy view over a `.krs*` container's bytes.
 #[derive(Clone, Copy)]
@@ -35,15 +35,35 @@ impl<'a> Index<'a> {
 
     /// The container header, if the magic and length are valid.
     pub fn header(&self) -> Option<&Header> {
-        try_from_bytes::<Header>(self.bytes.get(..HEADER_SIZE)?).ok()
+        let header = try_from_bytes::<Header>(self.bytes.get(..HEADER_SIZE)?).ok()?;
+        (header.validate() && header.header_size as usize >= HEADER_SIZE).then_some(header)
+    }
+
+    /// Alignment-independent copy of the container header, if valid.
+    pub fn header_copy(&self) -> Option<Header> {
+        let header: Header = pod_read_unaligned(self.bytes.get(..HEADER_SIZE)?);
+        (header.validate() && header.header_size as usize >= HEADER_SIZE).then_some(header)
     }
 
     /// All index records, zero-copy.
     pub fn records(&self) -> Option<&[KRSRecord]> {
         let header = self.header()?;
         let start = header.header_size as usize;
-        let end = start.checked_add(header.record_count as usize * RECORD_SIZE)?;
-        try_cast_slice::<u8, KRSRecord>(self.bytes.get(start..end)?).ok()
+        let table_len = (header.record_count as usize).checked_mul(RECORD_SIZE)?;
+        let end = start.checked_add(table_len)?;
+        let records = try_cast_slice::<u8, KRSRecord>(self.bytes.get(start..end)?).ok()?;
+        records.iter().all(KRSRecord::validate).then_some(records)
+    }
+
+    /// Alignment-independent copy of record `index`, if present and valid.
+    pub fn record(&self, index: usize) -> Option<KRSRecord> {
+        let header = self.header_copy()?;
+        if index >= header.record_count as usize {
+            return None;
+        }
+        let offset = (header.header_size as usize).checked_add(index.checked_mul(RECORD_SIZE)?)?;
+        let end = offset.checked_add(RECORD_SIZE)?;
+        KRSRecord::from_bytes(self.bytes.get(offset..end)?)
     }
 
     /// The zero-copy payload bytes pointed at by `record`.
@@ -78,11 +98,11 @@ pub fn build_container(kind: u8, version: u16, payload: &[u8], hash: [u8; 32]) -
 /// Return the payload of the first record of the expected kind, if present.
 pub fn first_payload<'a>(bytes: &'a [u8], expected: RecordKind) -> Option<&'a [u8]> {
     let index = Index::from_bytes(bytes);
-    let record = index.records()?.first()?;
+    let record = index.record(0)?;
     if record.kind() != expected {
         return None;
     }
-    index.payload(record)
+    index.payload(&record)
 }
 
 /// One record to write into a multi-record container.
@@ -145,17 +165,23 @@ pub fn build_container_multi(records: &[RecordSpec<'_>]) -> Vec<u8> {
 /// kind; a bundle holds several kinds and has to be searched.
 pub fn payload_of_kind<'a>(bytes: &'a [u8], kind: RecordKind) -> Option<&'a [u8]> {
     let index = Index::from_bytes(bytes);
-    let record = index
-        .records()?
-        .iter()
-        .find(|record| record.kind() == kind)?;
-    index.payload(record)
+    let header = index.header_copy()?;
+    for i in 0..header.record_count as usize {
+        let record = index.record(i)?;
+        if record.kind() == kind {
+            return index.payload(&record);
+        }
+    }
+    None
 }
 
 /// The kinds a container holds, in record order.
 pub fn record_kinds(bytes: &[u8]) -> Option<Vec<RecordKind>> {
     let index = Index::from_bytes(bytes);
-    Some(index.records()?.iter().map(|record| record.kind()).collect())
+    let header = index.header_copy()?;
+    (0..header.record_count as usize)
+        .map(|i| index.record(i).map(|record| record.kind()))
+        .collect()
 }
 
 #[cfg(test)]

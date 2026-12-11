@@ -9,7 +9,7 @@
 //! [`Member`] states only what actually differs between them: which record kind
 //! the payload belongs to, and which member version it was written at.
 
-use crate::{build_container, first_payload, RecordKind};
+use crate::{build_container, Index, RecordKind};
 
 /// A JSON payload that occupies one kind of `.krs*` container.
 pub trait Member: serde::Serialize + serde::de::DeserializeOwned {
@@ -27,6 +27,12 @@ pub trait Member: serde::Serialize + serde::de::DeserializeOwned {
 pub enum MemberError {
     /// The bytes are not a container of the expected kind.
     BadContainer(RecordKind),
+    /// The payload's SHA-256 does not match its index record.
+    HashMismatch {
+        kind: RecordKind,
+        expected: [u8; 32],
+        found: [u8; 32],
+    },
     /// The payload was not JSON, or did not match the member's schema.
     Json(serde_json::Error),
 }
@@ -37,6 +43,17 @@ impl std::fmt::Display for MemberError {
             Self::BadContainer(kind) => {
                 write!(f, "not a valid {} container", kind.extension())
             }
+            Self::HashMismatch {
+                kind,
+                expected,
+                found,
+            } => write!(
+                f,
+                "corrupted {} payload (hash mismatch: expected {}, found {})",
+                kind.extension(),
+                kur1ous_hash::hex(expected),
+                kur1ous_hash::hex(found),
+            ),
             Self::Json(e) => match self.kind() {
                 Some(kind) => write!(f, "invalid {} payload: {e}", kind.extension()),
                 // Only reachable through the `From` conversion, which has no kind
@@ -60,6 +77,7 @@ impl MemberError {
     pub fn kind(&self) -> Option<RecordKind> {
         match self {
             Self::BadContainer(kind) => Some(*kind),
+            Self::HashMismatch { kind, .. } => Some(*kind),
             Self::Json(_) => None,
         }
     }
@@ -74,12 +92,27 @@ pub fn encode_member<T: Member>(value: &T) -> Result<Vec<u8>, MemberError> {
     Ok(build_container(kind.as_byte(), version, &payload, hash))
 }
 
-/// Read a member out of a container of its own kind.
+/// Read a member out of a container of its own kind, verifying its payload hash.
 ///
 /// A container of another kind is rejected rather than reinterpreted: the record
 /// kind is the only thing that says whether these bytes are a model or a look.
 pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
-    let payload = first_payload(bytes, T::KIND).ok_or(MemberError::BadContainer(T::KIND))?;
+    let index = Index::from_bytes(bytes);
+    let record = index.record(0).ok_or(MemberError::BadContainer(T::KIND))?;
+    if record.kind() != T::KIND {
+        return Err(MemberError::BadContainer(T::KIND));
+    }
+    let payload = index
+        .payload(&record)
+        .ok_or(MemberError::BadContainer(T::KIND))?;
+    let found = kur1ous_hash::sha256(payload);
+    if found != record.hash {
+        return Err(MemberError::HashMismatch {
+            kind: T::KIND,
+            expected: record.hash,
+            found,
+        });
+    }
     Ok(serde_json::from_slice(payload)?)
 }
 
@@ -175,11 +208,49 @@ mod tests {
             Err(MemberError::BadContainer(RecordKind::Json)) => {}
             other => panic!("expected a container error, got {other:?}"),
         }
-        let container = build_container(RecordKind::Json.as_byte(), 3, b"{", [0u8; 32]);
+        let container = build_container(
+            RecordKind::Json.as_byte(),
+            3,
+            b"{",
+            kur1ous_hash::sha256(b"{"),
+        );
         assert!(matches!(
             decode_member::<Demo>(&container),
             Err(MemberError::Json(_))
         ));
+    }
+
+    #[test]
+    fn a_corrupted_payload_is_refused_with_hash_mismatch() {
+        let demo = Demo {
+            name: "widget".into(),
+        };
+        let mut bytes = encode_member(&demo).expect("encode");
+        // Mutate a byte inside the string value so the JSON itself stays syntactically valid.
+        let pos = bytes
+            .windows(6)
+            .position(|window| window == b"widget")
+            .expect("payload present");
+        bytes[pos] = b'W';
+        match decode_member::<Demo>(&bytes) {
+            Err(MemberError::HashMismatch {
+                kind: RecordKind::Json,
+                ..
+            }) => {}
+            other => panic!("expected HashMismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unaligned_slice_still_decodes() {
+        let demo = Demo {
+            name: "aligned".into(),
+        };
+        let bytes = encode_member(&demo).expect("encode");
+        let mut padded = Vec::with_capacity(bytes.len() + 1);
+        padded.push(0xFF);
+        padded.extend_from_slice(&bytes);
+        assert_eq!(decode_member::<Demo>(&padded[1..]).expect("decode"), demo);
     }
 
     #[test]

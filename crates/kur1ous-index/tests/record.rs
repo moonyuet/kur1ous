@@ -49,3 +49,29 @@ fn container_builds_and_reads() {
     assert_eq!(records[0].hash, hash);
     assert_eq!(index.payload(&records[0]).unwrap(), payload);
 }
+
+#[test]
+fn rejects_invalid_container_header_and_records() {
+    let payload = b"hello kur1ous";
+    let hash = [9u8; 32];
+    let valid = build_container(RecordKind::Look.as_byte(), 1, payload, hash);
+
+    let mut bad_magic = valid.clone();
+    bad_magic[0..4].copy_from_slice(b"XXXX");
+    assert!(Index::from_bytes(&bad_magic).header().is_none());
+    assert!(Index::from_bytes(&bad_magic).records().is_none());
+
+    let mut bad_header_size = valid.clone();
+    bad_header_size[6..8].copy_from_slice(&4u16.to_le_bytes());
+    assert!(Index::from_bytes(&bad_header_size).header().is_none());
+    assert!(Index::from_bytes(&bad_header_size).records().is_none());
+
+    let mut bad_record_magic = valid.clone();
+    bad_record_magic[16] = b'X';
+    assert!(Index::from_bytes(&bad_record_magic).records().is_none());
+    assert!(Index::from_bytes(&bad_record_magic).record(0).is_none());
+
+    let mut overflow_count = valid;
+    overflow_count[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Index::from_bytes(&overflow_count).records().is_none());
+}

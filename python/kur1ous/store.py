@@ -15,15 +15,25 @@ materials, and no caller has to invent a hash or write a map by hand.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
-from typing import Dict, Iterable, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from .look import Look, MaterialBinding
 from .material import Material
 
 #: The extension a stored material is written with.
 EXTENSION = ".krsmt"
+
+#: Stat cache written beside stored textures so reopening a directory avoids re-hashing.
+_TEXTURE_INDEX = ".kur1ous_textures.json"
+
+
+def _hash_file(path: str) -> str:
+    """Stream-hash a file without loading its full contents into memory."""
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _hex(address) -> str:
@@ -55,18 +65,35 @@ class TextureStore:
     def __init__(self, directory: Optional[str] = None) -> None:
         self.directory = directory
         self._by_address: Dict[str, str] = {}
+        self._index: Dict[str, Dict[str, Any]] = {}
         if directory:
             self.load(directory)
 
     def add(self, path: str, save: bool = True) -> str:
         """Index a texture file and return its content address."""
-        address = hashlib.sha256(open(path, "rb").read()).hexdigest()
-        # First one wins: identical bytes are the same texture, wherever they came from.
-        self._by_address.setdefault(address, path)
-        if save and self.directory and not self._inside_directory(path):
-            os.makedirs(self.directory, exist_ok=True)
-            stem, extension = os.path.splitext(os.path.basename(path))
-            shutil.copyfile(path, os.path.join(self.directory, f"{stem}_{address[:12]}{extension}"))
+        address = _hash_file(path)
+        stored_path = path
+        if save and self.directory:
+            if not self._inside_directory(path):
+                os.makedirs(self.directory, exist_ok=True)
+                stem, extension = os.path.splitext(os.path.basename(path))
+                dest = os.path.join(self.directory, f"{stem}_{address[:12]}{extension}")
+                if not os.path.exists(dest):
+                    shutil.copyfile(path, dest)
+                stored_path = dest
+            existing = self._by_address.get(address)
+            if existing is None or not self._inside_directory(existing):
+                self._by_address[address] = stored_path
+            st = os.stat(stored_path)
+            self._index[os.path.basename(stored_path)] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "address": address,
+            }
+            self._write_index()
+        else:
+            # First one wins: identical bytes are the same texture, wherever they came from.
+            self._by_address.setdefault(address, stored_path)
         return address
 
     def load(self, directory: Optional[str] = None) -> int:
@@ -75,12 +102,49 @@ class TextureStore:
         if not directory or not os.path.isdir(directory):
             return 0
         self.directory = directory
+        cached = self._read_index(directory)
         found = 0
         for name in sorted(os.listdir(directory)):
-            if os.path.splitext(name)[1].lower() in self.EXTENSIONS:
-                self.add(os.path.join(directory, name), save=False)
-                found += 1
+            if os.path.splitext(name)[1].lower() not in self.EXTENSIONS:
+                continue
+            entry_path = os.path.join(directory, name)
+            st = os.stat(entry_path)
+            entry = cached.get(name)
+            if (
+                isinstance(entry, dict)
+                and entry.get("size") == st.st_size
+                and entry.get("mtime_ns") == st.st_mtime_ns
+                and isinstance(entry.get("address"), str)
+            ):
+                address = entry["address"]
+            else:
+                address = _hash_file(entry_path)
+            self._by_address.setdefault(address, entry_path)
+            self._index[name] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "address": address,
+            }
+            found += 1
         return found
+
+    @staticmethod
+    def _read_index(directory: str) -> Dict[str, Any]:
+        index_path = os.path.join(directory, _TEXTURE_INDEX)
+        try:
+            with open(index_path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write_index(self) -> None:
+        if not self.directory:
+            return
+        os.makedirs(self.directory, exist_ok=True)
+        index_path = os.path.join(self.directory, _TEXTURE_INDEX)
+        with open(index_path, "w", encoding="utf-8") as handle:
+            json.dump(self._index, handle, sort_keys=True)
 
     def resolve(self, address) -> Optional[str]:
         """The path holding ``address``, or ``None`` when this store does not have it."""

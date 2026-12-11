@@ -509,7 +509,8 @@ class DccPlugin(ABC):
         with open(geometry_path, "rb") as handle:
             payload = handle.read()
 
-        verts, offsets, indices, corner_uvs, face_slots = native.decode_geometry_full(
+        decode_fn = getattr(native, "decode_geometry_buffers", native.decode_geometry_full)
+        verts, offsets, indices, corner_uvs, face_slots = decode_fn(
             payload,
             options.get("up_axis") or self.geometry_up_axis(),
             self.geometry_metres_per_unit(),

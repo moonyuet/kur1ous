@@ -148,8 +148,14 @@ def test_textures_travel_as_addresses_and_arrive_as_paths():
 
     textures = TextureStore(textures_dir)
     address = textures.add(source)
+    expected_stored = os.path.join(textures_dir, f"skin_albedo_{address[:12]}.png")
     assert address == hashlib.sha256(TINY_PNG).hexdigest()
-    assert textures.resolve(address) == source
+    assert textures.resolve(address) == expected_stored
+    assert os.path.exists(expected_stored)
+    # The stored copy inside the store survives even if the original source moves or is deleted.
+    os.remove(source)
+    assert os.path.exists(textures.resolve(address))
+
     # The same bytes under another name are the same texture.
     copy = os.path.join(ROOT, "another_name.png")
     with open(copy, "wb") as handle:
@@ -164,7 +170,7 @@ def test_textures_travel_as_addresses_and_arrive_as_paths():
     assert raw.textures["color"] == address, "the payload keeps the address"
 
     ready = store.resolve(store.addresses()[0])
-    assert ready.textures["color"] == source, "the host gets a path"
+    assert ready.textures["color"] == expected_stored, "the host gets the stored copy path"
 
     # A texture the store cannot answer stays an address rather than vanishing.
     store.add(Material(name="ghost", textures={"color": "ff" * 32}))
@@ -208,13 +214,53 @@ def test_a_captured_look_writes_its_materials_beside_it():
     assert skin_payload.textures["color"] == texture_address
 
     # A host opening that directory gets the materials back, textures resolved to paths.
-    reopened = MaterialStore(directory, textures=textures)
+    reopened_textures = TextureStore(os.path.join(ROOT, "captured_textures"))
+    reopened = MaterialStore(directory, textures=reopened_textures)
     reloaded = Look.load(os.path.join(directory, "hero_day.krsz"))
     bound = [binding.material_hash.hex() for binding in reloaded.bindings]
     assert reopened.missing(bound) == [], reopened.missing(bound)
     skin = resolve_material(reopened, bound[0], "skin")
     assert skin is not None and skin.values["roughness"] == 0.35
-    assert skin.textures["color"] == image, skin.textures
+    assert skin.textures["color"] == textures.resolve(texture_address), skin.textures
+
+
+def test_texture_store_reuses_stat_cache_and_rehashes_on_change():
+    import kur1ous.store as store_mod
+
+    cache_dir = os.path.join(ROOT, "cached_textures")
+    os.makedirs(cache_dir, exist_ok=True)
+    source = os.path.join(ROOT, "stat_albedo.png")
+    with open(source, "wb") as handle:
+        handle.write(TINY_PNG)
+
+    textures = TextureStore(cache_dir)
+    addr = textures.add(source)
+    stored_path = textures.resolve(addr)
+    assert os.path.isfile(os.path.join(cache_dir, ".kur1ous_textures.json"))
+
+    # Reloading with matching (size, mtime_ns) must not call _hash_file.
+    orig_hash = store_mod._hash_file
+    calls = []
+
+    def counting_hash(path):
+        calls.append(path)
+        return orig_hash(path)
+
+    store_mod._hash_file = counting_hash
+    try:
+        reloaded = TextureStore(cache_dir)
+        assert reloaded.resolve(addr) == stored_path
+        assert calls == [], f"expected stat cache hit without hashing, got {calls}"
+
+        # Modifying the file size/contents forces a re-hash on reload.
+        with open(stored_path, "ab") as handle:
+            handle.write(b"\x00")
+        reloaded_after = TextureStore(cache_dir)
+        new_addr = orig_hash(stored_path)
+        assert len(calls) == 1
+        assert reloaded_after.resolve(new_addr) == stored_path
+    finally:
+        store_mod._hash_file = orig_hash
 
 
 if __name__ == "__main__":
@@ -226,6 +272,7 @@ if __name__ == "__main__":
         test_the_committed_fixture_look_resolves()
         test_textures_travel_as_addresses_and_arrive_as_paths()
         test_a_captured_look_writes_its_materials_beside_it()
+        test_texture_store_reuses_stat_cache_and_rehashes_on_change()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)

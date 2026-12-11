@@ -313,6 +313,43 @@ def test_face_slot_count_and_range_are_validated():
             raise AssertionError(f"{codec}: accepted a negative slot index")
 
 
+def test_decode_geometry_buffers_returns_typed_memoryviews():
+    native = _ensure_native()
+    verts = QUAD_VERTS + [2.0, 0.0, 0.0, 2.0, 1.0, 0.0]
+    offsets = [0, 4, 8]
+    indices = [0, 1, 2, 3, 1, 5, 4, 2]
+    uvs = QUAD_UVS + [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+    blob, _ = encode(verts, offsets, indices, uvs, "binary", face_slots=[0, 1])
+
+    mv_verts, mv_offsets, mv_indices, mv_uvs, mv_slots = native.decode_geometry_buffers(
+        blob, "Y", 1.0
+    )
+    assert isinstance(mv_verts, memoryview) and mv_verts.format == "f"
+    assert isinstance(mv_offsets, memoryview) and mv_offsets.format == "I"
+    assert isinstance(mv_indices, memoryview) and mv_indices.format == "I"
+    assert isinstance(mv_uvs, memoryview) and mv_uvs.format == "f"
+    assert isinstance(mv_slots, memoryview) and mv_slots.format == "H"
+
+    full = decode_full(blob, "Y", 1.0)
+    assert (
+        list(mv_verts),
+        list(mv_offsets),
+        list(mv_indices),
+        list(mv_uvs),
+        list(mv_slots),
+    ) == full
+
+    # Empty mesh + absent optional sections stay valid typed memoryviews / None.
+    empty_blob, _ = encode([], [0], [], None, "binary")
+    e_verts, e_offsets, e_indices, e_uvs, e_slots = native.decode_geometry_buffers(
+        empty_blob, "Y", 1.0
+    )
+    assert isinstance(e_verts, memoryview) and len(e_verts) == 0
+    assert list(e_offsets) == [0]
+    assert isinstance(e_indices, memoryview) and len(e_indices) == 0
+    assert e_uvs is None and e_slots is None
+
+
 if __name__ == "__main__":
     test_round_trip_in_both_codecs()
     test_codecs_decode_to_the_same_geometry_and_share_one_address()
@@ -330,4 +367,5 @@ if __name__ == "__main__":
     test_matrix_is_baked_into_the_positions()
     test_decode_converts_into_scene_space()
     test_decode_rejects_junk()
+    test_decode_geometry_buffers_returns_typed_memoryviews()
     print("geometry codec tests: ok")

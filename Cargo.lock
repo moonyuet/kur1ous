@@ -276,6 +276,7 @@ dependencies = [
 name = "kur1ous-py"
 version = "0.1.1"
 dependencies = [
+ "bytemuck",
  "kur1ous-animation",
  "kur1ous-blend",
  "kur1ous-cache",

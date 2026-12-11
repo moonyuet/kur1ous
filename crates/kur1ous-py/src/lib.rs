@@ -256,17 +256,11 @@ fn encode_geometry(
     ))
 }
 
-/// Decode a `.krsgeo` blob into flat buffers, converted to scene space.
-///
-/// Returns `(verts_flat, poly_offsets, indices)`; `verts_flat` is `N*3`
-/// floats in the target scene's up axis and units.
-#[pyfunction]
-fn decode_geometry(
-    data: &[u8],
+fn geometry_to_flat(
+    geometry: &Geometry,
     scene_up: &str,
     scale: f32,
-) -> PyResult<(Vec<f32>, Vec<u32>, Vec<u32>)> {
-    let geometry = Geometry::decode(data).map_err(value_err)?;
+) -> (Vec<f32>, Vec<u32>, Vec<u32>) {
     let inv = if scale != 0.0 { 1.0 / scale } else { 1.0 };
 
     let mut out_verts = Vec::with_capacity(geometry.verts.len() * 3);
@@ -284,7 +278,34 @@ fn decode_geometry(
         indices.extend_from_slice(poly);
         offsets.push(indices.len() as u32);
     }
-    Ok((out_verts, offsets, indices))
+    (out_verts, offsets, indices)
+}
+
+fn slice_as_memoryview<T: bytemuck::Pod>(
+    py: Python<'_>,
+    data: &[T],
+    format: &str,
+) -> PyResult<Py<PyAny>> {
+    let raw = bytemuck::cast_slice(data);
+    let bytes = PyBytes::new_bound(py, raw);
+    let builtins = py.import_bound("builtins")?;
+    let mv = builtins.call_method1("memoryview", (bytes,))?;
+    let typed = mv.call_method1("cast", (format,))?;
+    Ok(typed.unbind())
+}
+
+/// Decode a `.krsgeo` blob into flat buffers, converted to scene space.
+///
+/// Returns `(verts_flat, poly_offsets, indices)`; `verts_flat` is `N*3`
+/// floats in the target scene's up axis and units.
+#[pyfunction]
+fn decode_geometry(
+    data: &[u8],
+    scene_up: &str,
+    scale: f32,
+) -> PyResult<(Vec<f32>, Vec<u32>, Vec<u32>)> {
+    let geometry = Geometry::decode(data).map_err(value_err)?;
+    Ok(geometry_to_flat(&geometry, scene_up, scale))
 }
 
 /// Decode geometry and return optional flat per-corner U/V coordinates.
@@ -294,9 +315,11 @@ fn decode_geometry_uv(
     scene_up: &str,
     scale: f32,
 ) -> PyResult<(Vec<f32>, Vec<u32>, Vec<u32>, Option<Vec<f32>>)> {
-    let (verts, offsets, indices) = decode_geometry(data, scene_up, scale)?;
     let geometry = Geometry::decode(data).map_err(value_err)?;
-    let corner_uvs = geometry.corner_uvs.map(|uvs| uvs.into_iter().flatten().collect());
+    let (verts, offsets, indices) = geometry_to_flat(&geometry, scene_up, scale);
+    let corner_uvs = geometry
+        .corner_uvs
+        .map(|uvs| uvs.into_iter().flatten().collect());
     Ok((verts, offsets, indices, corner_uvs))
 }
 
@@ -318,10 +341,44 @@ fn decode_geometry_full(
     Option<Vec<f32>>,
     Option<Vec<u16>>,
 )> {
-    let (verts, offsets, indices) = decode_geometry(data, scene_up, scale)?;
     let geometry = Geometry::decode(data).map_err(value_err)?;
-    let corner_uvs = geometry.corner_uvs.map(|uvs| uvs.into_iter().flatten().collect());
+    let (verts, offsets, indices) = geometry_to_flat(&geometry, scene_up, scale);
+    let corner_uvs = geometry
+        .corner_uvs
+        .map(|uvs| uvs.into_iter().flatten().collect());
     Ok((verts, offsets, indices, corner_uvs, geometry.face_slots))
+}
+
+/// Decode geometry into typed read-only `memoryview` buffers without per-element Python boxing.
+///
+/// Returns `(verts_f32, offsets_u32, indices_u32, corner_uvs_f32_or_none, face_slots_u16_or_none)`.
+#[pyfunction]
+fn decode_geometry_buffers(
+    py: Python<'_>,
+    data: &[u8],
+    scene_up: &str,
+    scale: f32,
+) -> PyResult<(
+    Py<PyAny>,
+    Py<PyAny>,
+    Py<PyAny>,
+    Option<Py<PyAny>>,
+    Option<Py<PyAny>>,
+)> {
+    let geometry = Geometry::decode(data).map_err(value_err)?;
+    let (verts, offsets, indices) = geometry_to_flat(&geometry, scene_up, scale);
+    let verts_mv = slice_as_memoryview(py, &verts, "f")?;
+    let offsets_mv = slice_as_memoryview(py, &offsets, "I")?;
+    let indices_mv = slice_as_memoryview(py, &indices, "I")?;
+    let corner_uvs_mv = match &geometry.corner_uvs {
+        Some(uvs) => Some(slice_as_memoryview(py, uvs, "f")?),
+        None => None,
+    };
+    let face_slots_mv = match &geometry.face_slots {
+        Some(slots) => Some(slice_as_memoryview(py, slots, "H")?),
+        None => None,
+    };
+    Ok((verts_mv, offsets_mv, indices_mv, corner_uvs_mv, face_slots_mv))
 }
 
 fn build_geometry(
@@ -528,6 +585,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_full, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_geometry_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_attributes, m)?)?;
     m.add("RECORD_SIZE", kur1ous_index::RECORD_SIZE)?;
     m.add("VERSION", env!("CARGO_PKG_VERSION"))?;
