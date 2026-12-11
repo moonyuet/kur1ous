@@ -326,6 +326,9 @@ PRINCIPLED = ShaderProfile(
         "metallic": "metallic_texture",
         "emission": "emitcolor_texture",
         "opacity": "opaccolor_texture",
+        "normal": "baseNormal_texture",
+        "bump": "baseBump_texture",
+        "displacement": "dispTex_texture",
     },
     notes={
         "specular": "Principled has no specular scalar; applied to 'reflect' (reflection weight)",
@@ -546,6 +549,15 @@ def _apply_material_def(hou, slot, definition, profile=None, reuse=True):
             flag = node.parm(parm_name.replace("_texture", "_useTexture"))
             if flag is not None:
                 flag.set(1)
+            if channel == "normal" and node.parm("baseBumpAndNormal_enable") is not None:
+                node.parm("baseBumpAndNormal_enable").set(1)
+                if node.parm("baseNormal_colorspace") is not None:
+                    try:
+                        node.parm("baseNormal_colorspace").set(definition.colorspace(channel))
+                    except Exception:
+                        pass
+            elif channel == "displacement" and node.parm("dispTex_enable") is not None:
+                node.parm("dispTex_enable").set(1)
             continue
         input_name = profile.texture_inputs.get(channel)
         if input_name is not None:

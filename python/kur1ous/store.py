@@ -17,8 +17,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
-from typing import Any, Dict, Iterable, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .look import Look, MaterialBinding
 from .material import Material
@@ -29,11 +30,44 @@ EXTENSION = ".krsmt"
 #: Stat cache written beside stored textures so reopening a directory avoids re-hashing.
 _TEXTURE_INDEX = ".kur1ous_textures.json"
 
+_UDIM_TOKEN = "<UDIM>"
+_UDIM_TILE_RE = re.compile(r"^(1\d{3})$")
+
 
 def _hash_file(path: str) -> str:
     """Stream-hash a file without loading its full contents into memory."""
     with open(path, "rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _udim_tiles(pattern: str) -> List[Tuple[str, str]]:
+    """Return sorted ``(tile_id, file_path)`` pairs matching a ``<UDIM>`` pattern."""
+    if _UDIM_TOKEN not in pattern:
+        return []
+    directory = os.path.dirname(pattern) or "."
+    if not os.path.isdir(directory):
+        return []
+    prefix, suffix = os.path.basename(pattern).split(_UDIM_TOKEN, 1)
+    tiles: List[Tuple[str, str]] = []
+    for entry in os.listdir(directory):
+        if not (entry.startswith(prefix) and entry.endswith(suffix)):
+            continue
+        middle = entry[len(prefix) : len(entry) - len(suffix) if suffix else None]
+        if _UDIM_TILE_RE.match(middle):
+            tiles.append((middle, os.path.join(directory, entry)))
+    tiles.sort(key=lambda item: item[0])
+    return tiles
+
+
+def _hash_udim(tiles: List[Tuple[str, str]]) -> str:
+    """Deterministic SHA-256 over a UDIM sequence in sorted tile order."""
+    digest = hashlib.sha256()
+    for tile_id, tile_path in tiles:
+        digest.update(tile_id.encode("ascii"))
+        digest.update(b":")
+        with open(tile_path, "rb") as handle:
+            digest.update(hashlib.file_digest(handle, "sha256").digest())
+    return digest.hexdigest()
 
 
 def _hex(address) -> str:
@@ -70,7 +104,31 @@ class TextureStore:
             self.load(directory)
 
     def add(self, path: str, save: bool = True) -> str:
-        """Index a texture file and return its content address."""
+        """Index a texture file (or ``<UDIM>`` tile pattern) and return its content address."""
+        if _UDIM_TOKEN in path:
+            tiles = _udim_tiles(path)
+            if not tiles:
+                raise FileNotFoundError(f"no UDIM tiles found matching {path!r}")
+            address = _hash_udim(tiles)
+            stored_pattern = path
+            if save and self.directory:
+                os.makedirs(self.directory, exist_ok=True)
+                stem, extension = os.path.splitext(os.path.basename(path))
+                pattern_name = stem.replace(_UDIM_TOKEN, f"{address[:12]}.{_UDIM_TOKEN}") + extension
+                if not self._inside_directory(path):
+                    for tile_id, tile_path in tiles:
+                        dest_name = pattern_name.replace(_UDIM_TOKEN, tile_id)
+                        dest = os.path.join(self.directory, dest_name)
+                        if not os.path.exists(dest):
+                            shutil.copyfile(tile_path, dest)
+                    stored_pattern = os.path.join(self.directory, pattern_name)
+                existing = self._by_address.get(address)
+                if existing is None or not self._inside_directory(existing):
+                    self._by_address[address] = stored_pattern
+            else:
+                self._by_address.setdefault(address, stored_pattern)
+            return address
+
         address = _hash_file(path)
         stored_path = path
         if save and self.directory:
@@ -97,16 +155,23 @@ class TextureStore:
         return address
 
     def load(self, directory: Optional[str] = None) -> int:
-        """Index every texture-like file in ``directory``; returns how many were read."""
+        """Index every texture-like file (including UDIM sequences) in ``directory``."""
         directory = directory or self.directory
         if not directory or not os.path.isdir(directory):
             return 0
         self.directory = directory
         cached = self._read_index(directory)
         found = 0
+        udim_groups: Dict[str, List[Tuple[str, str]]] = {}
         for name in sorted(os.listdir(directory)):
             if os.path.splitext(name)[1].lower() not in self.EXTENSIONS:
                 continue
+            udim_match = re.match(r"^(.+\.)(1\d{3})(\.[^.]+)$", name)
+            if udim_match:
+                pattern_name = f"{udim_match.group(1)}{_UDIM_TOKEN}{udim_match.group(3)}"
+                udim_groups.setdefault(pattern_name, []).append(
+                    (udim_match.group(2), os.path.join(directory, name))
+                )
             entry_path = os.path.join(directory, name)
             st = os.stat(entry_path)
             entry = cached.get(name)
@@ -126,6 +191,11 @@ class TextureStore:
                 "address": address,
             }
             found += 1
+        for pattern_name, tiles in sorted(udim_groups.items()):
+            tiles.sort(key=lambda item: item[0])
+            self._by_address.setdefault(
+                _hash_udim(tiles), os.path.join(directory, pattern_name)
+            )
         return found
 
     @staticmethod
@@ -265,17 +335,19 @@ class MaterialStore:
                     shader=material.shader,
                     values=dict(material.values),
                     textures=dict(material.textures),
+                    colorspaces=dict(material.colorspaces),
                 )
             if textures is not None and material.textures:
                 addressed = dict(material.textures)
                 for channel, reference in material.textures.items():
-                    if os.path.exists(reference):
+                    if "<UDIM>" in reference or os.path.exists(reference):
                         addressed[channel] = textures.add(reference)
                 material = Material(
                     name=material.name,
                     shader=material.shader,
                     values=dict(material.values),
                     textures=addressed,
+                    colorspaces=dict(material.colorspaces),
                 )
             address = self.add(material)
             entries.append((slot, address))
@@ -324,6 +396,7 @@ class MaterialStore:
             shader=material.shader,
             values=dict(material.values),
             textures=resolved,
+            colorspaces=dict(material.colorspaces),
         )
 
     def __getitem__(self, address) -> Material:

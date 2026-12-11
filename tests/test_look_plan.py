@@ -138,6 +138,22 @@ def test_material_def_and_resolvers():
     flat = _look.resolve_material({hex_skin: {"color": (1.0, 0.0, 0.0), "metallic": 1.0}}, hex_skin)
     assert flat.value("color") == (1.0, 0.0, 0.0)
     assert flat.value("metallic") == 1.0
+    assert flat.colorspace("color") == "srgb"
+    assert flat.colorspace("normal") == "raw"
+    assert "normal" in _look.CANONICAL_CHANNELS and "displacement" in _look.CANONICAL_CHANNELS
+    assert _look.default_colorspace("roughness") == "raw"
+
+    cs_mat = _look.resolve_material(
+        {
+            hex_skin: {
+                "textures": {"normal": "n.exr", "color": "c.exr"},
+                "colorspaces": {"color": "acescg", "normal": "raw"},
+            }
+        },
+        hex_skin,
+    )
+    assert cs_mat.colorspace("color") == "acescg"
+    assert cs_mat.colorspace("normal") == "raw"
 
     calls = []
 

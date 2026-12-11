@@ -281,6 +281,18 @@ def _find_socket(node, names):
     return None
 
 
+def _set_blender_colorspace(image, colorspace):
+    """Apply canonical `'srgb'` or `'raw'` colour space to a Blender image safely."""
+    settings = getattr(image, "colorspace_settings", None)
+    if settings is None:
+        return
+    wanted = "Non-Color" if str(colorspace).lower() in {"raw", "non-color", "linear"} else "sRGB"
+    try:
+        settings.name = wanted
+    except Exception:
+        pass
+
+
 def _apply_material_def(bpy, slot, definition):
     """Build ``definition`` as a Blender material; returns ``(material, notes)``."""
     material = bpy.data.materials.get(slot) if slot else None
@@ -317,11 +329,43 @@ def _apply_material_def(bpy, slot, definition):
             notes.append(f"cannot set {channel!r} on the Principled BSDF")
 
     for channel, path in definition.textures.items():
+        if channel in {"normal", "bump"}:
+            normal_socket = _find_socket(bsdf, ("Normal",))
+            if normal_socket is None:
+                notes.append(f"Principled BSDF has no channel for {channel!r}")
+                continue
+            image = bpy.data.images.load(path, check_existing=True)
+            _set_blender_colorspace(image, definition.colorspace(channel))
+            tex_node = tree.nodes.new("ShaderNodeTexImage")
+            tex_node.image = image
+            if channel == "normal":
+                map_node = tree.nodes.new("ShaderNodeNormalMap")
+                tree.links.new(tex_node.outputs["Color"], map_node.inputs["Color"])
+                tree.links.new(map_node.outputs["Normal"], normal_socket)
+            else:
+                bump_node = tree.nodes.new("ShaderNodeBump")
+                tree.links.new(tex_node.outputs["Color"], bump_node.inputs["Height"])
+                tree.links.new(bump_node.outputs["Normal"], normal_socket)
+            continue
+        if channel == "displacement":
+            disp_socket = _find_socket(output, ("Displacement",))
+            if disp_socket is None:
+                notes.append("Material Output has no Displacement socket")
+                continue
+            image = bpy.data.images.load(path, check_existing=True)
+            _set_blender_colorspace(image, definition.colorspace(channel))
+            tex_node = tree.nodes.new("ShaderNodeTexImage")
+            tex_node.image = image
+            disp_node = tree.nodes.new("ShaderNodeDisplacement")
+            tree.links.new(tex_node.outputs["Color"], disp_node.inputs["Height"])
+            tree.links.new(disp_node.outputs["Displacement"], disp_socket)
+            continue
         socket = _find_socket(bsdf, _BLENDER_CHANNELS.get(channel, ()))
         if socket is None:
             notes.append(f"Principled BSDF has no channel for {channel!r}")
             continue
         image = bpy.data.images.load(path, check_existing=True)
+        _set_blender_colorspace(image, definition.colorspace(channel))
         node = tree.nodes.new("ShaderNodeTexImage")
         node.image = image
         source = "Color" if channel in COLOR_CHANNELS else "Alpha"
@@ -956,6 +1000,7 @@ class BlenderPlugin(DccPlugin):
 
             values = {}
             textures = {}
+            colorspaces = {}
             for channel, names in _BLENDER_CHANNELS.items():
                 socket = _find_socket(bsdf, names)
                 if socket is None:
@@ -966,9 +1011,17 @@ class BlenderPlugin(DccPlugin):
                     (link.from_node for link in tree.links if link.to_socket == socket), None
                 )
                 if source is not None and getattr(source, "type", "") == "TEX_IMAGE":
-                    path = getattr(getattr(source, "image", None), "filepath", "")
+                    image = getattr(source, "image", None)
+                    path = getattr(image, "filepath", "")
                     if path:
                         textures[channel] = str(path)
+                        cs = str(
+                            getattr(getattr(image, "colorspace_settings", None), "name", "")
+                        ).lower()
+                        if "non-color" in cs or "raw" in cs:
+                            colorspaces[channel] = "raw"
+                        elif "srgb" in cs:
+                            colorspaces[channel] = "srgb"
                         continue
                 default = getattr(socket, "default_value", None)
                 if default is None:
@@ -977,6 +1030,28 @@ class BlenderPlugin(DccPlugin):
                     values[channel] = [float(component) for component in list(default)[:3]]
                 else:
                     values[channel] = float(default)
+
+            normal_socket = _find_socket(bsdf, ("Normal",))
+            if normal_socket is not None:
+                src = next(
+                    (link.from_node for link in tree.links if link.to_socket == normal_socket), None
+                )
+                if src is not None and getattr(src, "type", "") in {"NORMAL_MAP", "BUMP"}:
+                    ch = "normal" if src.type == "NORMAL_MAP" else "bump"
+                    in_name = "Color" if ch == "normal" else "Height"
+                    tex_src = next(
+                        (
+                            link.from_node
+                            for link in tree.links
+                            if link.to_node == src and link.to_socket.name == in_name
+                        ),
+                        None,
+                    )
+                    if tex_src is not None and getattr(tex_src, "type", "") == "TEX_IMAGE":
+                        path = getattr(getattr(tex_src, "image", None), "filepath", "")
+                        if path:
+                            textures[ch] = str(path)
+                            colorspaces[ch] = "raw"
 
             captured.append(
                 (
@@ -988,6 +1063,7 @@ class BlenderPlugin(DccPlugin):
                         shader="principled",
                         values=values,
                         textures=textures,
+                        colorspaces=colorspaces,
                     ),
                 )
             )
