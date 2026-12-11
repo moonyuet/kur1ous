@@ -664,6 +664,96 @@ class BlenderPlugin(DccPlugin):
         )
         return camera
 
+    _BLENDER_LIGHT_TYPES = {
+        "area": "AREA",
+        "directional": "SUN",
+        "point": "POINT",
+        "spot": "SPOT",
+        "dome": "AREA",
+    }
+    _BLENDER_LIGHT_KINDS = {
+        "AREA": "area",
+        "SUN": "directional",
+        "POINT": "point",
+        "SPOT": "spot",
+    }
+
+    def iter_lights(self, selection=None):
+        bpy = _require_bpy()
+        candidates = list(selection) if selection else list(bpy.context.selected_objects)
+        return [obj for obj in candidates if obj.type == "LIGHT"]
+
+    def create_light(self, light, name=None):
+        import math
+        from mathutils import Matrix
+
+        bpy = _require_bpy()
+        label = name or light.name or "kur1ous_light"
+        blender_type = self._BLENDER_LIGHT_TYPES.get(str(light.kind).lower(), "POINT")
+        data = bpy.data.lights.new(label, type=blender_type)
+        node = bpy.data.objects.new(label, data)
+        bpy.context.scene.collection.objects.link(node)
+
+        data.energy = float(light.intensity)
+        data.color = tuple(float(c) for c in light.color[:3])
+        if hasattr(data, "exposure"):
+            data.exposure = float(light.exposure)
+        if blender_type == "AREA":
+            if light.width is not None:
+                data.size = self.clip_to_scene(light.width)
+            if light.height is not None:
+                data.shape = "RECTANGLE"
+                data.size_y = self.clip_to_scene(light.height)
+            if light.spread is not None and hasattr(data, "spread"):
+                data.spread = math.radians(float(light.spread))
+        elif blender_type == "SPOT":
+            if light.cone_angle is not None:
+                data.spot_size = math.radians(float(light.cone_angle))
+            if light.penumbra_angle is not None and light.cone_angle:
+                data.spot_blend = min(1.0, max(0.0, float(light.penumbra_angle) / float(light.cone_angle)))
+
+        flat = self.light_scene_transform(light)
+        node.matrix_basis = Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        return node
+
+    def read_light(self, node):
+        import math
+        from kur1ous.light import Light
+
+        bpy = _require_bpy()
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        data = node.data
+        kind = self._BLENDER_LIGHT_KINDS.get(data.type, "point")
+        kwargs = {}
+        if data.type == "AREA":
+            kwargs["width"] = self.clip_from_scene(data.size)
+            kwargs["height"] = self.clip_from_scene(
+                data.size_y if getattr(data, "shape", "SQUARE") == "RECTANGLE" else data.size
+            )
+            if hasattr(data, "spread"):
+                kwargs["spread"] = math.degrees(float(data.spread))
+        elif data.type == "SPOT":
+            cone = math.degrees(float(data.spot_size))
+            kwargs["cone_angle"] = cone
+            kwargs["penumbra_angle"] = cone * float(data.spot_blend)
+
+        return Light(
+            name=node.name,
+            kind=kind,
+            intensity=float(data.energy),
+            exposure=float(getattr(data, "exposure", 0.0)),
+            color=tuple(float(c) for c in data.color[:3]),
+            transform=self.light_canonical_transform(
+                [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)]
+            ),
+            **kwargs,
+        )
+
     def iter_skeletons(self, selection=None):
         bpy = _require_bpy()
         candidates = list(selection) if selection else list(bpy.data.objects)
@@ -1008,6 +1098,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def export_look(path, selection=None, name=None, texture_directory=None):

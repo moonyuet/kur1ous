@@ -862,6 +862,76 @@ class MaxPlugin(DccPlugin):
         )
         return camera
 
+    def iter_lights(self, selection=None):
+        rt = _require_pymxs()
+        nodes = list(selection) if selection else self.selection()
+        return [node for node in nodes if rt.isKindOf(node, rt.light)]
+
+    def create_light(self, light, name=None):
+        rt = _require_pymxs()
+        kind = str(light.kind).lower()
+        if kind == "spot":
+            node = rt.FreeSpot()
+        elif kind == "directional":
+            node = rt.DirectionalLight()
+        else:
+            node = rt.OmniLight()
+        node.name = name or light.name or "kur1ous_light"
+        if rt.isProperty(node, "multiplier"):
+            node.multiplier = float(light.intensity)
+        if rt.isProperty(node, "rgb"):
+            node.rgb = rt.color(
+                float(light.color[0]) * 255.0,
+                float(light.color[1]) * 255.0,
+                float(light.color[2]) * 255.0,
+            )
+        if kind == "spot" and light.cone_angle is not None:
+            hotspot = max(0.0, float(light.cone_angle) - float(light.penumbra_angle or 0.0))
+            if rt.isProperty(node, "hotspot"):
+                node.hotspot = hotspot
+            if rt.isProperty(node, "falloff"):
+                node.falloff = float(light.cone_angle)
+        flat = self.light_scene_transform(light)
+        node.transform = rt.Matrix3(
+            rt.Point3(flat[0], flat[1], flat[2]),
+            rt.Point3(flat[4], flat[5], flat[6]),
+            rt.Point3(flat[8], flat[9], flat[10]),
+            rt.Point3(flat[12], flat[13], flat[14]),
+        )
+        return node
+
+    def read_light(self, node):
+        from kur1ous.light import Light
+
+        rt = _require_pymxs()
+        if rt.isKindOf(node, rt.FreeSpot) or rt.isKindOf(node, rt.targetSpot):
+            kind = "spot"
+        elif rt.isKindOf(node, rt.DirectionalLight) or rt.isKindOf(node, rt.TargetDirectionalLight):
+            kind = "directional"
+        else:
+            kind = "point"
+
+        color = (1.0, 1.0, 1.0)
+        if rt.isProperty(node, "rgb"):
+            rgb = node.rgb
+            color = (float(rgb.r) / 255.0, float(rgb.g) / 255.0, float(rgb.b) / 255.0)
+        kwargs = {}
+        if kind == "spot" and rt.isProperty(node, "falloff") and rt.isProperty(node, "hotspot"):
+            falloff = float(node.falloff)
+            hotspot = float(node.hotspot)
+            kwargs["cone_angle"] = falloff
+            kwargs["penumbra_angle"] = max(0.0, falloff - hotspot)
+
+        matrix = node.transform
+        return Light(
+            name=str(node.name),
+            kind=kind,
+            intensity=float(node.multiplier) if rt.isProperty(node, "multiplier") else 1.0,
+            color=color,
+            transform=self.light_canonical_transform(_flat_matrix(matrix)),
+            **kwargs,
+        )
+
     def read_materials(self, selection=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
@@ -1205,6 +1275,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def _render_aperture_mm(rt):

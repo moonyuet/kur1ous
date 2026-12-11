@@ -1103,6 +1103,91 @@ class HoudiniPlugin(DccPlugin):
         )
         return camera
 
+    _HOUDINI_LIGHT_TYPES = {
+        "point": "point",
+        "area": "grid",
+        "directional": "distant",
+        "spot": "point",
+    }
+
+    def iter_lights(self, selection=None):
+        hou = _require_hou()
+        nodes = list(selection) if selection else (hou.selectedNodes() or [])
+        return [
+            node for node in nodes
+            if node.type().name() in {"hlight::2.0", "hlight", "envlight"}
+        ]
+
+    def create_light(self, light, name=None):
+        hou = _require_hou()
+        kind = str(light.kind).lower()
+        label = name or light.name or "kur1ous_light"
+        node_type = "envlight" if kind == "dome" else "hlight::2.0"
+        node = hou.node("/obj").createNode(node_type, label)
+        if node_type != "envlight":
+            light_type = node.parm("light_type")
+            if light_type is not None:
+                light_type.set(self._HOUDINI_LIGHT_TYPES.get(kind, "point"))
+            if kind == "spot" and node.parm("coneenable") is not None:
+                node.parm("coneenable").set(1)
+                if light.cone_angle is not None and node.parm("coneangle") is not None:
+                    node.parm("coneangle").set(float(light.cone_angle))
+                if light.penumbra_angle is not None and node.parm("conedelta") is not None:
+                    node.parm("conedelta").set(float(light.penumbra_angle))
+            if kind == "area":
+                if light.width is not None and node.parm("areasize1") is not None:
+                    node.parm("areasize1").set(self.clip_to_scene(light.width))
+                if light.height is not None and node.parm("areasize2") is not None:
+                    node.parm("areasize2").set(self.clip_to_scene(light.height))
+        if node.parm("light_intensity") is not None:
+            node.parm("light_intensity").set(float(light.intensity))
+        if node.parm("light_exposure") is not None:
+            node.parm("light_exposure").set(float(light.exposure))
+        if node.parmTuple("light_color") is not None:
+            node.parmTuple("light_color").set(tuple(float(c) for c in light.color[:3]))
+        node.setParmTransform(hou.Matrix4(self.light_scene_transform(light)))
+        return node
+
+    def read_light(self, node):
+        from kur1ous.light import Light
+
+        if node.type().name() == "envlight":
+            kind = "dome"
+        else:
+            raw_type = node.parm("light_type").evalAsString() if node.parm("light_type") else "point"
+            cone_on = bool(node.parm("coneenable").eval()) if node.parm("coneenable") else False
+            if cone_on:
+                kind = "spot"
+            elif raw_type == "distant":
+                kind = "directional"
+            elif raw_type in {"grid", "disk", "sphere", "tube", "line"}:
+                kind = "area"
+            else:
+                kind = "point"
+
+        color_tuple = node.parmTuple("light_color").eval() if node.parmTuple("light_color") else (1.0, 1.0, 1.0)
+        kwargs = {}
+        if kind == "area":
+            if node.parm("areasize1") is not None:
+                kwargs["width"] = self.clip_from_scene(node.parm("areasize1").eval())
+            if node.parm("areasize2") is not None:
+                kwargs["height"] = self.clip_from_scene(node.parm("areasize2").eval())
+        elif kind == "spot":
+            if node.parm("coneangle") is not None:
+                kwargs["cone_angle"] = float(node.parm("coneangle").eval())
+            if node.parm("conedelta") is not None:
+                kwargs["penumbra_angle"] = float(node.parm("conedelta").eval())
+
+        return Light(
+            name=node.name(),
+            kind=kind,
+            intensity=float(node.parm("light_intensity").eval()) if node.parm("light_intensity") else 1.0,
+            exposure=float(node.parm("light_exposure").eval()) if node.parm("light_exposure") else 0.0,
+            color=(float(color_tuple[0]), float(color_tuple[1]), float(color_tuple[2])),
+            transform=self.light_canonical_transform(_world_matrix(node), row_vector=False),
+            **kwargs,
+        )
+
     def iter_skeletons(self, selection=None):
         hou = _require_hou()
         nodes = list(selection) if selection else (hou.selectedNodes() or [])
@@ -1285,6 +1370,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def export_look(path, selection=None, name=None, texture_directory=None):
