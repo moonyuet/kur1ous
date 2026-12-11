@@ -10,11 +10,18 @@ pub mod mmap;
 pub mod record;
 
 pub use header::{Header, CONTAINER_MAGIC, HEADER_SIZE};
-pub use member::{decode_member, encode_member, member_address, Member, MemberError};
+pub use member::{
+    decode_member, encode_member, encode_member_compressed, member_address, Member, MemberError,
+};
 pub use mmap::MappedFile;
-pub use record::{KRSRecord, RecordKind, MAGIC, RECORD_SIZE};
+pub use record::{FLAG_COMPRESSED_ZLIB, KRSRecord, RecordKind, MAGIC, RECORD_SIZE};
 
 use bytemuck::{bytes_of, pod_read_unaligned, try_cast_slice, try_from_bytes};
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use std::borrow::Cow;
+use std::io::{Read, Write};
 
 /// Zero-copy view over a `.krs*` container's bytes.
 #[derive(Clone, Copy)]
@@ -72,6 +79,25 @@ impl<'a> Index<'a> {
         let len = usize::try_from(record.size).ok()?;
         self.bytes.get(start..start.checked_add(len)?)
     }
+
+    /// The uncompressed payload bytes pointed at by `record`, transparently inflating
+    /// zlib-compressed payloads when `record.flags == FLAG_COMPRESSED_ZLIB`.
+    ///
+    /// Returns `None` if the slice is out of bounds, uses unknown flag bits, or fails zlib
+    /// decompression.
+    pub fn payload_uncompressed(&self, record: &KRSRecord) -> Option<Cow<'a, [u8]>> {
+        let raw = self.payload(record)?;
+        match record.flags {
+            0 => Some(Cow::Borrowed(raw)),
+            FLAG_COMPRESSED_ZLIB => {
+                let mut decoder = ZlibDecoder::new(raw);
+                let mut out = Vec::new();
+                decoder.read_to_end(&mut out).ok()?;
+                Some(Cow::Owned(out))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl MappedFile {
@@ -83,16 +109,100 @@ impl MappedFile {
 
 /// Build a minimal single-record container for `payload`.
 pub fn build_container(kind: u8, version: u16, payload: &[u8], hash: [u8; 32]) -> Vec<u8> {
+    build_container_with_flags(kind, 0, version, payload, hash)
+}
+
+/// Build a single-record container with explicit record `flags`.
+pub fn build_container_with_flags(
+    kind: u8,
+    flags: u8,
+    version: u16,
+    payload: &[u8],
+    hash: [u8; 32],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_SIZE + RECORD_SIZE + payload.len());
     let header = Header::new(1, 1);
     out.extend_from_slice(bytes_of(&header));
 
     let data_offset = (HEADER_SIZE + RECORD_SIZE) as u64;
-    let record = KRSRecord::new(kind, version, data_offset, payload.len() as u64, hash);
+    let mut record = KRSRecord::new(kind, version, data_offset, payload.len() as u64, hash);
+    record.flags = flags;
     out.extend_from_slice(&record.to_bytes());
 
     out.extend_from_slice(payload);
     out
+}
+
+fn zlib_compress_if_smaller(payload: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(payload).ok()?;
+    let compressed = encoder.finish().ok()?;
+    (compressed.len() < payload.len()).then_some(compressed)
+}
+
+/// Build a single-record container, zlib-compressing `payload` when smaller while keeping `hash`
+/// equal to the uncompressed payload's SHA-256.
+pub fn build_container_compressed(
+    kind: u8,
+    version: u16,
+    payload: &[u8],
+    hash: [u8; 32],
+) -> Vec<u8> {
+    if let Some(compressed) = zlib_compress_if_smaller(payload) {
+        return build_container_with_flags(kind, FLAG_COMPRESSED_ZLIB, version, &compressed, hash);
+    }
+    build_container(kind, version, payload, hash)
+}
+
+fn rewrite_container(bytes: &[u8], compress: bool) -> Option<Vec<u8>> {
+    let index = Index::from_bytes(bytes);
+    let header = index.header_copy()?;
+    let count = header.record_count as usize;
+    let mut records_out: Vec<(KRSRecord, Vec<u8>)> = Vec::with_capacity(count);
+    let mut offset = (HEADER_SIZE + count.checked_mul(RECORD_SIZE)?) as u64;
+
+    for i in 0..count {
+        let mut record = index.record(i)?;
+        let uncompressed = index.payload_uncompressed(&record)?.into_owned();
+        if kur1ous_hash::sha256(&uncompressed) != record.hash {
+            return None;
+        }
+        let (flags, stored) = if compress {
+            match zlib_compress_if_smaller(&uncompressed) {
+                Some(compressed) => (FLAG_COMPRESSED_ZLIB, compressed),
+                None => (0, uncompressed),
+            }
+        } else {
+            (0, uncompressed)
+        };
+        record.flags = flags;
+        record.offset = offset;
+        record.size = stored.len() as u64;
+        offset = offset.checked_add(record.size)?;
+        records_out.push((record, stored));
+    }
+
+    let mut out = Vec::with_capacity(offset as usize);
+    out.extend_from_slice(bytes_of(&Header::new(header.version, header.record_count)));
+    for (record, _) in &records_out {
+        out.extend_from_slice(&record.to_bytes());
+    }
+    for (_, payload) in records_out {
+        out.extend_from_slice(&payload);
+    }
+    Some(out)
+}
+
+/// Re-pack every record in `bytes` using zlib compression when smaller, preserving uncompressed
+/// `record.hash` content addresses. Returns `None` if the container or any record hash is invalid.
+pub fn compress_container(bytes: &[u8]) -> Option<Vec<u8>> {
+    rewrite_container(bytes, true)
+}
+
+/// Re-pack every record in `bytes` with uncompressed payloads (`flags = 0`), verifying each record
+/// hash. Returns `None` if the container or any record hash is invalid.
+pub fn decompress_container(bytes: &[u8]) -> Option<Vec<u8>> {
+    rewrite_container(bytes, false)
 }
 
 /// Return the payload of the first record of the expected kind, if present.
