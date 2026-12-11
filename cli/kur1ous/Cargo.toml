@@ -10,6 +10,14 @@ name = "kur1ous"
 path = "src/main.rs"
 
 [dependencies]
-kur1ous-index = { workspace = true }
-kur1ous-hash = { workspace = true }
+kur1ous-cache = { workspace = true }
+kur1ous-combo = { workspace = true }
 kur1ous-diff = { workspace = true }
+kur1ous-hash = { workspace = true }
+kur1ous-index = { workspace = true }
+kur1ous-layout = { workspace = true }
+kur1ous-library = { workspace = true }
+kur1ous-look = { workspace = true }
+kur1ous-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
