@@ -44,6 +44,21 @@ pub struct Geometry {
     /// predates it refuses the file rather than misreading the bytes after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Vec<Attribute>>,
+    /// Per-corner shading normals in canonical space (one `[x, y, z]` per polygon index), bit 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_normals: Option<Vec<[f32; 3]>>,
+    /// Additional named per-corner UV sets beyond the primary `corner_uvs`, bit 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uv_sets: Option<Vec<UvSet>>,
+}
+
+/// One named per-corner UV set: one `(u, v)` pair per polygon corner, in corner order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UvSet {
+    /// Set name, unique within a geometry (for example `"map2"` or `"lightmap"`).
+    pub name: String,
+    /// `(u, v)` pairs matching the flattened polygon index order.
+    pub uvs: Vec<[f32; 2]>,
 }
 
 /// One named per-vertex attribute: `width` floats per vertex, in vertex order.
@@ -109,6 +124,8 @@ impl Geometry {
             face_slots: None,
             weights: None,
             attributes: None,
+            corner_normals: None,
+            uv_sets: None,
         }
     }
 
@@ -222,6 +239,48 @@ impl Geometry {
                 }
             }
         }
+        if let Some(normals) = &self.corner_normals {
+            if normals.len() != corner_count {
+                return Err(EncodeError::CornerNormalCount {
+                    expected: corner_count,
+                    found: normals.len(),
+                });
+            }
+            for (index, n) in normals.iter().enumerate() {
+                if !(n[0].is_finite() && n[1].is_finite() && n[2].is_finite()) {
+                    return Err(EncodeError::NonFinite {
+                        what: "corner normal",
+                        index,
+                    });
+                }
+            }
+        }
+        if let Some(uv_sets) = &self.uv_sets {
+            let mut seen: Vec<&str> = Vec::new();
+            for set in uv_sets {
+                if set.name.trim().is_empty() || seen.contains(&set.name.as_str()) {
+                    return Err(EncodeError::UvSetName {
+                        name: set.name.clone(),
+                    });
+                }
+                seen.push(set.name.as_str());
+                if set.uvs.len() != corner_count {
+                    return Err(EncodeError::UvSetCount {
+                        name: set.name.clone(),
+                        expected: corner_count,
+                        found: set.uvs.len(),
+                    });
+                }
+                for (index, uv) in set.uvs.iter().enumerate() {
+                    if !(uv[0].is_finite() && uv[1].is_finite()) {
+                        return Err(EncodeError::NonFinite {
+                            what: "uv_set coordinate",
+                            index,
+                        });
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -277,7 +336,9 @@ impl Geometry {
             u8::from(self.corner_uvs.is_some())
                 | (u8::from(self.face_slots.is_some()) << 1)
                 | (u8::from(self.weights.is_some()) << 2)
-                | (u8::from(self.attributes.is_some()) << 3),
+                | (u8::from(self.attributes.is_some()) << 3)
+                | (u8::from(self.corner_normals.is_some()) << 4)
+                | (u8::from(self.uv_sets.is_some()) << 5),
         );
         put_str(&mut out, &self.up_axis);
         put_str(&mut out, &self.units);
@@ -337,6 +398,23 @@ impl Geometry {
                 }
             }
         }
+        if let Some(normals) = &self.corner_normals {
+            for n in normals {
+                put_f32(&mut out, n[0]);
+                put_f32(&mut out, n[1]);
+                put_f32(&mut out, n[2]);
+            }
+        }
+        if let Some(uv_sets) = &self.uv_sets {
+            put_u32(&mut out, uv_sets.len() as u32);
+            for set in uv_sets {
+                put_str(&mut out, &set.name);
+                for uv in &set.uvs {
+                    put_f32(&mut out, uv[0]);
+                    put_f32(&mut out, uv[1]);
+                }
+            }
+        }
 
         Ok(out)
     }
@@ -372,7 +450,7 @@ impl Geometry {
         }
         let flags = *bytes.get(p).ok_or(DecodeError::Truncated)?;
         p += 1;
-        if flags & !0b1111 != 0 {
+        if flags & !0b11_1111 != 0 {
             return Err(DecodeError::BadFlags);
         }
 
@@ -494,6 +572,37 @@ impl Geometry {
         } else {
             None
         };
+        let corner_normals = if flags & 0b1_0000 != 0 {
+            check_remaining(bytes, p, index_count, 12)?;
+            let mut normals = Vec::with_capacity(index_count);
+            for _ in 0..index_count {
+                normals.push([
+                    read_f32(bytes, &mut p)?,
+                    read_f32(bytes, &mut p)?,
+                    read_f32(bytes, &mut p)?,
+                ]);
+            }
+            Some(normals)
+        } else {
+            None
+        };
+        let uv_sets = if flags & 0b10_0000 != 0 {
+            let count = read_u32(bytes, &mut p)? as usize;
+            check_remaining(bytes, p, count, 4)?;
+            let mut sets = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name = read_str(bytes, &mut p)?;
+                check_remaining(bytes, p, index_count, 8)?;
+                let mut uvs = Vec::with_capacity(index_count);
+                for _ in 0..index_count {
+                    uvs.push([read_f32(bytes, &mut p)?, read_f32(bytes, &mut p)?]);
+                }
+                sets.push(UvSet { name, uvs });
+            }
+            Some(sets)
+        } else {
+            None
+        };
         Ok(Self {
             up_axis,
             units,
@@ -503,6 +612,8 @@ impl Geometry {
             face_slots,
             weights,
             attributes,
+            corner_normals,
+            uv_sets,
         })
     }
 }
@@ -534,6 +645,16 @@ pub enum EncodeError {
     AttributeWidth { name: String },
     /// An attribute's data does not cover every vertex at its width.
     AttributeCount {
+        name: String,
+        expected: usize,
+        found: usize,
+    },
+    /// `corner_normals` must hold one `[x, y, z]` normal per polygon index.
+    CornerNormalCount { expected: usize, found: usize },
+    /// A UV set has an empty or duplicate name.
+    UvSetName { name: String },
+    /// A UV set must hold one U/V pair per polygon index.
+    UvSetCount {
         name: String,
         expected: usize,
         found: usize,
@@ -582,6 +703,22 @@ impl std::fmt::Display for EncodeError {
             } => write!(
                 f,
                 "weight {index} names joint {joint}, but the set lists {joints} joints"
+            ),
+            Self::CornerNormalCount { expected, found } => write!(
+                f,
+                "corner normal count mismatch: expected one normal per polygon index \
+                 ({expected}), found {found}"
+            ),
+            Self::UvSetName { name } => {
+                write!(f, "uv set name {name:?} is empty or repeated")
+            }
+            Self::UvSetCount {
+                name,
+                expected,
+                found,
+            } => write!(
+                f,
+                "uv set {name:?} covers {found} entries, expected {expected}"
             ),
         }
     }
@@ -967,6 +1104,8 @@ mod attribute_tests {
             face_slots: None,
             weights: None,
             attributes,
+            corner_normals: None,
+            uv_sets: None,
         }
     }
 
@@ -1045,7 +1184,7 @@ mod attribute_tests {
         }]))
         .encode_binary()
         .expect("encodes");
-        bytes[5] |= 0b10000;
+        bytes[5] |= 0b100_0000;
         assert!(matches!(
             Geometry::decode(&bytes),
             Err(DecodeError::BadFlags)
@@ -1097,13 +1236,88 @@ mod attribute_tests {
         ));
 
         // Huge weights joint_count in truncated blob.
-        let mut weights_overflow = base;
+        let mut weights_overflow = base.clone();
         weights_overflow[5] |= 0b100;
         weights_overflow.push(4);
         put_u32(&mut weights_overflow, u32::MAX);
         assert!(matches!(
             Geometry::decode(&weights_overflow),
             Err(DecodeError::Truncated)
+        ));
+
+        // Huge uv_sets count in truncated blob.
+        let mut uv_sets_overflow = base;
+        uv_sets_overflow[5] |= 0b10_0000;
+        put_u32(&mut uv_sets_overflow, u32::MAX);
+        assert!(matches!(
+            Geometry::decode(&uv_sets_overflow),
+            Err(DecodeError::Truncated)
+        ));
+    }
+
+    #[test]
+    fn corner_normals_and_uv_sets_round_trip_in_both_encodings() {
+        let mut g = geometry(None);
+        g.corner_normals = Some(vec![[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+        g.uv_sets = Some(vec![
+            UvSet {
+                name: "map2".to_string(),
+                uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
+            },
+            UvSet {
+                name: "lightmap".to_string(),
+                uvs: vec![[0.1, 0.1], [0.9, 0.1], [0.5, 0.9]],
+            },
+        ]);
+
+        let binary = g.encode_binary().expect("binary encodes");
+        let ascii = g.encode_ascii().expect("ascii encodes");
+        assert_eq!(Geometry::decode(&binary).expect("binary decodes"), g);
+        assert_eq!(Geometry::decode(&ascii).expect("ascii decodes"), g);
+        assert_eq!(binary[5] & 0b11_0000, 0b11_0000);
+    }
+
+    #[test]
+    fn corner_normals_and_uv_sets_validate_counts_and_names() {
+        let mut bad_normals = geometry(None);
+        bad_normals.corner_normals = Some(vec![[0.0, 1.0, 0.0]]);
+        assert!(matches!(
+            bad_normals.encode_binary().unwrap_err(),
+            EncodeError::CornerNormalCount { expected: 3, found: 1 }
+        ));
+        assert!(matches!(
+            bad_normals.encode_ascii().unwrap_err(),
+            EncodeError::CornerNormalCount { expected: 3, found: 1 }
+        ));
+
+        let mut dup_uvs = geometry(None);
+        dup_uvs.uv_sets = Some(vec![
+            UvSet {
+                name: "map2".to_string(),
+                uvs: vec![[0.0, 0.0]; 3],
+            },
+            UvSet {
+                name: "map2".to_string(),
+                uvs: vec![[1.0, 1.0]; 3],
+            },
+        ]);
+        assert!(matches!(
+            dup_uvs.encode_binary().unwrap_err(),
+            EncodeError::UvSetName { .. }
+        ));
+
+        let mut bad_uv_count = geometry(None);
+        bad_uv_count.uv_sets = Some(vec![UvSet {
+            name: "lightmap".to_string(),
+            uvs: vec![[0.0, 0.0]; 2],
+        }]);
+        assert!(matches!(
+            bad_uv_count.encode_binary().unwrap_err(),
+            EncodeError::UvSetCount {
+                expected: 3,
+                found: 2,
+                ..
+            }
         ));
     }
 }
