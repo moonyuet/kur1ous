@@ -35,7 +35,17 @@ QUAD_INDICES = [0, 1, 2, 3]
 QUAD_UVS = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
 
 
-def encode(verts, offsets, indices, uvs=None, encoding="ascii", matrix=None, face_slots=None):
+def encode(
+    verts,
+    offsets,
+    indices,
+    uvs=None,
+    encoding="ascii",
+    matrix=None,
+    face_slots=None,
+    corner_normals=None,
+    uv_sets=None,
+):
     native = _ensure_native()
     return native.encode_geometry(
         array("f", verts),
@@ -45,6 +55,9 @@ def encode(verts, offsets, indices, uvs=None, encoding="ascii", matrix=None, fac
         encoding,
         None if uvs is None else array("f", uvs),
         None if face_slots is None else array("i", face_slots),
+        None,
+        None if corner_normals is None else array("f", corner_normals),
+        uv_sets,
     )
 
 
@@ -350,6 +363,116 @@ def test_decode_geometry_buffers_returns_typed_memoryviews():
     assert e_uvs is None and e_slots is None
 
 
+def test_corner_normals_round_trip_and_matrix_transform():
+    native = _ensure_native()
+    # Non-uniform scale (2x on X, 1x on Y/Z): inverse-transpose scales X normal by 0.5
+    # before re-normalizing. Input normal [1, 1, 0] transforms to [0.5, 1, 0] normalized.
+    non_uniform = [
+        2.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    normals = [
+        0.0, 0.0, 1.0,
+        1.0, 1.0, 0.0,
+        0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+    ]
+    hashes = []
+    for codec in CODECS:
+        blob, address = encode(
+            QUAD_VERTS,
+            QUAD_OFFSETS,
+            QUAD_INDICES,
+            QUAD_UVS,
+            codec,
+            matrix=non_uniform,
+            corner_normals=normals,
+        )
+        hashes.append(address)
+        y_up = native.decode_geometry_normals(blob, "Y")
+        assert y_up is not None and len(y_up) == 12
+        assert abs(y_up[2] - 1.0) < 1e-6
+        inv_sqrt5 = 1.0 / (5.0 ** 0.5)
+        assert abs(y_up[3] - inv_sqrt5) < 1e-6 and abs(y_up[4] - 2.0 * inv_sqrt5) < 1e-6
+        assert y_up[6:9] == [0.0, 0.0, 0.0]
+        assert y_up[9:12] == [0.0, 1.0, 0.0]
+
+        z_up = native.decode_geometry_normals(blob, "Z")
+        assert z_up is not None
+        # Canonical +Y becomes (0, 0, +1) in Z-up.
+        assert z_up[9:12] == [0.0, 0.0, 1.0]
+    assert hashes[0] == hashes[1], "ascii and binary corner_normals share one content address"
+
+    plain_blob, _ = encode(QUAD_VERTS, QUAD_OFFSETS, QUAD_INDICES, QUAD_UVS, "binary")
+    assert native.decode_geometry_normals(plain_blob, "Y") is None
+
+    try:
+        encode(QUAD_VERTS, QUAD_OFFSETS, QUAD_INDICES, QUAD_UVS, "binary", corner_normals=[0.0, 0.0, 1.0])
+    except ValueError as exc:
+        assert "corner normal" in str(exc).lower(), str(exc)
+    else:
+        raise AssertionError("accepted mismatched corner_normals count")
+
+
+def test_named_uv_sets_round_trip_and_validate():
+    native = _ensure_native()
+    map2 = [0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9]
+    lightmap = [0.2, 0.2, 0.8, 0.2, 0.8, 0.8, 0.2, 0.8]
+    sets = [("map2", map2), ("lightmap", lightmap)]
+
+    hashes = []
+    for codec in CODECS:
+        blob, address = encode(
+            QUAD_VERTS,
+            QUAD_OFFSETS,
+            QUAD_INDICES,
+            QUAD_UVS,
+            codec,
+            uv_sets=sets,
+        )
+        hashes.append(address)
+        decoded = native.decode_geometry_uv_sets(blob)
+        assert len(decoded) == 2
+        assert decoded[0][0] == "map2"
+        assert [round(v, 4) for v in decoded[0][1]] == map2
+        assert decoded[1][0] == "lightmap"
+        assert [round(v, 4) for v in decoded[1][1]] == lightmap
+    assert hashes[0] == hashes[1], "ascii and binary uv_sets share one content address"
+
+    plain_blob, _ = encode(QUAD_VERTS, QUAD_OFFSETS, QUAD_INDICES, QUAD_UVS, "binary")
+    assert native.decode_geometry_uv_sets(plain_blob) == []
+
+    try:
+        encode(
+            QUAD_VERTS,
+            QUAD_OFFSETS,
+            QUAD_INDICES,
+            QUAD_UVS,
+            "binary",
+            uv_sets=[("map2", map2), ("map2", lightmap)],
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted duplicate uv_set names")
+
+    try:
+        encode(
+            QUAD_VERTS,
+            QUAD_OFFSETS,
+            QUAD_INDICES,
+            QUAD_UVS,
+            "binary",
+            uv_sets=[("map2", [0.0, 0.0])],
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted mismatched uv_set length")
+
+
 if __name__ == "__main__":
     test_round_trip_in_both_codecs()
     test_codecs_decode_to_the_same_geometry_and_share_one_address()
@@ -368,4 +491,6 @@ if __name__ == "__main__":
     test_decode_converts_into_scene_space()
     test_decode_rejects_junk()
     test_decode_geometry_buffers_returns_typed_memoryviews()
+    test_corner_normals_round_trip_and_matrix_transform()
+    test_named_uv_sets_round_trip_and_validate()
     print("geometry codec tests: ok")

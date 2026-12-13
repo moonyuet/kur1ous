@@ -281,6 +281,18 @@ def _find_socket(node, names):
     return None
 
 
+def _set_blender_colorspace(image, colorspace):
+    """Apply canonical `'srgb'` or `'raw'` colour space to a Blender image safely."""
+    settings = getattr(image, "colorspace_settings", None)
+    if settings is None:
+        return
+    wanted = "Non-Color" if str(colorspace).lower() in {"raw", "non-color", "linear"} else "sRGB"
+    try:
+        settings.name = wanted
+    except Exception:
+        pass
+
+
 def _apply_material_def(bpy, slot, definition):
     """Build ``definition`` as a Blender material; returns ``(material, notes)``."""
     material = bpy.data.materials.get(slot) if slot else None
@@ -317,11 +329,43 @@ def _apply_material_def(bpy, slot, definition):
             notes.append(f"cannot set {channel!r} on the Principled BSDF")
 
     for channel, path in definition.textures.items():
+        if channel in {"normal", "bump"}:
+            normal_socket = _find_socket(bsdf, ("Normal",))
+            if normal_socket is None:
+                notes.append(f"Principled BSDF has no channel for {channel!r}")
+                continue
+            image = bpy.data.images.load(path, check_existing=True)
+            _set_blender_colorspace(image, definition.colorspace(channel))
+            tex_node = tree.nodes.new("ShaderNodeTexImage")
+            tex_node.image = image
+            if channel == "normal":
+                map_node = tree.nodes.new("ShaderNodeNormalMap")
+                tree.links.new(tex_node.outputs["Color"], map_node.inputs["Color"])
+                tree.links.new(map_node.outputs["Normal"], normal_socket)
+            else:
+                bump_node = tree.nodes.new("ShaderNodeBump")
+                tree.links.new(tex_node.outputs["Color"], bump_node.inputs["Height"])
+                tree.links.new(bump_node.outputs["Normal"], normal_socket)
+            continue
+        if channel == "displacement":
+            disp_socket = _find_socket(output, ("Displacement",))
+            if disp_socket is None:
+                notes.append("Material Output has no Displacement socket")
+                continue
+            image = bpy.data.images.load(path, check_existing=True)
+            _set_blender_colorspace(image, definition.colorspace(channel))
+            tex_node = tree.nodes.new("ShaderNodeTexImage")
+            tex_node.image = image
+            disp_node = tree.nodes.new("ShaderNodeDisplacement")
+            tree.links.new(tex_node.outputs["Color"], disp_node.inputs["Height"])
+            tree.links.new(disp_node.outputs["Displacement"], disp_socket)
+            continue
         socket = _find_socket(bsdf, _BLENDER_CHANNELS.get(channel, ()))
         if socket is None:
             notes.append(f"Principled BSDF has no channel for {channel!r}")
             continue
         image = bpy.data.images.load(path, check_existing=True)
+        _set_blender_colorspace(image, definition.colorspace(channel))
         node = tree.nodes.new("ShaderNodeTexImage")
         node.image = image
         source = "Color" if channel in COLOR_CHANNELS else "Alpha"
@@ -664,6 +708,96 @@ class BlenderPlugin(DccPlugin):
         )
         return camera
 
+    _BLENDER_LIGHT_TYPES = {
+        "area": "AREA",
+        "directional": "SUN",
+        "point": "POINT",
+        "spot": "SPOT",
+        "dome": "AREA",
+    }
+    _BLENDER_LIGHT_KINDS = {
+        "AREA": "area",
+        "SUN": "directional",
+        "POINT": "point",
+        "SPOT": "spot",
+    }
+
+    def iter_lights(self, selection=None):
+        bpy = _require_bpy()
+        candidates = list(selection) if selection else list(bpy.context.selected_objects)
+        return [obj for obj in candidates if obj.type == "LIGHT"]
+
+    def create_light(self, light, name=None):
+        import math
+        from mathutils import Matrix
+
+        bpy = _require_bpy()
+        label = name or light.name or "kur1ous_light"
+        blender_type = self._BLENDER_LIGHT_TYPES.get(str(light.kind).lower(), "POINT")
+        data = bpy.data.lights.new(label, type=blender_type)
+        node = bpy.data.objects.new(label, data)
+        bpy.context.scene.collection.objects.link(node)
+
+        data.energy = float(light.intensity)
+        data.color = tuple(float(c) for c in light.color[:3])
+        if hasattr(data, "exposure"):
+            data.exposure = float(light.exposure)
+        if blender_type == "AREA":
+            if light.width is not None:
+                data.size = self.clip_to_scene(light.width)
+            if light.height is not None:
+                data.shape = "RECTANGLE"
+                data.size_y = self.clip_to_scene(light.height)
+            if light.spread is not None and hasattr(data, "spread"):
+                data.spread = math.radians(float(light.spread))
+        elif blender_type == "SPOT":
+            if light.cone_angle is not None:
+                data.spot_size = math.radians(float(light.cone_angle))
+            if light.penumbra_angle is not None and light.cone_angle:
+                data.spot_blend = min(1.0, max(0.0, float(light.penumbra_angle) / float(light.cone_angle)))
+
+        flat = self.light_scene_transform(light)
+        node.matrix_basis = Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        return node
+
+    def read_light(self, node):
+        import math
+        from kur1ous.light import Light
+
+        bpy = _require_bpy()
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+        data = node.data
+        kind = self._BLENDER_LIGHT_KINDS.get(data.type, "point")
+        kwargs = {}
+        if data.type == "AREA":
+            kwargs["width"] = self.clip_from_scene(data.size)
+            kwargs["height"] = self.clip_from_scene(
+                data.size_y if getattr(data, "shape", "SQUARE") == "RECTANGLE" else data.size
+            )
+            if hasattr(data, "spread"):
+                kwargs["spread"] = math.degrees(float(data.spread))
+        elif data.type == "SPOT":
+            cone = math.degrees(float(data.spot_size))
+            kwargs["cone_angle"] = cone
+            kwargs["penumbra_angle"] = cone * float(data.spot_blend)
+
+        return Light(
+            name=node.name,
+            kind=kind,
+            intensity=float(data.energy),
+            exposure=float(getattr(data, "exposure", 0.0)),
+            color=tuple(float(c) for c in data.color[:3]),
+            transform=self.light_canonical_transform(
+                [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)]
+            ),
+            **kwargs,
+        )
+
     def iter_skeletons(self, selection=None):
         bpy = _require_bpy()
         candidates = list(selection) if selection else list(bpy.data.objects)
@@ -956,6 +1090,7 @@ class BlenderPlugin(DccPlugin):
 
             values = {}
             textures = {}
+            colorspaces = {}
             for channel, names in _BLENDER_CHANNELS.items():
                 socket = _find_socket(bsdf, names)
                 if socket is None:
@@ -966,9 +1101,17 @@ class BlenderPlugin(DccPlugin):
                     (link.from_node for link in tree.links if link.to_socket == socket), None
                 )
                 if source is not None and getattr(source, "type", "") == "TEX_IMAGE":
-                    path = getattr(getattr(source, "image", None), "filepath", "")
+                    image = getattr(source, "image", None)
+                    path = getattr(image, "filepath", "")
                     if path:
                         textures[channel] = str(path)
+                        cs = str(
+                            getattr(getattr(image, "colorspace_settings", None), "name", "")
+                        ).lower()
+                        if "non-color" in cs or "raw" in cs:
+                            colorspaces[channel] = "raw"
+                        elif "srgb" in cs:
+                            colorspaces[channel] = "srgb"
                         continue
                 default = getattr(socket, "default_value", None)
                 if default is None:
@@ -977,6 +1120,28 @@ class BlenderPlugin(DccPlugin):
                     values[channel] = [float(component) for component in list(default)[:3]]
                 else:
                     values[channel] = float(default)
+
+            normal_socket = _find_socket(bsdf, ("Normal",))
+            if normal_socket is not None:
+                src = next(
+                    (link.from_node for link in tree.links if link.to_socket == normal_socket), None
+                )
+                if src is not None and getattr(src, "type", "") in {"NORMAL_MAP", "BUMP"}:
+                    ch = "normal" if src.type == "NORMAL_MAP" else "bump"
+                    in_name = "Color" if ch == "normal" else "Height"
+                    tex_src = next(
+                        (
+                            link.from_node
+                            for link in tree.links
+                            if link.to_node == src and link.to_socket.name == in_name
+                        ),
+                        None,
+                    )
+                    if tex_src is not None and getattr(tex_src, "type", "") == "TEX_IMAGE":
+                        path = getattr(getattr(tex_src, "image", None), "filepath", "")
+                        if path:
+                            textures[ch] = str(path)
+                            colorspaces[ch] = "raw"
 
             captured.append(
                 (
@@ -988,6 +1153,7 @@ class BlenderPlugin(DccPlugin):
                         shader="principled",
                         values=values,
                         textures=textures,
+                        colorspaces=colorspaces,
                     ),
                 )
             )
@@ -1008,6 +1174,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def export_look(path, selection=None, name=None, texture_directory=None):
