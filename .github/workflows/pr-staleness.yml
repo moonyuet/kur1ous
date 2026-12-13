@@ -1,0 +1,70 @@
+name: PR staleness
+
+# Every PR should be tested against the main it merges into. Two PRs (#2 and #3) merged while 3 and 5
+# commits behind, so their own CI ran against an older main and only the post-merge run tested the
+# combination. This check makes that visible.
+#
+# It is advisory while main has no branch protection: a red check does not physically block a merge,
+# and it only re-evaluates when the PR is updated, re-run, or dispatched. Turning on "Require branches
+# to be up to date before merging" (or a merge queue) is what makes it enforceable.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  current:
+    name: Branch is current with main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare the branch with main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          FORK: ${{ github.event.pull_request.head.repo.fork }}
+        run: |
+          set -u
+          git fetch origin "$BASE" --quiet
+
+          if [ -z "${BRANCH:-}" ]; then
+            echo "Manual run: checking every open PR against main."
+            stale=0
+            while read -r number branch; do
+              if ! git fetch origin "$branch" --quiet 2>/dev/null; then
+                echo "::warning::PR #$number: branch $branch is not in this repository (fork?); skipped"
+                continue
+              fi
+              behind=$(git rev-list --count "origin/$branch..origin/$BASE")
+              if [ "$behind" -gt 0 ]; then
+                echo "::error::PR #$number ($branch) is $behind commit(s) behind $BASE"
+                stale=1
+              else
+                echo "PR #$number ($branch) is current with $BASE"
+              fi
+            done < <(gh pr list --json number,headRefName --jq '.[] | "\(.number) \(.headRefName)"')
+            exit "$stale"
+          fi
+
+          if [ "${FORK:-false}" = "true" ]; then
+            echo "::warning::A fork branch cannot be compared here; the fork owner should merge $BASE first"
+            exit 0
+          fi
+
+          git fetch origin "$BRANCH" --quiet
+          behind=$(git rev-list --count "origin/$BRANCH..origin/$BASE")
+          if [ "$behind" -gt 0 ]; then
+            echo "::error::$BRANCH is $behind commit(s) behind $BASE. Merge $BASE into the branch before merging:"
+            echo "  git fetch origin && git merge origin/$BASE && git push"
+            echo "Commits the branch is missing (newest first):"
+            git log --oneline "origin/$BRANCH..origin/$BASE" | head -20
+            exit 1
+          fi
+          echo "$BRANCH is current with $BASE."

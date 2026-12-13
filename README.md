@@ -103,6 +103,10 @@ cargo test --workspace           # the Rust side
 python tests/test_combo.py       # any DCC-free suite; each file runs standalone
 ```
 
+**Keeping a branch current.** Merge `main` into a branch before merging it: the `PR staleness` check
+fails when a branch is behind, because two PRs merged 3 and 5 commits behind and their own CI had run
+against an older `main`. Locally that is `git fetch origin && git merge origin/main`, then the gate.
+
 The DCC hand-off suites need the host binaries: `mayapy`, `blender`, `3dsmaxbatch`, `hython`. See
 [`tests/README.md`](tests/README.md) for what each one proves and the quirks they encode.
 
