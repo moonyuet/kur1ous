@@ -9,7 +9,7 @@
 //! [`Member`] states only what actually differs between them: which record kind
 //! the payload belongs to, and which member version it was written at.
 
-use crate::{build_container, Index, RecordKind};
+use crate::{build_container, build_container_compressed, Index, RecordKind};
 
 /// A JSON payload that occupies one kind of `.krs*` container.
 pub trait Member: serde::Serialize + serde::de::DeserializeOwned {
@@ -92,10 +92,25 @@ pub fn encode_member<T: Member>(value: &T) -> Result<Vec<u8>, MemberError> {
     Ok(build_container(kind.as_byte(), version, &payload, hash))
 }
 
+/// Serialize a member into a container with zlib payload compression when smaller, while
+/// keeping `record.hash` equal to the uncompressed payload's SHA-256.
+pub fn encode_member_compressed<T: Member>(value: &T) -> Result<Vec<u8>, MemberError> {
+    let payload = serde_json::to_vec(value)?;
+    let hash = kur1ous_hash::sha256(&payload);
+    Ok(build_container_compressed(
+        T::KIND.as_byte(),
+        T::VERSION,
+        &payload,
+        hash,
+    ))
+}
+
 /// Read a member out of a container of its own kind, verifying its payload hash.
 ///
-/// A container of another kind is rejected rather than reinterpreted: the record
-/// kind is the only thing that says whether these bytes are a model or a look.
+/// Transparently inflates zlib-compressed payloads when `record.flags` sets
+/// [`crate::FLAG_COMPRESSED_ZLIB`]. A container of another kind is rejected rather than
+/// reinterpreted: the record kind is the only thing that says whether these bytes are a model or
+/// a look.
 pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
     let index = Index::from_bytes(bytes);
     let record = index.record(0).ok_or(MemberError::BadContainer(T::KIND))?;
@@ -103,9 +118,9 @@ pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
         return Err(MemberError::BadContainer(T::KIND));
     }
     let payload = index
-        .payload(&record)
+        .payload_uncompressed(&record)
         .ok_or(MemberError::BadContainer(T::KIND))?;
-    let found = kur1ous_hash::sha256(payload);
+    let found = kur1ous_hash::sha256(&payload);
     if found != record.hash {
         return Err(MemberError::HashMismatch {
             kind: T::KIND,
@@ -113,7 +128,7 @@ pub fn decode_member<T: Member>(bytes: &[u8]) -> Result<T, MemberError> {
             found,
         });
     }
-    Ok(serde_json::from_slice(payload)?)
+    Ok(serde_json::from_slice(&payload)?)
 }
 
 /// Generate the boilerplate every member repeats by hand.
@@ -272,5 +287,45 @@ mod tests {
         let record = &index.records().expect("records")[0];
         assert_eq!(record.kind, RecordKind::Json.as_byte());
         assert_eq!(record.version, Demo::VERSION);
+    }
+
+    #[test]
+    fn compressed_member_round_trips_shrinks_and_keeps_uncompressed_hash() {
+        let demo = Demo {
+            name: "repetitive_material_channel_".repeat(24),
+        };
+        let plain = encode_member(&demo).expect("encode plain");
+        let compressed = encode_member_compressed(&demo).expect("encode compressed");
+        assert!(compressed.len() < plain.len());
+
+        let plain_rec = crate::Index::from_bytes(&plain).record(0).unwrap();
+        let comp_rec = crate::Index::from_bytes(&compressed).record(0).unwrap();
+        assert_eq!(plain_rec.flags, 0);
+        assert!(comp_rec.is_compressed());
+        assert_eq!(plain_rec.hash, comp_rec.hash);
+        assert_eq!(decode_member::<Demo>(&compressed).expect("decode compressed"), demo);
+    }
+
+    #[test]
+    fn compressed_container_tamper_and_unknown_flags_are_refused() {
+        let demo = Demo {
+            name: "repetitive_tamper_test_".repeat(20),
+        };
+        let mut compressed = encode_member_compressed(&demo).expect("encode compressed");
+        let last = compressed.len() - 1;
+        compressed[last] ^= 0xFF;
+        assert!(matches!(
+            decode_member::<Demo>(&compressed),
+            Err(MemberError::BadContainer(RecordKind::Json))
+                | Err(MemberError::HashMismatch { .. })
+        ));
+
+        let mut bad_flags = encode_member(&demo).expect("encode plain");
+        // Byte 64 + 5 is the `flags` byte of record 0.
+        bad_flags[crate::HEADER_SIZE + 5] = 0x02;
+        assert!(matches!(
+            decode_member::<Demo>(&bad_flags),
+            Err(MemberError::BadContainer(RecordKind::Json))
+        ));
     }
 }

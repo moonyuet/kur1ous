@@ -1,13 +1,26 @@
-# Kur1ous
+<p align="center">
+  <img src="icons/kur1ous_banner.jpg" alt="Kur1ous banner" width="100%" />
+</p>
 
-**One asset format, four DCCs.** A family of content-addressed binary files for look development —
-models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by **Maya,
-Blender, 3ds Max and Houdini** through one shared plugin contract.
+<h1 align="center">
+  <img src="icons/kur1ous_logo.png" alt="Kur1ous logo" width="36" align="absmiddle" />
+  Kur1ous
+</h1>
 
-[![CI](https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml/badge.svg)](https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/moonyuet/kur1ous?label=release)](https://github.com/moonyuet/kur1ous/releases)
+<p align="center">
+  <strong>One asset format, four DCCs.</strong> A family of content-addressed binary files for look development —
+  models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by <strong>Maya,
+  Blender, 3ds Max and Houdini</strong> through one shared plugin contract.
+</p>
 
-MIT · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
+<p align="center">
+  <a href="https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml"><img src="https://github.com/moonyuet/kur1ous/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/moonyuet/kur1ous/releases"><img src="https://img.shields.io/github/v/release/moonyuet/kur1ous?label=release" alt="Release" /></a>
+</p>
+
+<p align="center">
+  MIT · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
+</p>
 
 ## Why it exists
 
@@ -30,7 +43,7 @@ between hosts.
 | Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **4 DCCs** |
 | Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
 | Animation | `.krsa` | capture in **4**, apply in **3** |
-| FX cache | `.krsf` | capture in **2**, dedupe verified (one blob for 13 still frames) |
+| FX cache | `.krsf` | capture in **3** (Maya, Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
 | Blend shapes | `.krsb` | format + API |
 | Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |
 | Light rig | `.krsx` | stub |
@@ -80,6 +93,7 @@ maya.import_model("hero.krsm")
 | `python/kur1ous/` | the Python API, the look tools, and `dcc/` — one plugin per host |
 | `docs/` | the specs (`krs_spec.md`, one per member), the roadmap, the architecture |
 | `tests/` | DCC-free suites, plus `tests/dcc/` hand-off suites that drive the real applications |
+| `icons/` | project branding (README banner, logo PNG, and Windows `.ico` for `.krs*` files) |
 
 ## Building and testing
 
@@ -96,5 +110,5 @@ The DCC hand-off suites need the host binaries: `mayapy`, `blender`, `3dsmaxbatc
 
 - [`docs/krs_spec.md`](docs/krs_spec.md) — the format index and the conventions every member shares
 - [`docs/roadmap.md`](docs/roadmap.md) — what exists, what each member means, and the open work
-- [`docs/architecture.md`](docs/architecture.md) — the layers (being refreshed)
+- [`docs/architecture.md`](docs/architecture.md) — the layers, crates, and plugin contract
 - [`tests/README.md`](tests/README.md) — the suites, including what a DCC hand-off test can reach
