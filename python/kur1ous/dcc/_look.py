@@ -26,11 +26,13 @@ __all__ = [
     "APPLY_BLOCKED",
     "CANONICAL_CHANNELS",
     "COLOR_CHANNELS",
+    "DATA_CHANNELS",
     "DEFAULT_POLICY",
     "LookApplication",
     "MaterialDef",
     "Resolver",
     "cannot_apply",
+    "default_colorspace",
     "look_report",
     "resolve_material",
 ]
@@ -48,10 +50,28 @@ APPLY_BLOCKED = (
 )
 
 #: Canonical channel names every DCC integration understands.
-CANONICAL_CHANNELS = ("color", "roughness", "metallic", "specular", "emission", "opacity")
+CANONICAL_CHANNELS = (
+    "color",
+    "roughness",
+    "metallic",
+    "specular",
+    "emission",
+    "opacity",
+    "normal",
+    "bump",
+    "displacement",
+)
 
-#: Channels that carry a colour rather than a scalar.
+#: Channels that carry a colour rather than scalar/vector data.
 COLOR_CHANNELS = ("color", "emission")
+
+#: Channels that carry linear non-colour data (masks, roughness, normals, displacement).
+DATA_CHANNELS = ("roughness", "metallic", "specular", "opacity", "normal", "bump", "displacement")
+
+
+def default_colorspace(channel: str) -> str:
+    """Default texture colour space for a canonical channel (`"srgb"` or `"raw"`)."""
+    return "srgb" if channel in COLOR_CHANNELS else "raw"
 
 
 @dataclass(frozen=True)
@@ -59,15 +79,16 @@ class MaterialDef:
     """What a resolver says one material hash looks like.
 
     Deliberately small and DCC-agnostic: a shader preset, canonical channel values,
-    and texture *paths* per channel. Each integration maps these onto its own shader
-    (Maya ``standardSurface``, Blender Principled BSDF, 3ds Max PhysicalMaterial), so
-    no file format and no per-DCC vocabulary is implied.
+    texture *paths* per channel, and optional per-channel colour spaces. Each integration
+    maps these onto its own shader (Maya ``standardSurface``, Blender Principled BSDF,
+    3ds Max PhysicalMaterial), so no file format and no per-DCC vocabulary is implied.
     """
 
     shader: str = ""
     values: Dict[str, Any] = field(default_factory=dict)
     textures: Dict[str, str] = field(default_factory=dict)
     name: str = ""
+    colorspaces: Dict[str, str] = field(default_factory=dict)
 
     def value(self, channel: str, default: Any = None) -> Any:
         """Return the value for a canonical channel, or ``default``."""
@@ -77,13 +98,20 @@ class MaterialDef:
         """Return the texture path for a canonical channel, or ``None``."""
         return self.textures.get(channel)
 
+    def colorspace(self, channel: str) -> str:
+        """Return the explicit colour space for ``channel``, or its canonical default."""
+        return self.colorspaces.get(channel) or default_colorspace(channel)
+
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data: Dict[str, Any] = {
             "name": self.name,
             "shader": self.shader,
             "values": dict(self.values),
             "textures": dict(self.textures),
         }
+        if self.colorspaces:
+            data["colorspaces"] = dict(self.colorspaces)
+        return data
 
 
 #: A resolver is either a mapping of hex material address -> definition, or a callable.
@@ -208,15 +236,17 @@ def resolve_material(
             values=dict(raw_values),
             textures=dict(found.get("textures") or {}),
             name=str(found.get("name") or ""),
+            colorspaces=dict(found.get("colorspaces") or {}),
         )
     if hasattr(found, "values") and hasattr(found, "textures"):
-        # A payload-shaped definition: same four attributes as `MaterialDef`, so normalise
+        # A payload-shaped definition: same attributes as `MaterialDef`, so normalise
         # it instead of making every caller convert.
         return MaterialDef(
             shader=str(getattr(found, "shader", "") or ""),
             values=dict(getattr(found, "values") or {}),
             textures=dict(getattr(found, "textures") or {}),
             name=str(getattr(found, "name", "") or ""),
+            colorspaces=dict(getattr(found, "colorspaces", {}) or {}),
         )
     raise TypeError(
         f"resolver returned {type(found).__name__} for material {material_hex}"

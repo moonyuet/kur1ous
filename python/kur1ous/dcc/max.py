@@ -454,6 +454,9 @@ _MAX_TEXTURE_PROPS = {
     "specular": ("specular_map",),
     "emission": ("emission_map", "emissionMap"),
     "opacity": ("opacity_map", "transparency_map"),
+    "normal": ("bump_map", "bumpMap"),
+    "bump": ("bump_map", "bumpMap"),
+    "displacement": ("displacement_map", "displacementMap"),
 }
 
 
@@ -539,10 +542,21 @@ def _apply_material_def(rt, slot, definition):
 
     for channel, path in definition.textures.items():
         try:
-            texture = rt.Bitmaptexture(filename=path)
+            gamma = 1.0 if definition.colorspace(channel) == "raw" else 2.2
+            try:
+                texture = rt.Bitmaptexture(filename=path, gamma=gamma)
+            except Exception:
+                texture = rt.Bitmaptexture(filename=path)
         except Exception:
             notes.append(f"could not load a bitmap for {channel!r} from {path!r}")
             continue
+        if channel == "normal" and getattr(rt, "Normal_Bump", None) is not None:
+            try:
+                normal_map = rt.Normal_Bump()
+                normal_map.normal_map = texture
+                texture = normal_map
+            except Exception:
+                pass
         for candidate in _MAX_TEXTURE_PROPS.get(channel, ()):
             try:
                 setattr(material, candidate, texture)

@@ -40,6 +40,10 @@ pub struct Material {
     /// shape every integration already reads through `as_rgb`/`as_scalar`.
     #[serde(default)]
     pub values: BTreeMap<String, Value>,
+    /// Optional per-channel texture colour space overrides (`"srgb"`, `"raw"`, ...).
+    /// Omitted when empty so existing payloads keep their exact bytes and addresses.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colorspaces: BTreeMap<String, String>,
 }
 
 impl Material {
@@ -69,6 +73,16 @@ impl Material {
     /// Set the host shader hint.
     pub fn with_shader(mut self, shader: impl Into<String>) -> Self {
         self.shader = shader.into();
+        self
+    }
+
+    /// Set a texture channel's colour space (`"srgb"`, `"raw"`, ...).
+    pub fn with_colorspace(
+        mut self,
+        channel: impl Into<String>,
+        colorspace: impl Into<String>,
+    ) -> Self {
+        self.colorspaces.insert(channel.into(), colorspace.into());
         self
     }
 
@@ -139,5 +153,20 @@ mod tests {
             kur1ous_index::build_container(RecordKind::Look.as_byte(), 1, b"{}", [0u8; 32]);
         let error = Material::decode(&lookish).expect_err("a look is not a material");
         assert!(error.to_string().contains(".krsmt"), "{error}");
+    }
+
+    #[test]
+    fn colorspaces_round_trip_and_omit_when_empty() {
+        let plain = sample();
+        let plain_json = serde_json::to_string(&plain).expect("json");
+        assert!(!plain_json.contains("colorspaces"));
+
+        let mat = sample()
+            .with_texture("normal", "skin_nrm.exr")
+            .with_colorspace("color", "srgb")
+            .with_colorspace("normal", "raw");
+        let back = Material::decode(&mat.encode().expect("encode")).expect("decode");
+        assert_eq!(back, mat);
+        assert_eq!(back.colorspaces.get("normal").map(String::as_str), Some("raw"));
     }
 }
