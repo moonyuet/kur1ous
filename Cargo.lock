@@ -177,9 +177,17 @@ dependencies = [
 name = "kur1ous-cli"
 version = "0.1.1"
 dependencies = [
+ "kur1ous-cache",
+ "kur1ous-combo",
  "kur1ous-diff",
  "kur1ous-hash",
  "kur1ous-index",
+ "kur1ous-layout",
+ "kur1ous-library",
+ "kur1ous-look",
+ "kur1ous-model",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
