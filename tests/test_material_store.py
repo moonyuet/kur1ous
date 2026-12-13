@@ -263,6 +263,40 @@ def test_texture_store_reuses_stat_cache_and_rehashes_on_change():
         store_mod._hash_file = orig_hash
 
 
+def test_colorspaces_and_udim_stores():
+    mat = Material(
+        name="armor",
+        shader="principled",
+        values={"metallic": 1.0},
+        textures={"color": "armor.<UDIM>.png", "normal": "armor_nrm.<UDIM>.png"},
+        colorspaces={"color": "srgb", "normal": "raw"},
+    )
+    decoded = Material.decode(mat.encode())
+    assert decoded == mat
+    assert decoded.colorspaces == {"color": "srgb", "normal": "raw"}
+
+    udim_src = os.path.join(ROOT, "udim_src")
+    udim_store_dir = os.path.join(ROOT, "udim_store")
+    os.makedirs(udim_src, exist_ok=True)
+    for tile in ("1001", "1002"):
+        with open(os.path.join(udim_src, f"armor.{tile}.png"), "wb") as handle:
+            handle.write(TINY_PNG + tile.encode("ascii"))
+
+    pattern = os.path.join(udim_src, "armor.<UDIM>.png")
+    textures = TextureStore(udim_store_dir)
+    address = textures.add(pattern)
+    resolved = textures.resolve(address)
+    assert resolved is not None and "<UDIM>" in resolved
+    assert os.path.dirname(resolved) == os.path.abspath(udim_store_dir)
+    for tile in ("1001", "1002"):
+        assert os.path.isfile(resolved.replace("<UDIM>", tile))
+
+    # Deleting source tiles keeps stored UDIM tiles intact and reloadable.
+    shutil.rmtree(udim_src)
+    reopened = TextureStore(udim_store_dir)
+    assert reopened.resolve(address) == resolved
+
+
 if __name__ == "__main__":
     try:
         test_round_trip_and_address_stability()
@@ -273,6 +307,7 @@ if __name__ == "__main__":
         test_textures_travel_as_addresses_and_arrive_as_paths()
         test_a_captured_look_writes_its_materials_beside_it()
         test_texture_store_reuses_stat_cache_and_rehashes_on_change()
+        test_colorspaces_and_udim_stores()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)

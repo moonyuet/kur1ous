@@ -31,15 +31,19 @@ class Material(MemberFile):
     shader: str = ""
     values: Dict[str, Any] = field(default_factory=dict)
     textures: Dict[str, str] = field(default_factory=dict)
+    colorspaces: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the JSON interchange form expected by the Rust core."""
-        return {
+        data: Dict[str, Any] = {
             "name": self.name,
             "shader": self.shader,
             "textures": dict(self.textures),
             "values": dict(self.values),
         }
+        if self.colorspaces:
+            data["colorspaces"] = dict(self.colorspaces)
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Material":
@@ -48,6 +52,7 @@ class Material(MemberFile):
             shader=data.get("shader", "") or "",
             values=dict(data.get("values") or {}),
             textures=dict(data.get("textures") or {}),
+            colorspaces=dict(data.get("colorspaces") or {}),
         )
 
     @classmethod
@@ -58,6 +63,7 @@ class Material(MemberFile):
             shader=getattr(definition, "shader", "") or "",
             values=dict(getattr(definition, "values", {}) or {}),
             textures=dict(getattr(definition, "textures", {}) or {}),
+            colorspaces=dict(getattr(definition, "colorspaces", {}) or {}),
         )
 
 

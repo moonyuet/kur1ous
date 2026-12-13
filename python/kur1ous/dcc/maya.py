@@ -530,6 +530,19 @@ def _set_channel(cmds, node, attribute, value):
         return False
 
 
+def _set_maya_colorspace(cmds, file_node, colorspace):
+    """Apply canonical `'srgb'` or `'raw'` colour space to a Maya file node safely."""
+    if not cmds.attributeQuery("colorSpace", node=file_node, exists=True):
+        return
+    wanted = "Raw" if str(colorspace).lower() in {"raw", "non-color", "linear"} else "sRGB"
+    for candidate in (wanted, "Raw" if wanted == "Raw" else "Utility - sRGB - Texture"):
+        try:
+            cmds.setAttr(f"{file_node}.colorSpace", candidate, type="string")
+            return
+        except RuntimeError:
+            continue
+
+
 def _apply_material_def(cmds, slot, definition, reuse=True):
     """Build ``definition`` as the material for ``slot``.
 
@@ -562,12 +575,37 @@ def _apply_material_def(cmds, slot, definition, reuse=True):
     cmds.connectAttr(f"{shader}.outColor", f"{engine}.surfaceShader", force=True)
 
     for channel, path in definition.textures.items():
+        if channel in {"normal", "bump"}:
+            if not cmds.attributeQuery("normalCamera", node=shader, exists=True):
+                notes.append(f"{shader_type} has no channel for {channel!r}")
+                continue
+            file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
+            cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+            _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
+            bump_node = cmds.shadingNode("bump2d", asUtility=True, name=f"{base}_{channel}_bump")
+            cmds.setAttr(f"{bump_node}.bumpInterp", 1 if channel == "normal" else 0)
+            cmds.connectAttr(f"{file_node}.outAlpha", f"{bump_node}.bumpValue", force=True)
+            cmds.connectAttr(f"{bump_node}.outNormal", f"{shader}.normalCamera", force=True)
+            continue
+        if channel == "displacement":
+            file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
+            cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+            _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
+            disp_node = cmds.shadingNode(
+                "displacementShader", asShader=True, name=f"{base}_disp"
+            )
+            cmds.connectAttr(f"{file_node}.outAlpha", f"{disp_node}.displacement", force=True)
+            cmds.connectAttr(
+                f"{disp_node}.displacement", f"{engine}.displacementShader", force=True
+            )
+            continue
         attribute = _MAYA_CHANNELS.get(channel)
         if attribute is None or not cmds.attributeQuery(attribute, node=shader, exists=True):
             notes.append(f"{shader_type} has no channel for {channel!r}")
             continue
         file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
         cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
+        _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
         # A colour channel takes the texture's colour, a scalar channel its alpha.
         source = "outColor" if channel in COLOR_CHANNELS else "outAlpha"
         cmds.connectAttr(f"{file_node}.{source}", f"{shader}.{attribute}", force=True)
@@ -764,6 +802,101 @@ class MayaPlugin(DccPlugin):
             cmds.xform(transform, query=True, matrix=True)
         )
         return camera
+
+    _MAYA_LIGHT_TYPES = {
+        "area": "areaLight",
+        "directional": "directionalLight",
+        "point": "pointLight",
+        "spot": "spotLight",
+        "dome": "ambientLight",
+    }
+    _MAYA_LIGHT_KINDS = {
+        "areaLight": "area",
+        "directionalLight": "directional",
+        "pointLight": "point",
+        "spotLight": "spot",
+        "ambientLight": "dome",
+        "aiSkyDomeLight": "dome",
+    }
+
+    def iter_lights(self, selection=None):
+        cmds = _require_cmds()
+        nodes = list(selection) if selection else (cmds.ls(selection=True) or [])
+        shapes = []
+        light_types = tuple(self._MAYA_LIGHT_KINDS)
+        for node in nodes:
+            if cmds.objectType(node) in light_types:
+                shapes.append(node)
+                continue
+            for shape in cmds.listRelatives(node, shapes=True) or []:
+                if cmds.objectType(shape) in light_types:
+                    shapes.append(shape)
+        return shapes
+
+    def create_light(self, light, name=None):
+        cmds = _require_cmds()
+        kind = str(light.kind).lower()
+        node_type = self._MAYA_LIGHT_TYPES.get(kind, "pointLight")
+        if kind == "dome" and cmds.pluginInfo("mtoa", query=True, loaded=True):
+            node_type = "aiSkyDomeLight"
+        label = name or light.name or "kur1ous_light"
+        shape = cmds.shadingNode(node_type, asLight=True)
+        transform = (cmds.listRelatives(shape, parent=True, fullPath=True) or [shape])[0]
+        transform = cmds.rename(transform, label)
+        shape = (cmds.listRelatives(transform, shapes=True, fullPath=True) or [shape])[0]
+        cmds.setAttr(f"{shape}.intensity", float(light.intensity))
+        cmds.setAttr(
+            f"{shape}.color",
+            float(light.color[0]),
+            float(light.color[1]),
+            float(light.color[2]),
+            type="double3",
+        )
+        if cmds.attributeQuery("aiExposure", node=shape, exists=True):
+            cmds.setAttr(f"{shape}.aiExposure", float(light.exposure))
+        if node_type == "spotLight":
+            if light.cone_angle is not None:
+                cmds.setAttr(f"{shape}.coneAngle", float(light.cone_angle))
+            if light.penumbra_angle is not None:
+                cmds.setAttr(f"{shape}.penumbraAngle", float(light.penumbra_angle))
+        cmds.xform(transform, matrix=self.light_scene_transform(light))
+        return transform
+
+    def read_light(self, node):
+        from kur1ous.light import Light
+
+        cmds = _require_cmds()
+        transform = (cmds.listRelatives(node, parent=True) or [node])[0]
+        node_type = cmds.objectType(node)
+        kind = self._MAYA_LIGHT_KINDS.get(node_type, "point")
+        color_rgb = cmds.getAttr(f"{node}.color")[0]
+        exposure = (
+            float(cmds.getAttr(f"{node}.aiExposure"))
+            if cmds.attributeQuery("aiExposure", node=node, exists=True)
+            else 0.0
+        )
+        cone_angle = (
+            float(cmds.getAttr(f"{node}.coneAngle"))
+            if node_type == "spotLight"
+            else None
+        )
+        penumbra_angle = (
+            float(cmds.getAttr(f"{node}.penumbraAngle"))
+            if node_type == "spotLight"
+            else None
+        )
+        return Light(
+            name=_layout_name(transform),
+            kind=kind,
+            intensity=float(cmds.getAttr(f"{node}.intensity")),
+            exposure=exposure,
+            color=(float(color_rgb[0]), float(color_rgb[1]), float(color_rgb[2])),
+            cone_angle=cone_angle,
+            penumbra_angle=penumbra_angle,
+            transform=self.light_canonical_transform(
+                cmds.xform(transform, query=True, matrix=True)
+            ),
+        )
 
     def iter_skeletons(self, selection=None):
         cmds = _require_cmds()
@@ -1012,6 +1145,7 @@ class MayaPlugin(DccPlugin):
 
             values = {}
             textures = {}
+            colorspaces = {}
             for channel, attribute in _MAYA_CHANNELS.items():
                 if not cmds.attributeQuery(attribute, node=shader, exists=True):
                     continue
@@ -1028,6 +1162,12 @@ class MayaPlugin(DccPlugin):
                     path = cmds.getAttr(file_node + ".fileTextureName")
                     if path:
                         textures[channel] = str(path)
+                        if cmds.attributeQuery("colorSpace", node=file_node, exists=True):
+                            cs = str(cmds.getAttr(f"{file_node}.colorSpace") or "").lower()
+                            if "raw" in cs:
+                                colorspaces[channel] = "raw"
+                            elif "srgb" in cs:
+                                colorspaces[channel] = "srgb"
                         continue
                 try:
                     raw = cmds.getAttr(f"{shader}.{attribute}")
@@ -1038,6 +1178,20 @@ class MayaPlugin(DccPlugin):
                 else:
                     values[channel] = float(raw)
 
+            if cmds.attributeQuery("normalCamera", node=shader, exists=True):
+                for bump_node in cmds.listConnections(f"{shader}.normalCamera", source=True) or []:
+                    if cmds.nodeType(bump_node) != "bump2d":
+                        continue
+                    interp = cmds.getAttr(f"{bump_node}.bumpInterp")
+                    ch = "normal" if int(interp) == 1 else "bump"
+                    for fnode in cmds.listConnections(f"{bump_node}.bumpValue", source=True) or []:
+                        if cmds.nodeType(fnode) == "file":
+                            path = cmds.getAttr(f"{fnode}.fileTextureName")
+                            if path:
+                                textures[ch] = str(path)
+                                colorspaces[ch] = "raw"
+                            break
+
             name = _layout_name(shader)
             captured.append(
                 (
@@ -1047,6 +1201,7 @@ class MayaPlugin(DccPlugin):
                         shader=cmds.nodeType(shader),
                         values=values,
                         textures=textures,
+                        colorspaces=colorspaces,
                     ),
                 )
             )
@@ -1072,6 +1227,16 @@ def import_camera(path):
 def export_camera(path, selection=None, name=None):
     """Write the selected cameras as a `.krscam` — see `DccPlugin.export_camera`."""
     return _PLUGIN.export_camera(path, selection, name)
+
+
+def import_light(path):
+    """Create every light a `.krsx` describes — see `DccPlugin.import_light`."""
+    return _PLUGIN.import_light(path)
+
+
+def export_light(path, selection=None, name=None):
+    """Write the selected lights as a `.krsx` — see `DccPlugin.export_light`."""
+    return _PLUGIN.export_light(path, selection, name)
 
 
 def export_look(path, selection=None, name=None, texture_directory=None):
