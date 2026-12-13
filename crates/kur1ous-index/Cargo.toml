@@ -5,9 +5,17 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Memory-mapped file access is native-only (`memmap2` does not build for
+# `wasm32-unknown-unknown`). It stays on by default so existing native callers
+# are unaffected; a browser/WASM consumer builds with `default-features = false`
+# and keeps the pure byte-slice reader (`Index::from_bytes`).
+default = ["mmap"]
+mmap = ["dep:memmap2"]
+
 [dependencies]
 bytemuck = { workspace = true }
 kur1ous-hash = { workspace = true }
-memmap2 = { workspace = true }
+memmap2 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

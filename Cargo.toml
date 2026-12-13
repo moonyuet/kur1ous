@@ -31,7 +31,7 @@ rust-version = "1.75"
 
 [workspace.dependencies]
 # first-party crates
-kur1ous-index = { path = "crates/kur1ous-index" }
+kur1ous-index = { path = "crates/kur1ous-index", default-features = false }
 kur1ous-model = { path = "crates/kur1ous-model" }
 kur1ous-look = { path = "crates/kur1ous-look" }
 kur1ous-light = { path = "crates/kur1ous-light" }

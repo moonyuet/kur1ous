@@ -10,6 +10,6 @@ name = "kur1ous"
 path = "src/main.rs"
 
 [dependencies]
-kur1ous-index = { workspace = true }
+kur1ous-index = { workspace = true, features = ["mmap"] }
 kur1ous-hash = { workspace = true }
 kur1ous-diff = { workspace = true }

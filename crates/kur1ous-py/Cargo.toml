@@ -10,7 +10,7 @@ name = "_native"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kur1ous-index = { workspace = true }
+kur1ous-index = { workspace = true, features = ["mmap"] }
 kur1ous-hash = { workspace = true }
 kur1ous-model = { workspace = true }
 kur1ous-look = { workspace = true }
