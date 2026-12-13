@@ -206,6 +206,14 @@ def test_strict_mode_raises_with_every_problem():
     assert report.complete is False
     assert report.problems() == ["model 'hero': missing slot: cloth"]
 
+    # Unused bindings do not make a complete plan fail strict mode.
+    shared_look = look_with("shared", [("skin", 0x11, []), ("cloth", 0x22, [])])
+    one_slot = model_with("m", ["skin"])
+    strict_report = plan_assignments(shared_look, [one_slot], MatchPolicy(strict=True))
+    assert strict_report.complete is True
+    assert strict_report.targets[0].unused == ["cloth"]
+    strict_report.raise_if_incomplete()
+
 
 def test_layout_fan_out():
     layout = Layout(

@@ -57,6 +57,16 @@ def test_order_is_parents_first_and_complete():
     assert sorted(names) == sorted(joint.name for joint in rig.joints), "every joint exactly once"
     assert names.count("hip") == 1
 
+    # Orphan subtree listed child-first must still order parent before child.
+    orphan = Rig(
+        "orphan",
+        [
+            Joint("finger", parent="hand"),
+            Joint("hand", parent="missing_arm"),
+        ],
+    )
+    assert [joint.name for joint in orphan.order()] == ["hand", "finger"]
+
 
 def test_the_fixture_function_is_a_hierarchy_a_dcc_could_walk():
     """`hero_rig()` in the fixtures crate: hip, spine, arm, with a local transform each.

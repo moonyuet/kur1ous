@@ -210,6 +210,19 @@ def test_a_combo_file_can_be_written_and_read_back():
     assert Combo.load(path) == combo
 
 
+def test_bundle_validates_light_rig():
+    from kur1ous.light import Light, LightRig
+
+    model = Model.load(os.path.join(FIXTURES, "hero.krsm"))
+    bad_rig = LightRig("bad", lights=[Light("key", kind="spot", intensity=-1.0)])
+    try:
+        Combo.bundle("bad_combo", model, light=bad_rig)
+    except ValueError as exc:
+        assert "intensity" in str(exc), str(exc)
+    else:
+        raise AssertionError("Combo.bundle accepted an invalid LightRig")
+
+
 if __name__ == "__main__":
     test_a_manifest_round_trips()
     test_the_shipped_manifest_matches_the_members_beside_it()
@@ -223,4 +236,5 @@ if __name__ == "__main__":
     test_a_placeholder_reference_is_refused_before_writing()
     test_a_manifest_only_file_is_not_a_bundle()
     test_a_combo_file_can_be_written_and_read_back()
+    test_bundle_validates_light_rig()
     print("combo tests: ok")

@@ -147,12 +147,13 @@ def test_a_bundle_carries_each_payload_once():
         ],
     )
     bundled = cache.bundle({still_address.hex(): still, moved_address.hex(): moved})
+    assert same(Cache.decode(bundled), cache), "bundle record 0 decodes directly as Cache"
     read, payloads = Cache.unpack(bundled)
     assert same(read, cache), "the manifest survived"
     assert payloads == {still_address.hex(): still, moved_address.hex(): moved}
-    # One record per distinct payload, plus the manifest: the frame that repeats names nothing new.
+    # Record 0 hashes to the manifest's own address.
     assert _ensure_native().container_hash(bundled) == _ensure_native().container_hash(
-        cache.bundle({still_address.hex(): still, moved_address.hex(): moved})
+        cache.encode()
     )
 
 

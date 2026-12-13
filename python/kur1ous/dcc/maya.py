@@ -606,8 +606,10 @@ def _apply_material_def(cmds, slot, definition, reuse=True):
         file_node = cmds.shadingNode("file", asTexture=True, name=f"{base}_{channel}_tex")
         cmds.setAttr(f"{file_node}.fileTextureName", path, type="string")
         _set_maya_colorspace(cmds, file_node, definition.colorspace(channel))
-        # A colour channel takes the texture's colour, a scalar channel its alpha.
-        source = "outColor" if channel in COLOR_CHANNELS else "outAlpha"
+        # A colour or compound float3 channel (including opacity on standardSurface) takes
+        # the texture's colour; a scalar channel takes its alpha.
+        attr_type = cmds.getAttr(f"{shader}.{attribute}", type=True)
+        source = "outColor" if channel in COLOR_CHANNELS or attr_type in ("float3", "double3") else "outAlpha"
         cmds.connectAttr(f"{file_node}.{source}", f"{shader}.{attribute}", force=True)
 
     return shader, notes
@@ -837,8 +839,12 @@ class MayaPlugin(DccPlugin):
         cmds = _require_cmds()
         kind = str(light.kind).lower()
         node_type = self._MAYA_LIGHT_TYPES.get(kind, "pointLight")
-        if kind == "dome" and cmds.pluginInfo("mtoa", query=True, loaded=True):
-            node_type = "aiSkyDomeLight"
+        if kind == "dome":
+            try:
+                if cmds.pluginInfo("mtoa", query=True, loaded=True):
+                    node_type = "aiSkyDomeLight"
+            except Exception:
+                pass
         label = name or light.name or "kur1ous_light"
         shape = cmds.shadingNode(node_type, asLight=True)
         transform = (cmds.listRelatives(shape, parent=True, fullPath=True) or [shape])[0]
@@ -939,11 +945,11 @@ class MayaPlugin(DccPlugin):
 
     def animation_targets(self, selection=None):
         """`{joint name: node}` - in Maya a joint is a node, so it animates itself."""
+        cmds = _require_cmds()
         targets = {}
-        for node in self.iter_skeletons(selection):
-            read = self.read_skeleton([node], name="probe")
-            if read.joints:
-                targets[read.joints[0].name] = node
+        for root in self.iter_skeletons(selection):
+            for node in [root] + (cmds.listRelatives(root, allDescendents=True, type="joint") or []):
+                targets[str(node).rsplit("|", 1)[-1]] = node
         return targets
 
     def read_animation(self, selection=None):
@@ -955,34 +961,30 @@ class MayaPlugin(DccPlugin):
         valid because a keyed value is a sample rather than a curve.
         """
         cmds = _require_cmds()
-        rates = {"film": 24.0, "pal": 25.0, "ntsc": 30.0, "game": 15.0, "show": 48.0}
-        unit = cmds.currentUnit(query=True, time=True)
-        fps = rates.get(str(unit), 24.0)
+        fps = self._scene_fps()
 
         channels = {}
         components = ("qw", "qx", "qy", "qz")
-        for node in self.iter_skeletons(selection):
-            read = self.read_skeleton([node], name="probe")
-            if not read.joints:
-                continue
-            target = read.joints[0].name
-            # One entry per keyed attribute, so six channels replay each frame six times:
-            # the frames are a set, not a list.
-            for frame in sorted(set(cmds.keyframe(node, query=True, timeChange=True) or [])):
-                time = float(frame) / fps
-                for axis, channel in zip("XYZ", ("x", "y", "z")):
-                    # Back through the same conversion the apply side uses: a joint is placed from
-                    # canonical metres, so reading its centimetres as canonical inflates a round
-                    # trip by a hundred. Rotations need none of this - a quaternion is unitless,
-                    # which is why only translation failed.
-                    value = self.clip_from_scene(
-                        cmds.getAttr("{}.translate{}".format(node, axis), time=frame)
-                    )
-                    channels.setdefault((target, "translations." + channel), []).append((time, value))
-                euler = [cmds.getAttr("{}.rotate{}".format(node, axis), time=frame) for axis in "XYZ"]
-                quaternion = quaternion_from_euler(*[math.radians(value) for value in euler])
-                for component, value in zip(components, quaternion):
-                    channels.setdefault((target, "rotations." + component), []).append((time, value))
+        for root in self.iter_skeletons(selection):
+            for node in [root] + (cmds.listRelatives(root, allDescendents=True, type="joint") or []):
+                target = str(node).rsplit("|", 1)[-1]
+                # One entry per keyed attribute, so six channels replay each frame six times:
+                # the frames are a set, not a list.
+                for frame in sorted(set(cmds.keyframe(node, query=True, timeChange=True) or [])):
+                    time = float(frame) / fps
+                    for axis, channel in zip("XYZ", ("x", "y", "z")):
+                        # Back through the same conversion the apply side uses: a joint is placed from
+                        # canonical metres, so reading its centimetres as canonical inflates a round
+                        # trip by a hundred. Rotations need none of this - a quaternion is unitless,
+                        # which is why only translation failed.
+                        value = self.clip_from_scene(
+                            cmds.getAttr("{}.translate{}".format(node, axis), time=frame)
+                        )
+                        channels.setdefault((target, "translations." + channel), []).append((time, value))
+                    euler = [cmds.getAttr("{}.rotate{}".format(node, axis), time=frame) for axis in "XYZ"]
+                    quaternion = quaternion_from_euler(*[math.radians(value) for value in euler])
+                    for component, value in zip(components, quaternion):
+                        channels.setdefault((target, "rotations." + component), []).append((time, value))
         return fps, channels
 
     def key_transform(self, node, time, matrix=None, parent=None):
@@ -1000,6 +1002,7 @@ class MayaPlugin(DccPlugin):
 
     def create_joint(self, joint, parent=None, skeleton=None):
         cmds = _require_cmds()
+        cmds.select(clear=True)
         node = cmds.joint(name=joint.name)
         if parent is not None:
             # Parent first, then place: parenting moves a joint, so a transform set before it
@@ -1112,11 +1115,11 @@ class MayaPlugin(DccPlugin):
                 offset = vertex * influences + influence
                 if offset >= len(indices) or offset >= len(values):
                     break
-                attribute = "{}.weightList[{}].weights[{}]".format(cluster, vertex, influence)
-                if cmds.objExists(attribute) or cmds.attributeQuery(
-                    "weightList[{}]".format(vertex), node=cluster, exists=True
-                ):
-                    cmds.setAttr(attribute, float(values[offset]))
+                joint_index = int(indices[offset])
+                if not 0 <= joint_index < len(joints):
+                    continue
+                attribute = "{}.weightList[{}].weights[{}]".format(cluster, vertex, joint_index)
+                cmds.setAttr(attribute, float(values[offset]))
         return mesh
 
     def read_materials(self, selection=None):

@@ -20,7 +20,6 @@ if os.path.isdir(os.path.join(_ROOT, "kur1ous")) and _ROOT not in sys.path:
 
 from kur1ous.assigner import AssignmentReport, MatchPolicy  # noqa: E402
 from kur1ous.dcc._look import (  # noqa: E402
-    COLOR_CHANNELS,
     DEFAULT_POLICY,
     LookApplication,
     as_rgb,
@@ -368,7 +367,7 @@ def _apply_material_def(bpy, slot, definition):
         _set_blender_colorspace(image, definition.colorspace(channel))
         node = tree.nodes.new("ShaderNodeTexImage")
         node.image = image
-        source = "Color" if channel in COLOR_CHANNELS else "Alpha"
+        source = "Alpha" if channel == "opacity" else "Color"
         tree.links.new(node.outputs[source], socket)
 
     return material, notes
@@ -645,8 +644,10 @@ class BlenderPlugin(DccPlugin):
             # would be wrong here - a pose bone's `location` is rest-relative and in the bone's own
             # space, so a canonical transform written into it lands in the wrong frame, which the
             # stress probe measured as location (0, 0, 1) for a metre along canonical Y.
+            node.rotation_mode = "QUATERNION"
             parent_matrix = parent.matrix if parent is not None else Matrix.Identity(4)
             node.matrix = posed_armature_matrix(parent_matrix, flat)
+            _require_bpy().context.view_layer.update()
             return
 
         translation, rotation, scale = Matrix(
@@ -892,10 +893,12 @@ class BlenderPlugin(DccPlugin):
         requirement read_skeleton has and the same reason the skin pose needed it.
         """
         bpy = _require_bpy()
+        # Resolve selection before leaving edit mode: EditBone structs are freed on mode switch.
+        armatures = self.iter_skeletons(selection)
         if getattr(bpy.context, "mode", "OBJECT") != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         targets = {}
-        for armature in self.iter_skeletons(selection):
+        for armature in armatures:
             for bone in armature.pose.bones:
                 targets[bone.name] = bone
         return targets
@@ -943,12 +946,13 @@ class BlenderPlugin(DccPlugin):
         from kur1ous.rig import Joint, Rig
 
         bpy = _require_bpy()
-        # Bones are only readable outside edit mode.
+        # Resolve selection before leaving edit mode: EditBone structs are freed on mode switch.
+        armatures = self.iter_skeletons(nodes) or list(nodes)
         if getattr(bpy.context, "mode", "OBJECT") != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
         joints = []
-        for armature in self.iter_skeletons(nodes) or list(nodes):
+        for armature in armatures:
             for bone in armature.data.bones:
                 parent = bone.parent
                 # `matrix_local` is armature-space, so a joint's local transform is the

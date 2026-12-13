@@ -297,6 +297,46 @@ def test_colorspaces_and_udim_stores():
     assert reopened.resolve(address) == resolved
 
 
+def test_store_sanitization_keyerror_and_write_look_defaults():
+    store_dir = os.path.join(ROOT, "sanitized_store")
+    textures_dir = os.path.join(ROOT, "sanitized_textures")
+    img = os.path.join(ROOT, "albedo.png")
+    with open(img, "wb") as handle:
+        handle.write(TINY_PNG)
+
+    tex_store = TextureStore(textures_dir)
+    tex_addr = tex_store.add(img)
+
+    # Unsanitized characters (Windows ':' / path traversal) must stay inside store_dir.
+    store = MaterialStore(store_dir, textures=tex_store, compress=True)
+    evil = Material(
+        name="../hero:skin|v1",
+        shader="principled",
+        values={"roughness": 0.5},
+        textures={"color": img, "bump": os.path.join(ROOT, "missing.<UDIM>.png")},
+    )
+    look_path = os.path.join(store_dir, "look.krsz")
+    # write_look uses self.textures when textures= is omitted, leaves missing <UDIM> untouched,
+    # and writes a compressed .krsz when compress=True.
+    look = store.write_look(look_path, [("skin", evil)])
+    assert len(look.bindings) == 1
+    stored_files = [f for f in os.listdir(store_dir) if f.endswith(".krsmt")]
+    assert len(stored_files) == 1 and ":" not in stored_files[0] and ".." not in stored_files[0]
+
+    reopened = MaterialStore(store_dir, textures=tex_store)
+    resolved = reopened[look.bindings[0].material_hash]
+    assert resolved.textures["color"] == tex_store.resolve(tex_addr)
+    assert resolved.textures["bump"].endswith("missing.<UDIM>.png")
+    assert Look.load(look_path) == look
+
+    try:
+        _ = reopened["ff" * 32]
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("MaterialStore.__getitem__ must raise KeyError on missing address")
+
+
 if __name__ == "__main__":
     try:
         test_round_trip_and_address_stability()
@@ -308,6 +348,7 @@ if __name__ == "__main__":
         test_a_captured_look_writes_its_materials_beside_it()
         test_texture_store_reuses_stat_cache_and_rehashes_on_change()
         test_colorspaces_and_udim_stores()
+        test_store_sanitization_keyerror_and_write_look_defaults()
         print("material store tests: ok")
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)

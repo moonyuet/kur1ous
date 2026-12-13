@@ -120,11 +120,8 @@ impl Library {
         true
     }
 
-    /// Build a complete `.krsl` container.
-    ///
-    /// The library is checked first, so one that cannot be read is refused before any byte is
-    /// written; the error names the first thing wrong with it.
-    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+    /// Validate presets before encoding or bundling.
+    pub fn validate(&self) -> Result<(), EncodeError> {
         if self.presets.is_empty() {
             return Err(EncodeError::Empty);
         }
@@ -154,6 +151,15 @@ impl Library {
                 return Err(EncodeError::ZeroAddress { index });
             }
         }
+        Ok(())
+    }
+
+    /// Build a complete `.krsl` container.
+    ///
+    /// The library is checked first, so one that cannot be read is refused before any byte is
+    /// written; the error names the first thing wrong with it.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        self.validate()?;
         kur1ous_index::encode_member(self).map_err(EncodeError::Member)
     }
 }
@@ -420,7 +426,8 @@ impl Library {
 
     /// One container: the manifest record, then each distinct payload once, in preset order.
     pub fn bundle(&self, payloads: &[([u8; 32], &[u8])]) -> Result<Vec<u8>, BundleError> {
-        let manifest = self.encode()?;
+        self.validate()?;
+        let manifest = serde_json::to_vec(self).map_err(MemberError::from)?;
         let mut records = vec![RecordSpec::new(RecordKind::Library, VERSION, &manifest)];
         let mut carried: Vec<(RecordKind, Vec<u8>)> = Vec::new();
         for (address, kind) in self.unique_presets() {
@@ -444,29 +451,47 @@ impl Library {
     /// Read a bundle back: the manifest and its payloads, in the order the presets first named them.
     pub fn unpack(bytes: &[u8]) -> Result<(Library, Vec<([u8; 32], Vec<u8>)>), BundleError> {
         let index = Index::from_bytes(bytes);
-        let records = index.records().ok_or(BundleError::NotALibrary)?;
-        let first = records.first().ok_or(BundleError::NotALibrary)?;
+        let header = index.header_copy().ok_or(BundleError::NotALibrary)?;
+        let count = header.record_count as usize;
+        let first = index.record(0).ok_or(BundleError::NotALibrary)?;
         if first.kind() != RecordKind::Library {
             return Err(BundleError::NotALibrary);
         }
-        let manifest = index.payload(first).ok_or(BundleError::NotALibrary)?;
-        let library = Library::decode(manifest)?;
+        let manifest = index.payload_uncompressed(&first).ok_or(BundleError::NotALibrary)?;
+        let manifest_hash = kur1ous_hash::sha256(&manifest);
+        if manifest_hash != first.hash {
+            return Err(BundleError::Member(MemberError::HashMismatch {
+                kind: RecordKind::Library,
+                expected: first.hash,
+                found: manifest_hash,
+            }));
+        }
+        let library: Library = serde_json::from_slice(&manifest).map_err(MemberError::from)?;
+        library.validate()?;
 
         let expected = library.unique_presets();
-        if records.len() - 1 != expected.len() {
+        if count - 1 != expected.len() {
             return Err(BundleError::RecordOrder);
         }
         let mut payloads: Vec<([u8; 32], Vec<u8>)> = Vec::new();
-        for ((address, kind), record) in expected.iter().zip(&records[1..]) {
+        for (i, (address, kind)) in expected.iter().enumerate() {
+            let record = index.record(i + 1).ok_or(BundleError::RecordOrder)?;
             if record.kind() != *kind {
                 return Err(BundleError::RecordOrder);
             }
-            let payload = index.payload(record).ok_or(BundleError::RecordOrder)?;
-            let found = kur1ous_hash::sha256(payload);
+            let payload = index.payload_uncompressed(&record).ok_or(BundleError::RecordOrder)?;
+            let found = kur1ous_hash::sha256(&payload);
+            if found != record.hash {
+                return Err(BundleError::Member(MemberError::HashMismatch {
+                    kind: record.kind(),
+                    expected: record.hash,
+                    found,
+                }));
+            }
             if found != *address {
                 return Err(BundleError::AddressMismatch { expected: *address, found });
             }
-            payloads.push((*address, payload.to_vec()));
+            payloads.push((*address, payload.into_owned()));
         }
         Ok((library, payloads))
     }
@@ -476,10 +501,6 @@ impl Library {
 mod bundle_tests {
     use super::*;
     use kur1ous_index::record_kinds;
-
-    fn address(byte: u8) -> [u8; 32] {
-        [byte; 32]
-    }
 
     fn library(look: [u8; 32], light: [u8; 32], material: [u8; 32]) -> Library {
         Library::new(
@@ -547,7 +568,7 @@ mod bundle_tests {
         let ((look, _light, _material), (look_address, light_address, material_address)) = payloads();
         let library = library(look_address, light_address, material_address);
         let wrong_kind = build_container_multi(&[
-            RecordSpec::new(RecordKind::Library, VERSION, &library.encode().expect("manifest")),
+            RecordSpec::new(RecordKind::Library, VERSION, &serde_json::to_vec(&library).expect("manifest")),
             RecordSpec::new(RecordKind::Light, VERSION, &look),
             RecordSpec::new(RecordKind::Light, VERSION, b"l"),
             RecordSpec::new(RecordKind::Material, VERSION, b"m"),
@@ -555,5 +576,35 @@ mod bundle_tests {
         assert!(matches!(Library::unpack(&wrong_kind).unwrap_err(), BundleError::RecordOrder));
         let not_a_library = build_container_multi(&[RecordSpec::new(RecordKind::Cache, VERSION, b"{}")]);
         assert!(matches!(Library::unpack(&not_a_library).unwrap_err(), BundleError::NotALibrary));
+    }
+
+    #[test]
+    fn bundle_manifest_decodes_directly_compresses_and_refuses_tampered_manifest() {
+        let look = b"repetitive_look_payload_".repeat(12);
+        let light = b"repetitive_light_payload_".repeat(12);
+        let material = b"repetitive_material_payload_".repeat(12);
+        let (look_addr, light_addr, mat_addr) = (
+            kur1ous_hash::sha256(&look),
+            kur1ous_hash::sha256(&light),
+            kur1ous_hash::sha256(&material),
+        );
+        let lib = library(look_addr, light_addr, mat_addr);
+        let bundled = lib
+            .bundle(&[(look_addr, &look), (light_addr, &light), (mat_addr, &material)])
+            .expect("bundles");
+
+        assert_eq!(Library::decode(&bundled).expect("decode bundle manifest"), lib);
+        let compressed = kur1ous_index::compress_container(&bundled).expect("compresses");
+        let (read, payloads) = Library::unpack(&compressed).expect("unpacks compressed");
+        assert_eq!(read, lib);
+        assert_eq!(payloads, vec![(look_addr, look), (light_addr, light), (mat_addr, material)]);
+
+        let mut tampered = bundled;
+        let pos = tampered.windows(6).position(|w| w == b"bundle").expect("name");
+        tampered[pos] = b'B';
+        assert!(matches!(
+            Library::unpack(&tampered),
+            Err(BundleError::Member(MemberError::HashMismatch { kind: RecordKind::Library, .. }))
+        ));
     }
 }

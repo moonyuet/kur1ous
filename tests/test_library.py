@@ -135,6 +135,11 @@ def test_a_bundle_carries_each_preset_payload_once():
         ],
     )
     bundled = library.bundle({address.hex(): data for address, data in zip(addresses.values(), (look, light, material))})
+    assert Library.decode(bundled) == library, "bundle record 0 decodes directly as Library"
+    from kur1ous import _ensure_native
+    assert _ensure_native().container_hash(bundled) == _ensure_native().container_hash(
+        library.encode()
+    )
     read, payloads = Library.unpack(bundled)
     assert read == library, "the manifest survived"
     assert payloads == {address.hex(): data for address, data in zip(addresses.values(), (look, light, material))}

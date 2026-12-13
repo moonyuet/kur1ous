@@ -146,11 +146,8 @@ impl Cache {
         self.authored_bytes() as f32 / stored as f32
     }
 
-    /// Build a complete `.krsf` container.
-    ///
-    /// An empty cache and an unordered one are refused before any byte is written, for the same
-    /// reason `.krsb` refuses shapes that disagree: the file has to be usable or absent.
-    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+    /// Validate that this cache is non-empty and its frame times are finite and strictly increasing.
+    pub fn validate(&self) -> Result<(), EncodeError> {
         let Some(first) = self.frames.first() else {
             return Err(EncodeError::Empty);
         };
@@ -169,6 +166,15 @@ impl Cache {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Build a complete `.krsf` container.
+    ///
+    /// An empty cache and an unordered one are refused before any byte is written, for the same
+    /// reason `.krsb` refuses shapes that disagree: the file has to be usable or absent.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        self.validate()?;
         kur1ous_index::encode_member(self).map_err(EncodeError::Member)
     }
 }
@@ -428,7 +434,8 @@ impl Cache {
 
     /// One container: the manifest record, then each distinct payload once, in first-appearance order.
     pub fn bundle(&self, payloads: &[([u8; 32], &[u8])]) -> Result<Vec<u8>, BundleError> {
-        let manifest = self.encode()?;
+        self.validate()?;
+        let manifest = serde_json::to_vec(self).map_err(MemberError::from)?;
         let mut records = vec![RecordSpec::new(RecordKind::Cache, VERSION, &manifest)];
         let mut carried: Vec<Vec<u8>> = Vec::new();
         for address in self.unique_addresses() {
@@ -441,7 +448,7 @@ impl Cache {
             if found != address {
                 return Err(BundleError::AddressMismatch { expected: address, found });
             }
-            if let Some(frame) = self.frames.iter().find(|frame| frame.geometry == address) {
+            for frame in self.frames.iter().filter(|frame| frame.geometry == address) {
                 if frame.size != bytes.len() as u64 {
                     return Err(BundleError::SizeMismatch {
                         address,
@@ -461,28 +468,50 @@ impl Cache {
     /// Read a bundle back: the manifest and its payloads, in the order the manifest first named them.
     pub fn unpack(bytes: &[u8]) -> Result<(Cache, Vec<([u8; 32], Vec<u8>)>), BundleError> {
         let index = Index::from_bytes(bytes);
-        let records = index.records().ok_or(BundleError::NotACache)?;
-        let first = records.first().ok_or(BundleError::NotACache)?;
+        let header = index.header_copy().ok_or(BundleError::NotACache)?;
+        let count = header.record_count as usize;
+        let first = index.record(0).ok_or(BundleError::NotACache)?;
         if first.kind() != RecordKind::Cache {
             return Err(BundleError::NotACache);
         }
-        let manifest = index.payload(first).ok_or(BundleError::NotACache)?;
-        let cache = Cache::decode(manifest)?;
+        let manifest = index.payload_uncompressed(&first).ok_or(BundleError::NotACache)?;
+        let manifest_hash = kur1ous_hash::sha256(&manifest);
+        if manifest_hash != first.hash {
+            return Err(BundleError::Member(MemberError::HashMismatch {
+                kind: RecordKind::Cache,
+                expected: first.hash,
+                found: manifest_hash,
+            }));
+        }
+        let cache: Cache = serde_json::from_slice(&manifest).map_err(MemberError::from)?;
+        cache.validate()?;
 
+        let expected_order = cache.unique_addresses();
         let mut payloads: Vec<([u8; 32], Vec<u8>)> = Vec::new();
-        for record in &records[1..] {
+        for i in 1..count {
+            let record = index.record(i).ok_or(BundleError::RecordOrder)?;
             if record.kind() != RecordKind::Geometry {
                 return Err(BundleError::RecordOrder);
             }
-            let payload = index.payload(record).ok_or(BundleError::RecordOrder)?;
-            let address = kur1ous_hash::sha256(payload);
+            let payload = index.payload_uncompressed(&record).ok_or(BundleError::RecordOrder)?;
+            let address = kur1ous_hash::sha256(&payload);
+            if address != record.hash {
+                return Err(BundleError::Member(MemberError::HashMismatch {
+                    kind: RecordKind::Geometry,
+                    expected: record.hash,
+                    found: address,
+                }));
+            }
             if !cache.frames.iter().any(|frame| frame.geometry == address) {
                 return Err(BundleError::UnreferencedPayload(address));
             }
             if payloads.iter().any(|(candidate, _)| *candidate == address) {
                 return Err(BundleError::RecordOrder);
             }
-            if let Some(frame) = cache.frames.iter().find(|frame| frame.geometry == address) {
+            if expected_order.get(payloads.len()) != Some(&address) {
+                return Err(BundleError::RecordOrder);
+            }
+            for frame in cache.frames.iter().filter(|frame| frame.geometry == address) {
                 if frame.size != payload.len() as u64 {
                     return Err(BundleError::SizeMismatch {
                         address,
@@ -491,9 +520,9 @@ impl Cache {
                     });
                 }
             }
-            payloads.push((address, payload.to_vec()));
+            payloads.push((address, payload.into_owned()));
         }
-        for address in cache.unique_addresses() {
+        for address in expected_order {
             if !payloads.iter().any(|(candidate, _)| *candidate == address) {
                 return Err(BundleError::MissingPayload(address));
             }
@@ -562,7 +591,7 @@ mod bundle_tests {
             .expect("bundles");
         let extra = kur1ous_hash::sha256(b"extra");
         let with_extra = build_container_multi(&[
-            RecordSpec::new(RecordKind::Cache, VERSION, &cache.encode().expect("manifest")),
+            RecordSpec::new(RecordKind::Cache, VERSION, &serde_json::to_vec(&cache).expect("manifest")),
             RecordSpec::new(RecordKind::Geometry, VERSION, &still),
             RecordSpec::new(RecordKind::Geometry, VERSION, b"extra"),
         ]);
@@ -573,5 +602,61 @@ mod bundle_tests {
         let not_a_cache = build_container_multi(&[RecordSpec::new(RecordKind::Look, VERSION, b"{}")]);
         assert!(matches!(Cache::unpack(&not_a_cache).unwrap_err(), BundleError::NotACache));
         assert_eq!(Cache::unpack(&bundled).expect("still reads").0, cache);
+    }
+
+    #[test]
+    fn bundle_manifest_decodes_directly_compresses_and_enforces_order_and_all_frame_sizes() {
+        let still = b"repetitive_still_geometry_".repeat(12);
+        let moved = b"repetitive_moved_geometry_".repeat(12);
+        let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));
+        let cache = Cache::new(
+            "bundle",
+            vec![
+                Frame::new(0.0, still_address, still.len() as u64),
+                Frame::new(0.5, moved_address, moved.len() as u64),
+                Frame::new(1.0, still_address, still.len() as u64),
+            ],
+        );
+        let bundled = cache
+            .bundle(&[(still_address, &still), (moved_address, &moved)])
+            .expect("bundles");
+
+        // Record 0 is canonical JSON, so Cache::decode works directly on the bundle.
+        assert_eq!(Cache::decode(&bundled).expect("decode bundle manifest"), cache);
+        let compressed = kur1ous_index::compress_container(&bundled).expect("compresses");
+        let (read, payloads) = Cache::unpack(&compressed).expect("unpacks compressed");
+        assert_eq!(read, cache);
+        assert_eq!(payloads, vec![(still_address, still.clone()), (moved_address, moved.clone())]);
+
+        // Tampered manifest is refused.
+        let mut tampered = bundled.clone();
+        let pos = tampered.windows(6).position(|w| w == b"bundle").expect("name");
+        tampered[pos] = b'B';
+        assert!(matches!(
+            Cache::unpack(&tampered),
+            Err(BundleError::Member(MemberError::HashMismatch { kind: RecordKind::Cache, .. }))
+        ));
+
+        // Swapped geometry record order is refused.
+        let manifest = serde_json::to_vec(&cache).expect("manifest");
+        let swapped = build_container_multi(&[
+            RecordSpec::new(RecordKind::Cache, VERSION, &manifest),
+            RecordSpec::new(RecordKind::Geometry, VERSION, &moved),
+            RecordSpec::new(RecordKind::Geometry, VERSION, &still),
+        ]);
+        assert!(matches!(Cache::unpack(&swapped), Err(BundleError::RecordOrder)));
+
+        // Wrong size on a *later* frame referencing the same address is refused.
+        let bad_second = Cache::new(
+            "bad_size",
+            vec![
+                Frame::new(0.0, still_address, still.len() as u64),
+                Frame::new(1.0, still_address, 999),
+            ],
+        );
+        assert!(matches!(
+            bad_second.bundle(&[(still_address, &still)]),
+            Err(BundleError::SizeMismatch { declared: 999, .. })
+        ));
     }
 }

@@ -621,6 +621,10 @@ class DccPlugin(ABC):
 
         return models
 
+    def layout_node(self, node):
+        """Return the scene object handle that `import_layout` parents and places."""
+        return node
+
     def import_layout(self, path, models=None):
         """Place a ``.krsly`` layout's models into the scene, parents first.
 
@@ -653,7 +657,7 @@ class DccPlugin(ABC):
                     camera_at(cameras[entry.camera], entry.transform), entry.name
                 )
             elif entry.model:
-                node = self.import_model(found[entry.model], entry.name)
+                node = self.layout_node(self.import_model(found[entry.model], entry.name))
             else:
                 node = self.create_empty(entry.name)
             parent = created.get(entry.parent)
@@ -895,14 +899,14 @@ class DccPlugin(ABC):
             # A palette's names must be unique, and a host may report one shader name for several
             # slots (Maya does when the look created placeholders). Suffix rather than drop: the
             # preset still describes a material, just one whose name needed disambiguation.
-            name, index = slot, 2
-            while name in used:
-                name = f"{slot}-{index}"
+            preset_name, index = slot, 2
+            while preset_name in used:
+                preset_name = f"{slot}-{index}"
                 index += 1
-            used.add(name)
+            used.add(preset_name)
             address = store.add(material)
             raw = bytes.fromhex(address) if isinstance(address, str) else address
-            presets.append(Preset(name, ".krsmt", raw))
+            presets.append(Preset(preset_name, ".krsmt", raw))
         library = Library(name or stem, presets)
         library.save(path)
         return library
@@ -1062,11 +1066,20 @@ def posed_transform(pose, target, rest):
     """A joint's canonical local transform from a clip pose.
 
     A channel the clip names overrides; a channel it does not comes from the joint's rest
-    translation, or rest values for rotation and scale. That matters: a clip animating only
-    `rotations.qy` must rotate the joint where it stands rather than move it to the origin.
+    translation, rotation and scale. That matters: a clip animating only `rotations.qy` must
+    rotate the joint where it stands rather than move it to the origin or strip rest scale.
     """
+    from kur1ous.dcc._bake import column_length, quaternion_from_matrix
+
     def value(channel, fallback):
         return float(pose.get((target, channel), fallback))
+
+    rest_scale = (
+        column_length((rest[0], rest[4], rest[8])),
+        column_length((rest[1], rest[5], rest[9])),
+        column_length((rest[2], rest[6], rest[10])),
+    )
+    rest_quat = quaternion_from_matrix(rest, rest_scale)
 
     translation = [
         value("translations.x", rest[3]),
@@ -1074,12 +1087,21 @@ def posed_transform(pose, target, rest):
         value("translations.z", rest[11]),
     ]
     quaternion = (
-        value("rotations.qw", 1.0),
-        value("rotations.qx", 0.0),
-        value("rotations.qy", 0.0),
-        value("rotations.qz", 0.0),
+        value("rotations.qw", rest_quat[0]),
+        value("rotations.qx", rest_quat[1]),
+        value("rotations.qy", rest_quat[2]),
+        value("rotations.qz", rest_quat[3]),
     )
-    scale = (value("scales.x", 1.0), value("scales.y", 1.0), value("scales.z", 1.0))
+    norm = sum(component * component for component in quaternion) ** 0.5
+    if norm > 0.0:
+        quaternion = tuple(component / norm for component in quaternion)
+    else:
+        quaternion = (1.0, 0.0, 0.0, 0.0)
+    scale = (
+        value("scales.x", rest_scale[0]),
+        value("scales.y", rest_scale[1]),
+        value("scales.z", rest_scale[2]),
+    )
 
     matrix = quaternion_matrix(quaternion)
     for column in range(3):

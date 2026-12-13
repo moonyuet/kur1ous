@@ -8,11 +8,11 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 
 | Layer | Extension | Kind | State |
 |---|---|---|---|
-| Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, verified in 4 DCCs |
+| Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, skin weights, per-vertex attributes, corner normals (bit 4), named UV sets (bit 5), verified in 4 DCCs |
 | Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four |
 | Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
-| Light rig | `.krsx` | `0x04` | **stub** — `VERSION 0`, reserved; no real fields, no DCC work |
+| Light rig | `.krsx` | `0x04` | **done** — v1 schema, fixture, Python API, and create/read in 4 DCCs |
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
@@ -40,13 +40,44 @@ had to repair twice is what a second list would invite.
 
 **Services and tooling**
 
-- [ ] **Light rig** (`.krsx`) is a `VERSION 0` stub with no fields and no DCC work. *Done when* the
-  member has real fields, a fixture, and create/read in the hosts.
 - [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision
-  as much as a task) and an `assign`/`plan` CLI that exposes the look logic already in
-  `kur1ous.dcc`. `docs/architecture.md` and the format index were refreshed 2026-12-02.
-  *Done when* an `assign`/`plan` CLI exists, and Nuke parity is either implemented or
-  reaffirmed as excluded in writing.
+  as much as a task). `kur1ous verify`, `plan`, and `assign` CLI commands landed alongside
+  `hash`/`inspect`/`diff`; `docs/architecture.md` and the format index were refreshed 2026-12-02.
+  *Done when* Nuke parity is either implemented or reaffirmed as excluded in writing.
+
+**Prioritized fixes (2026-12-13 review)**
+
+Urgent (P0/P1) fixes are landed: compressed bundle/CLI verification, `Cache`/`Library` bundle
+manifest framing and order/size checks, `krsgeo` 255-byte string validation and empty-mesh UV sets,
+PyO3 `bytes` returns (`container_payload`, cache/library bundles) and light validation, CLI
+`inspect`/`plan`/`assign` matching, `Assigner.raise_if_incomplete`, `MaterialStore` sanitization and
+`write_look`/`__getitem__`, `Rig.order` orphan subtrees, and shared/host DCC fixes (`_bake.py`
+quaternion/scale extraction, `posed_transform`, `export_library` name, Houdini layout/cache/MaterialX/
+look-reuse, Maya child joints/fps/weights/opacity/dome, Max skeleton/weights/camera, Blender
+EditBone/data-textures/pose-bones). The remaining medium/low items are scheduled for next week:
+
+- [ ] **Core robustness, validation & spec alignment (Medium)** — iterative `kur1ous-diff`
+  backtrack and OOM guard, `kur1ous-index` `rewrite_container` bounds check before allocating,
+  checked `u64` sums in `kur1ous-cache`, checked `Shape::at` and negative-index guard in Python
+  `blend`, non-finite float validation in `blend`/`animation`/`rig`/`layout` plus `Track::sample(NaN)`
+  and unsorted key rejection, `encode_geometry` empty `attributes=[]`/`uv_sets=[]` normalization,
+  `krsly` identity-transform omission, `krsb` empty-set validation, `krsa` fixture, and `Cargo.toml`
+  cleanup. *Done when* every crate validates non-finite inputs, avoids OOM/stack-overflow on large
+  or malformed inputs, and matches its spec.
+- [ ] **Store, scripts & packaging polish (Medium/Low)** — `TextureStore` underscore UDIM regex,
+  stat-cache persistence, and Windows `normcase`; `scripts/build_wheel.sh` macOS Blender path,
+  space-safe quoting, and clean dry-run; `scripts/build_wheel.ps1` dry-run, `KUR1OUS_PYTHON`, and
+  comma `-Dcc`; cross-platform `.githooks/pre-push`; bump `kur1ous.__version__` to `0.1.1`; wire
+  `test_layout_schema()` in `tests/test_python_api.py` and clean up `mkdtemp` leaks. *Done when*
+  both deploy scripts dry-run on a clean checkout, `test_layout_schema` runs in CI, and version
+  constants match `pyproject.toml`.
+- [ ] **Secondary DCC parity & live host verification (Medium/Low)** — run live DCC suites
+  (`tests/dcc/*.py`) to verify the urgent Maya/Blender/Houdini/Max fixes; fix Nuke `_parse_obj`
+  negative indices, Blender multi-instance material naming / non-metre child-bone unit scale /
+  evaluated depsgraph in `export_cache`, Maya `worldSpace=True` on camera/light / `displacement`
+  read / `key_transform` scale, Max `read_materials` normal/bump/displacement / `MultiMaterial`
+  descent / area+dome lights, and `create_model_mesh` honoring layout node `name` across hosts.
+  *Done when* all four live host suites pass and the remaining per-host fidelity gaps are closed.
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited
@@ -565,12 +596,12 @@ the same materials, and the bundled form carries them all.
 | mmap reader, SHA-256, index record | done | |
 | Store-backed resolver | **done** | the material layer's real gap, closed |
 | Texture addressing | **done** | files addressed by SHA-256 of their bytes; a KTX2 payload member can still land later |
-| Payload compression | **decided** | belongs to the store, not the payload: the address is the hash of the *uncompressed* form, so compressing never moves a hash. Not implemented anywhere yet, and the cache landed without it |
+| Payload compression | **done** | belongs to the store, not the payload: `kur1ous-index` supports transparent zlib per-record compression keeping the uncompressed SHA-256 address, used by `MaterialStore` and `verify` |
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | stub | excluded from build/deploy by decision |
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
 | Pre-push gate | **done** | `.githooks/pre-push` runs `cargo test --workspace` and the DCC-free suites; `.github/workflows/ci.yml` runs the same gate on every push and pull request, so it is visible and not only local. Four red pushes in this project motivated it |
-| CLI | `hash`/`inspect`/`diff` exist | an `assign`/`plan` command would expose the look logic |
+| CLI | **done** | `hash`, `inspect`, `diff`, `verify`, `plan`, and `assign` |
 | `docs/architecture.md` | **current** | rewritten 2026-12-02: every crate, the plugin contract's primitives and flows, the bundle pattern, canonical space, and the testing gate |
 
 ## Kind codes and extensions to allocate

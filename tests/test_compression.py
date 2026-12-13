@@ -35,7 +35,9 @@ def test_compress_and_decompress_preserve_hash_and_shrink() -> None:
     assert len(compressed) < len(plain)
     assert native.container_hash(compressed) == native.container_hash(plain) == mat.address
     assert Material.decode(compressed) == mat
-    assert native.container_payload(compressed) == native.container_payload(plain)
+    payload = native.container_payload(compressed)
+    assert isinstance(payload, bytes)
+    assert payload == native.container_payload(plain)
 
     # Re-compressing is idempotent and decompressing restores the uncompressed container.
     assert native.compress_container(compressed) == compressed
@@ -76,8 +78,53 @@ def test_material_store_compress_flag_saves_compressed_and_reloads() -> None:
         assert reloaded[address] == mat
 
 
+def test_compressed_bundles_and_container_payload_tamper_refusal() -> None:
+    import hashlib
+    from kur1ous.cache import Cache, Frame
+    from kur1ous.combo import Combo
+    from kur1ous.library import Library, Preset
+    from kur1ous.model import Model
+
+    native = _ensure_native()
+
+    # container_payload refuses tampered uncompressed containers.
+    plain = _sample_material().encode()
+    tampered = bytearray(plain)
+    tampered[-2] ^= 0xFF
+    try:
+        native.container_payload(bytes(tampered))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("container_payload accepted corrupted container")
+
+    # Compressed Combo, Cache, and Library bundles unpack cleanly.
+    geo = b"repetitive_geo_bytes_" * 12
+    geo_hash = hashlib.sha256(geo).digest()
+    model = Model("hero", ["skin"], geo_hash, len(geo))
+    combo_bytes = Combo.bundle("hero_combo", model, geometry=geo)
+    unpacked_combo, unpacked_model, _, _, unpacked_geo, _ = Combo.unpack(
+        native.compress_container(combo_bytes)
+    )
+    assert unpacked_combo.name == "hero_combo" and unpacked_model == model and unpacked_geo == geo
+
+    cache = Cache("c", [Frame(0.0, geo_hash, len(geo))])
+    cache_bytes = cache.bundle({geo_hash.hex(): geo})
+    unpacked_cache, cache_payloads = Cache.unpack(native.compress_container(cache_bytes))
+    assert unpacked_cache.name == "c" and cache_payloads == {geo_hash.hex(): geo}
+
+    mat_bytes = _sample_material("compressed_lib").encode()
+    mat_payload = native.container_payload(mat_bytes)
+    mat_addr = hashlib.sha256(mat_payload).digest()
+    lib = Library("lib", [Preset("oak", ".krsmt", mat_addr)])
+    lib_bytes = lib.bundle({mat_addr.hex(): mat_payload})
+    unpacked_lib, lib_payloads = Library.unpack(native.compress_container(lib_bytes))
+    assert unpacked_lib == lib and lib_payloads == {mat_addr.hex(): mat_payload}
+
+
 if __name__ == "__main__":
     test_compress_and_decompress_preserve_hash_and_shrink()
     test_corruption_of_compressed_container_is_refused()
     test_material_store_compress_flag_saves_compressed_and_reloads()
+    test_compressed_bundles_and_container_payload_tamper_refusal()
     print("compression tests: ok")

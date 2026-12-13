@@ -151,7 +151,7 @@ impl From<kur1ous_index::MemberError> for EncodeError {
 
 #[cfg(test)]
 mod tests {
-    use kur1ous_index::{decode_member, Member, RecordKind};
+    use kur1ous_index::RecordKind;
     use super::*;
 
     fn sample() -> CameraRig {

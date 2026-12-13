@@ -78,12 +78,13 @@ class Rig(MemberFile):
     def order(self) -> List[Joint]:
         """Every joint once, parents before children.
 
-        Breadth-first from the roots, then anything unreachable — a joint hanging off a name the
-        rig does not contain — appended in file order, so a partial skeleton still yields all of
-        itself instead of quietly dropping a limb.
+        Depth-first from the roots and from any orphan subtree roots (joints whose named parent is
+        not present in this rig), then any remaining cyclic joints in file order, so a partial
+        skeleton yields parents before children without dropping a limb.
         """
         ordered: List[Joint] = []
         seen = set()
+        known = {joint.name for joint in self.joints}
 
         def visit(joint: Joint) -> None:
             if joint.name in seen:
@@ -95,6 +96,9 @@ class Rig(MemberFile):
 
         for root in self.roots():
             visit(root)
+        for joint in self.joints:
+            if joint.parent is not None and joint.parent not in known:
+                visit(joint)
         for joint in self.joints:
             visit(joint)
         return ordered

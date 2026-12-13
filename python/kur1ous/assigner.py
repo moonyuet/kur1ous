@@ -212,6 +212,8 @@ class AssignmentReport:
 
     def raise_if_incomplete(self) -> None:
         """Raise :class:`AssignmentError` if anything is wrong with the plan."""
+        if self.complete:
+            return
         problems = self.problems()
         if problems:
             raise AssignmentError(

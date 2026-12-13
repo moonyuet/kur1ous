@@ -39,17 +39,21 @@ fn sha256_hex(data: &[u8]) -> String {
 fn read_records(path: &str) -> PyResult<Vec<(u8, u64, u64, String)>> {
     let mapped = kur1ous_index::MappedFile::open(path).map_err(PyIOError::new_err)?;
     let index = mapped.index();
+    let header = index
+        .header_copy()
+        .ok_or_else(|| value_err("not a valid kur1ous container"))?;
 
-    let mut out = Vec::new();
-    if let Some(records) = index.records() {
-        for record in records {
-            out.push((
-                record.kind,
-                record.offset,
-                record.size,
-                kur1ous_hash::hex(&record.hash),
-            ));
-        }
+    let mut out = Vec::with_capacity(header.record_count as usize);
+    for i in 0..header.record_count as usize {
+        let record = index
+            .record(i)
+            .ok_or_else(|| value_err(format!("not a valid kur1ous container: invalid record {i}")))?;
+        out.push((
+            record.kind,
+            record.offset,
+            record.size,
+            kur1ous_hash::hex(&record.hash),
+        ));
     }
     Ok(out)
 }
@@ -109,8 +113,7 @@ macro_rules! member_functions {
 fn container_hash(data: &[u8]) -> PyResult<String> {
     let index = kur1ous_index::Index::from_bytes(data);
     let record = index
-        .records()
-        .and_then(|records| records.first())
+        .record(0)
         .ok_or_else(|| value_err("not a kur1ous container: no index record"))?;
     Ok(record.hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
@@ -542,7 +545,13 @@ fn bundle_combo(
         None => None,
     };
     let light = match light_json {
-        Some(text) => Some(member_payload::<LightRig>(text)?),
+        Some(text) => {
+            let rig: LightRig = serde_json::from_str(text).map_err(value_err)?;
+            for item in &rig.lights {
+                item.validate().map_err(value_err)?;
+            }
+            Some(serde_json::to_vec(&rig).map_err(value_err)?)
+        }
         None => None,
     };
     let geometry = geometry.map(|bytes| bytes.to_vec());
@@ -601,29 +610,28 @@ fn unpack_combo(
 )> {
     let unpacked = kur1ous_combo::unpack(data).map_err(value_err)?;
     let manifest = serde_json::to_string(&unpacked.combo).map_err(value_err)?;
-    let model: Model = serde_json::from_slice(unpacked.model).map_err(value_err)?;
+    let model: Model = serde_json::from_slice(unpacked.model.as_ref()).map_err(value_err)?;
     let model_json = serde_json::to_string(&model).map_err(value_err)?;
     let look = match unpacked.look {
         Some(bytes) => {
-            let value: Look = serde_json::from_slice(bytes).map_err(value_err)?;
+            let value: Look = serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
             Some(serde_json::to_string(&value).map_err(value_err)?)
         }
         None => None,
     };
     let light = match unpacked.light {
         Some(bytes) => {
-            let value: LightRig = serde_json::from_slice(bytes).map_err(value_err)?;
+            let value: LightRig = serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
             Some(serde_json::to_string(&value).map_err(value_err)?)
         }
         None => None,
     };
-    let geometry = match unpacked.geometry {
-        Some(bytes) => Some(PyBytes::new_bound(py, bytes).unbind()),
-        None => None,
-    };
+    let geometry = unpacked
+        .geometry
+        .map(|bytes| PyBytes::new_bound(py, bytes.as_ref()).unbind());
     let mut materials = Vec::with_capacity(unpacked.materials.len());
     for bytes in unpacked.materials {
-        let value: Material = serde_json::from_slice(bytes).map_err(value_err)?;
+        let value: Material = serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
         materials.push(serde_json::to_string(&value).map_err(value_err)?);
     }
     Ok((manifest, model_json, look, light, geometry, materials))
@@ -678,7 +686,11 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// The addresses are passed in and verified against what the payloads hash to, so a manifest and its
 /// bundle cannot disagree about what a frame names.
 #[pyfunction]
-fn bundle_cache(manifest: &[u8], payloads: Vec<(Vec<u8>, Vec<u8>)>) -> PyResult<Vec<u8>> {
+fn bundle_cache(
+    py: Python<'_>,
+    manifest: &[u8],
+    payloads: Vec<(Vec<u8>, Vec<u8>)>,
+) -> PyResult<Py<PyBytes>> {
     let cache = Cache::decode(manifest).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let mut owned: Vec<([u8; 32], Vec<u8>)> = Vec::new();
     for (address, bytes) in payloads {
@@ -691,24 +703,33 @@ fn bundle_cache(manifest: &[u8], payloads: Vec<(Vec<u8>, Vec<u8>)>) -> PyResult<
         .iter()
         .map(|(address, bytes)| (*address, bytes.as_slice()))
         .collect();
-    cache
+    let out = cache
         .bundle(&borrowed)
-        .map_err(|error| PyValueError::new_err(error.to_string()))
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(PyBytes::new_bound(py, &out).unbind())
 }
 
 /// Read a cache bundle back as `(manifest, [(address, payload)])`.
 #[pyfunction]
-fn unpack_cache(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
+fn unpack_cache(
+    py: Python<'_>,
+    data: &[u8],
+) -> PyResult<(Py<PyBytes>, Vec<(Py<PyBytes>, Py<PyBytes>)>)> {
     let (cache, payloads) =
         Cache::unpack(data).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let manifest = cache
         .encode()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok((
-        manifest,
+        PyBytes::new_bound(py, &manifest).unbind(),
         payloads
             .into_iter()
-            .map(|(address, bytes)| (address.to_vec(), bytes))
+            .map(|(address, bytes)| {
+                (
+                    PyBytes::new_bound(py, &address).unbind(),
+                    PyBytes::new_bound(py, &bytes).unbind(),
+                )
+            })
             .collect(),
     ))
 }
@@ -716,7 +737,11 @@ fn unpack_cache(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
 
 /// One container: the library manifest, then each distinct payload once, in preset order.
 #[pyfunction]
-fn bundle_library(manifest: &[u8], payloads: Vec<(Vec<u8>, Vec<u8>)>) -> PyResult<Vec<u8>> {
+fn bundle_library(
+    py: Python<'_>,
+    manifest: &[u8],
+    payloads: Vec<(Vec<u8>, Vec<u8>)>,
+) -> PyResult<Py<PyBytes>> {
     let library = Library::decode(manifest).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let mut owned: Vec<([u8; 32], Vec<u8>)> = Vec::new();
     for (address, bytes) in payloads {
@@ -729,24 +754,33 @@ fn bundle_library(manifest: &[u8], payloads: Vec<(Vec<u8>, Vec<u8>)>) -> PyResul
         .iter()
         .map(|(address, bytes)| (*address, bytes.as_slice()))
         .collect();
-    library
+    let out = library
         .bundle(&borrowed)
-        .map_err(|error| PyValueError::new_err(error.to_string()))
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(PyBytes::new_bound(py, &out).unbind())
 }
 
 /// Read a library bundle back as `(manifest, [(address, payload)])`.
 #[pyfunction]
-fn unpack_library(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
+fn unpack_library(
+    py: Python<'_>,
+    data: &[u8],
+) -> PyResult<(Py<PyBytes>, Vec<(Py<PyBytes>, Py<PyBytes>)>)> {
     let (library, payloads) =
         Library::unpack(data).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let manifest = library
         .encode()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok((
-        manifest,
+        PyBytes::new_bound(py, &manifest).unbind(),
         payloads
             .into_iter()
-            .map(|(address, bytes)| (address.to_vec(), bytes))
+            .map(|(address, bytes)| {
+                (
+                    PyBytes::new_bound(py, &address).unbind(),
+                    PyBytes::new_bound(py, &bytes).unbind(),
+                )
+            })
             .collect(),
     ))
 }
@@ -757,16 +791,23 @@ fn unpack_library(data: &[u8]) -> PyResult<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)> {
 /// A member's address is the SHA-256 of *this*, while `encode` returns the container around it, so a
 /// caller that needs the payload (bundles hash payloads) must ask for it rather than slice offsets.
 #[pyfunction]
-fn container_payload(data: &[u8]) -> PyResult<Vec<u8>> {
+fn container_payload(py: Python<'_>, data: &[u8]) -> PyResult<Py<PyBytes>> {
     let index = kur1ous_index::Index::from_bytes(data);
     let record = index
-        .records()
-        .and_then(|records| records.first())
+        .record(0)
         .ok_or_else(|| PyValueError::new_err("not a member container"))?;
-    Ok(index
-        .payload_uncompressed(record)
-        .ok_or_else(|| PyValueError::new_err("the record has no payload"))?
-        .into_owned())
+    let payload = index
+        .payload_uncompressed(&record)
+        .ok_or_else(|| PyValueError::new_err("the record has no payload"))?;
+    let found = kur1ous_hash::sha256(&payload);
+    if found != record.hash {
+        return Err(PyValueError::new_err(format!(
+            "corrupted payload (hash mismatch: expected {}, found {})",
+            kur1ous_hash::hex(&record.hash),
+            kur1ous_hash::hex(&found),
+        )));
+    }
+    Ok(PyBytes::new_bound(py, &payload).unbind())
 }
 
 /// Compress every record payload in `data` with zlib when smaller, preserving uncompressed content

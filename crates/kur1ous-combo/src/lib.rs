@@ -25,6 +25,8 @@
 //! What a combo does *not* do is decide precedence or layering: a look assigned to a model is the
 //! look-application flow's job, and this member only says which parts belong together.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use kur1ous_index::{build_container_multi, MemberError, RecordKind, RecordSpec};
@@ -280,21 +282,21 @@ fn optional_part<'a>(
     }
 }
 
-/// The payloads a bundle holds, borrowed from its bytes.
+/// The payloads a bundle holds, borrowed from its bytes (or owned when inflated).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unpacked<'a> {
     /// The manifest as record 0 described it.
     pub combo: Combo,
     /// The `.krsm` payload bytes.
-    pub model: &'a [u8],
+    pub model: Cow<'a, [u8]>,
     /// The `.krsgeo` payload bytes, when the bundle carries geometry.
-    pub geometry: Option<&'a [u8]>,
+    pub geometry: Option<Cow<'a, [u8]>>,
     /// The `.krsz` payload bytes, when the combo carries a look.
-    pub look: Option<&'a [u8]>,
+    pub look: Option<Cow<'a, [u8]>>,
     /// The `.krsx` payload bytes, when the combo carries a light rig.
-    pub light: Option<&'a [u8]>,
+    pub light: Option<Cow<'a, [u8]>>,
     /// The `.krsmt` payload bytes, in the look's binding order.
-    pub materials: Vec<&'a [u8]>,
+    pub materials: Vec<Cow<'a, [u8]>>,
 }
 
 /// Read a bundle back, checking every record against the manifest.
@@ -306,29 +308,45 @@ pub struct Unpacked<'a> {
 /// reads the manifest alone.
 pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let index = kur1ous_index::Index::from_bytes(bytes);
-    let records = index.records().ok_or(BundleError::NotACombo)?;
-    let first = records.first().ok_or(BundleError::NotACombo)?;
+    let header = index.header_copy().ok_or(BundleError::NotACombo)?;
+    let count = header.record_count as usize;
+    let first = index.record(0).ok_or(BundleError::NotACombo)?;
     if first.kind() != RecordKind::Combo {
         return Err(BundleError::NotACombo);
     }
-    let manifest = index.payload(first).ok_or(BundleError::NotACombo)?;
-    let combo: Combo = serde_json::from_slice(manifest).map_err(BundleError::Json)?;
+    let manifest = index
+        .payload_uncompressed(&first)
+        .ok_or(BundleError::NotACombo)?;
+    let manifest_hash = kur1ous_hash::sha256(&manifest);
+    if manifest_hash != first.hash {
+        return Err(BundleError::Member(MemberError::HashMismatch {
+            kind: RecordKind::Combo,
+            expected: first.hash,
+            found: manifest_hash,
+        }));
+    }
+    let combo: Combo = serde_json::from_slice(&manifest).map_err(BundleError::Json)?;
 
     let references = combo.references();
     // A manifest-only file is the common case, so report the first part that has no record rather
     // than a record-order mismatch: that is what the reader actually received.
-    if records.len() < 1 + references.len() {
+    if count < 1 + references.len() {
         let next = references
-            .get(records.len() - 1)
+            .get(count - 1)
             .map(|part| part.name)
             .unwrap_or("model");
         return Err(BundleError::MissingPayload { part: next });
     }
-    if records.len() > 1 + references.len() {
+    if count > 1 + references.len() {
         return Err(BundleError::UnreferencedPayload { part: "record" });
     }
+
+    let mut records = Vec::with_capacity(references.len());
+    for i in 1..count {
+        records.push(index.record(i).ok_or(BundleError::RecordOrder)?);
+    }
     let expected: Vec<RecordKind> = references.iter().map(|part| part.kind).collect();
-    let found: Vec<RecordKind> = records[1..].iter().map(|record| record.kind()).collect();
+    let found: Vec<RecordKind> = records.iter().map(|record| record.kind()).collect();
     if expected != found {
         return Err(BundleError::RecordOrder);
     }
@@ -338,17 +356,24 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let mut look = None;
     let mut light = None;
     let mut materials = Vec::new();
-    for (part, record) in references.iter().zip(&records[1..]) {
+    for (part, record) in references.iter().zip(&records) {
         let payload = index
-            .payload(record)
+            .payload_uncompressed(record)
             .ok_or(BundleError::MissingPayload { part: part.name })?;
-        let address = kur1ous_hash::sha256(payload);
+        let address = kur1ous_hash::sha256(&payload);
         if address != part.address {
             return Err(BundleError::AddressMismatch {
                 part: part.name,
                 expected: part.address,
                 found: address,
             });
+        }
+        if address != record.hash {
+            return Err(BundleError::Member(MemberError::HashMismatch {
+                kind: record.kind(),
+                expected: record.hash,
+                found: address,
+            }));
         }
         match part.name {
             "model" => model = Some(payload),
@@ -517,12 +542,12 @@ mod tests {
         );
         let unpacked = unpack(&bundle).expect("unpacks");
         assert_eq!(unpacked.combo, full_combo());
-        assert_eq!(unpacked.model, bytes("model").as_slice());
-        assert_eq!(unpacked.geometry, Some(bytes("geometry").as_slice()));
-        assert_eq!(unpacked.look, Some(bytes("look").as_slice()));
-        assert_eq!(unpacked.light, Some(bytes("light").as_slice()));
+        assert_eq!(unpacked.model.as_ref(), bytes("model").as_slice());
+        assert_eq!(unpacked.geometry.as_deref(), Some(bytes("geometry").as_slice()));
+        assert_eq!(unpacked.look.as_deref(), Some(bytes("look").as_slice()));
+        assert_eq!(unpacked.light.as_deref(), Some(bytes("light").as_slice()));
         assert_eq!(
-            unpacked.materials,
+            unpacked.materials.iter().map(|m| m.as_ref()).collect::<Vec<_>>(),
             vec![bytes("skin").as_slice(), bytes("cloth").as_slice()]
         );
     }
@@ -569,7 +594,7 @@ mod tests {
             })
             .expect("bundles");
         let unpacked = unpack(&bundle).expect("unpacks");
-        assert_eq!(unpacked.geometry, Some(geometry.as_slice()));
+        assert_eq!(unpacked.geometry.as_deref(), Some(geometry.as_slice()));
         assert_eq!(unpacked.look, None);
     }
 
@@ -708,5 +733,41 @@ mod tests {
         let bundle = full_bundle();
         assert_eq!(combo.address().unwrap(), full_combo().address().unwrap());
         assert_ne!(manifest.len(), bundle.len());
+    }
+
+    #[test]
+    fn compressed_and_unaligned_bundles_unpack_and_tampered_manifest_is_refused() {
+        let model_bytes = b"repetitive_model_payload_".repeat(16);
+        let look_bytes = b"repetitive_look_payload_".repeat(16);
+        let combo = Combo::new("hero", kur1ous_hash::sha256(&model_bytes))
+            .with_look(kur1ous_hash::sha256(&look_bytes));
+        let bundle = combo
+            .bundle(&BundleParts {
+                model: &model_bytes,
+                look: Some(&look_bytes),
+                ..Default::default()
+            })
+            .expect("bundles");
+
+        let compressed = kur1ous_index::compress_container(&bundle).expect("compresses");
+        let unpacked = unpack(&compressed).expect("unpacks compressed");
+        assert_eq!(unpacked.combo, combo);
+        assert_eq!(unpacked.model.as_ref(), model_bytes.as_slice());
+        assert_eq!(unpacked.look.as_deref(), Some(look_bytes.as_slice()));
+
+        let mut unaligned = vec![0xAA];
+        unaligned.extend_from_slice(&bundle);
+        assert_eq!(unpack(&unaligned[1..]).expect("unaligned unpack").combo, combo);
+
+        let mut tampered = bundle;
+        let pos = tampered
+            .windows(4)
+            .position(|w| w == b"hero")
+            .expect("name in manifest");
+        tampered[pos] = b'H';
+        assert!(matches!(
+            unpack(&tampered),
+            Err(BundleError::Member(MemberError::HashMismatch { kind: RecordKind::Combo, .. }))
+        ));
     }
 }

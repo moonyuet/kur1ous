@@ -576,7 +576,13 @@ def _apply_material_def(hou, slot, definition, profile=None, reuse=True):
 
 
 def _assign_materials(
-    hou, geometry_node, material_slots, face_slots=None, profile=None, reuse=True
+    hou,
+    geometry_node,
+    material_slots,
+    face_slots=None,
+    profile=None,
+    reuse=True,
+    resolved_materials=None,
 ):
     """Add or refresh the Material SOP assigning ``material_slots`` per polygon.
 
@@ -618,7 +624,10 @@ def _assign_materials(
 
     msop.parm("num_materials").set(len(groups))
     for index, (slot, polygons) in enumerate(sorted(groups.items()), start=1):
-        node = _ensure_material_node(hou, material_slots[slot], profile, reuse)
+        slot_name = material_slots[slot]
+        node = (resolved_materials or {}).get(slot_name)
+        if node is None:
+            node = _ensure_material_node(hou, slot_name, profile, reuse)
         msop.parm(f"group{index}").set(_prim_group(polygons))
         msop.parm(f"shop_materialpath{index}").set(node.path())
     msop.setDisplayFlag(True)
@@ -890,7 +899,9 @@ class HoudiniPlugin(DccPlugin):
         return mesh[1].name() if mesh[1] is not None else mesh[0].name()
 
     def extract_geometry(self, mesh):
-        return _extract_geometry(_require_hou(), mesh[2])
+        sop = mesh[0]
+        cooked = sop.geometry() if sop is not None else None
+        return _extract_geometry(_require_hou(), cooked if cooked is not None else mesh[2])
 
     def world_matrix(self, mesh):
         return _world_matrix(mesh[1])
@@ -946,7 +957,8 @@ class HoudiniPlugin(DccPlugin):
                 for connection in node.inputConnections():
                     if connection.inputName() != input_name:
                         continue
-                    filename = connection.inputNode().parm("filename")
+                    input_node = connection.inputNode()
+                    filename = input_node.parm("file") or input_node.parm("filename")
                     if filename is not None and str(filename.eval()):
                         textures[channel] = str(filename.eval())
 
@@ -985,6 +997,7 @@ class HoudiniPlugin(DccPlugin):
             slots,
             shader_profile(options.get("shader")),
             options.get("reuse_existing", True),
+            resolved_materials=materials,
         )
         return []
 
@@ -1054,17 +1067,24 @@ class HoudiniPlugin(DccPlugin):
     def material_slots(self, mesh):
         return _material_slot_map(_material_paths(_require_hou(), mesh[2], mesh[1]))
 
+    def layout_node(self, node):
+        return _obj_node(_require_hou(), node)
+
     def create_empty(self, name):
         # An OBJ Null is a transform with nothing in it.
         return _require_hou().node("/obj").createNode("null", name)
 
     def set_parent(self, child, parent):
         # Houdini parents OBJ nodes through their input, which is what import_layout writes.
-        child.setInput(0, parent)
-        return child
+        hou = _require_hou()
+        child_obj = _obj_node(hou, child)
+        parent_obj = _obj_node(hou, parent) if parent is not None else None
+        child_obj.setInput(0, parent_obj)
+        return child_obj
 
     def set_local_transform(self, node, matrix, parent=None):
-        node.setParmTransform(_require_hou().Matrix4(matrix))
+        hou = _require_hou()
+        _obj_node(hou, node).setParmTransform(hou.Matrix4(matrix))
 
     def iter_cameras(self, selection=None):
         hou = _require_hou()
@@ -1261,9 +1281,10 @@ class HoudiniPlugin(DccPlugin):
                 )
         return Rig(name or "rig", joints)
 
-    def set_frame(self, frame):
-        """Move Houdini's playbar, which is what makes a procedural rig re-cook."""
-        _require_hou().setFrame(int(round(frame)))
+    def set_frame(self, time):
+        """Move Houdini's playbar to a canonical time in seconds."""
+        hou = _require_hou()
+        hou.setFrame(int(round(float(time) * float(hou.fps()))))
 
     def read_animation(self, selection=None):
         """Read this scene's animation as canonical channels, by stepping the frames.
@@ -1277,6 +1298,8 @@ class HoudiniPlugin(DccPlugin):
         therefore supported and applying is out of scope, which the contract states by raising for
         `animation_targets` rather than by pretending a per-joint handle exists.
         """
+        from kur1ous.dcc._bake import channels_for
+
         hou = _require_hou()
         nodes = list(selection) if selection else self.iter_skeletons()
         first, last = hou.playbar.frameRange()
@@ -1287,20 +1310,8 @@ class HoudiniPlugin(DccPlugin):
             hou.setFrame(frame)
             time = frame / fps
             for joint in self.read_skeleton(nodes).joints:
-                transform = list(joint.transform)
-                translation = (transform[3], transform[7], transform[11])
-                scale = (
-                    _length(transform[0:3]), _length(transform[4:7]), _length(transform[8:11])
-                )
-                quaternion = _quaternion_from_matrix(transform, scale)
-                for channel, value in (
-                    ("translations.x", translation[0]), ("translations.y", translation[1]),
-                    ("translations.z", translation[2]),
-                    ("rotations.qw", quaternion[0]), ("rotations.qx", quaternion[1]),
-                    ("rotations.qy", quaternion[2]), ("rotations.qz", quaternion[3]),
-                    ("scales.x", scale[0]), ("scales.y", scale[1]), ("scales.z", scale[2]),
-                ):
-                    channels.setdefault((joint.name, channel), []).append((time, float(value)))
+                for channel, value in channels_for(joint.name, joint.transform):
+                    channels.setdefault((joint.name, channel), []).append((time, value))
         return fps, channels
 
     def read_weights(self, mesh, skeleton=None):
@@ -1422,37 +1433,14 @@ def _joint_sop_code(entries):
     return "\n".join(lines) + "\n"
 
 
-def _length(values):
-    """The magnitude of a three-vector, for a matrix column's scale."""
-    return sum(float(value) * float(value) for value in values) ** 0.5
-
-
-def _quaternion_from_matrix(flat, scale):
-    """A canonical row-major matrix's rotation as `(w, x, y, z)`.
-
-    The columns are unit-scaled first, so a scaled joint does not turn into a rotation. Houdini
-    carries the matrix rather than a quaternion, and a clip's vocabulary is quaternions.
-    """
-    columns = [
-        [float(flat[column]) / (scale[0] or 1.0) for column in (0, 4, 8)],
-        [float(flat[column]) / (scale[1] or 1.0) for column in (1, 5, 9)],
-        [float(flat[column]) / (scale[2] or 1.0) for column in (2, 6, 10)],
-    ]
-    m00, m01, m02 = columns[0]
-    m10, m11, m12 = columns[1]
-    m20, m21, m22 = columns[2]
-    trace = m00 + m11 + m22
-    if trace > 0.0:
-        root = (trace + 1.0) ** 0.5 * 2.0
-        return (0.25 * root, (m21 - m12) / root, (m02 - m20) / root, (m10 - m01) / root)
-    if m00 > m11 and m00 > m22:
-        root = (1.0 + m00 - m11 - m22) ** 0.5 * 2.0
-        return ((m21 - m12) / root, 0.25 * root, (m01 + m10) / root, (m02 + m20) / root)
-    if m11 > m22:
-        root = (1.0 + m11 - m00 - m22) ** 0.5 * 2.0
-        return ((m02 - m20) / root, (m01 + m10) / root, 0.25 * root, (m12 + m21) / root)
-    root = (1.0 + m22 - m00 - m11) ** 0.5 * 2.0
-    return ((m10 - m01) / root, (m02 + m20) / root, (m12 + m21) / root, 0.25 * root)
+def _obj_node(hou, node):
+    """Resolve a SOP path or node to its `/obj` container node for layout placement."""
+    current = hou.node(node) if isinstance(node, str) else node
+    if current is None:
+        return None
+    while current.parent() is not None and current.parent().path() != "/obj":
+        current = current.parent()
+    return current
 
 
 def _capture_sop_code(influences, payload):

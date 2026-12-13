@@ -472,6 +472,28 @@ def test_named_uv_sets_round_trip_and_validate():
     else:
         raise AssertionError("accepted mismatched uv_set length")
 
+    # Strings over 255 bytes must be refused instead of truncating the binary length byte.
+    try:
+        encode(
+            QUAD_VERTS,
+            QUAD_OFFSETS,
+            QUAD_INDICES,
+            QUAD_UVS,
+            "binary",
+            uv_sets=[("a" * 260, [0.0] * 8)],
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted uv_set name exceeding 255 bytes")
+
+    # Empty-mesh short-name UV set round-trips cleanly.
+    native = _ensure_native()
+    empty_blob, _ = native.encode_geometry(
+        array("f"), IDENTITY, array("i", [0]), array("i"), "binary", uv_sets=[("uv", [])]
+    )
+    assert native.decode_geometry_uv_sets(empty_blob) == [("uv", [])]
+
 
 if __name__ == "__main__":
     test_round_trip_in_both_codecs()

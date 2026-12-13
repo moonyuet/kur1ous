@@ -825,14 +825,13 @@ class MaxPlugin(DccPlugin):
         return [node for node in nodes if rt.isKindOf(node, rt.camera)]
 
     def create_camera(self, camera, name=None):
-        from kur1ous.dcc.camera import fov_from_focal
+        from kur1ous.dcc.camera import camera_fov
 
         rt = _require_pymxs()
         node = rt.Freecamera()
         node.name = name or camera.name or "kur1ous_camera"
-        # Max drives field of view rather than focal length, measured against the render
-        # aperture — probed: a camera has no film-back property at all.
-        node.fov = fov_from_focal(float(camera.focal_length), _render_aperture_mm(rt))
+        # Max drives field of view rather than focal length — honour the camera's own sensor width.
+        node.fov = camera_fov(camera)
         node.nearrange = self.clip_to_scene(camera.near_clip)
         node.farrange = self.clip_to_scene(camera.far_clip)
         if str(camera.kind).lower().startswith("ortho") and rt.isProperty(node, "orthoProjection"):
@@ -1148,12 +1147,11 @@ class MaxPlugin(DccPlugin):
             if parent is not None and not (rt.isKindOf(parent, rt.Bone) or rt.isKindOf(parent, rt.BoneGeometry)):
                 parent = None
             world = _flat_matrix(node.transform)
-            # Max transforms are world matrices, so a joint's local transform is the
-            # parent-relative product - the inversion `capture_layout` already makes.
+            # Max transforms are row-vector world matrices (W = L * P), so L = W * P^-1.
             local = (
                 world
                 if parent is None
-                else _matmul_4x4(_invert_4x4(_flat_matrix(parent.transform)), world)
+                else _matmul_4x4(world, _invert_4x4(_flat_matrix(parent.transform)))
             )
             joints.append(
                 Joint(
@@ -1203,10 +1201,12 @@ class MaxPlugin(DccPlugin):
             # count". The payload is rectangular, so the gaps are a zero-weight entry at index 0.
             used = int(rt.skinOps.getVertexWeightCount(modifier, vertex))
             for bone in range(1, influences + 1):
-                indices.append(bone - 1)
                 if bone <= used:
+                    bone_id = int(rt.skinOps.getVertexWeightBoneID(modifier, vertex, bone))
+                    indices.append(max(bone_id - 1, 0))
                     weights.append(float(rt.skinOps.getVertexWeight(modifier, vertex, bone)))
                 else:
+                    indices.append(0)
                     weights.append(0.0)
         return {"joints": joints, "indices": indices, "weights": weights, "influences": influences}
 

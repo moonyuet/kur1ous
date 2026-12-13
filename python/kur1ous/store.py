@@ -296,7 +296,7 @@ class MaterialStore:
             os.makedirs(self.directory, exist_ok=True)
             # The address is in the file name so a store survives being copied around, while
             # the name stays readable for the humans who ask for "skin".
-            stem = material.name or "material"
+            stem = re.sub(r"[^A-Za-z0-9._-]+", "_", (material.name or "").strip()).strip("._-") or "material"
             dest = os.path.join(self.directory, f"{stem}_{address[:12]}{EXTENSION}")
             if self.compress:
                 with open(dest, "wb") as handle:
@@ -337,6 +337,7 @@ class MaterialStore:
         material as addresses rather than paths. A reference that is already an address, or a
         path that does not exist here, is carried through untouched.
         """
+        tex_store = textures if textures is not None else self.textures
         entries = []
         for slot, material in bindings:
             if not isinstance(material, Material):
@@ -349,11 +350,11 @@ class MaterialStore:
                     textures=dict(material.textures),
                     colorspaces=dict(material.colorspaces),
                 )
-            if textures is not None and material.textures:
+            if tex_store is not None and material.textures:
                 addressed = dict(material.textures)
                 for channel, reference in material.textures.items():
-                    if "<UDIM>" in reference or os.path.exists(reference):
-                        addressed[channel] = textures.add(reference)
+                    if (_UDIM_TOKEN in reference and _udim_tiles(reference)) or os.path.exists(reference):
+                        addressed[channel] = tex_store.add(reference)
                 material = Material(
                     name=material.name,
                     shader=material.shader,
@@ -371,7 +372,11 @@ class MaterialStore:
                 for slot, address in entries
             ],
         )
-        look.save(path)
+        if self.compress:
+            with open(path, "wb") as handle:
+                handle.write(_ensure_native().compress_container(look.encode()))
+        else:
+            look.save(path)
         return look
 
     # ------------------------------------- resolving: every form the seam accepts
@@ -412,7 +417,10 @@ class MaterialStore:
         )
 
     def __getitem__(self, address) -> Material:
-        return self.resolve(address)
+        found = self.resolve(address)
+        if found is None:
+            raise KeyError(address)
+        return found
 
     def get(self, address, default=None):
         found = self.resolve(address)

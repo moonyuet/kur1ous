@@ -161,6 +161,7 @@ dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

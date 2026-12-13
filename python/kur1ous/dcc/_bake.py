@@ -46,9 +46,9 @@ def quaternion_from_matrix(flat, scale):
         [float(flat[column]) / (scale[1] or 1.0) for column in (1, 5, 9)],
         [float(flat[column]) / (scale[2] or 1.0) for column in (2, 6, 10)],
     ]
-    m00, m01, m02 = columns[0]
-    m10, m11, m12 = columns[1]
-    m20, m21, m22 = columns[2]
+    m00, m10, m20 = columns[0]
+    m01, m11, m21 = columns[1]
+    m02, m12, m22 = columns[2]
     trace = m00 + m11 + m22
     if trace > 0.0:
         root = (trace + 1.0) ** 0.5 * 2.0
@@ -71,9 +71,9 @@ def channels_for(target, flat):
     """
     translation = (float(flat[3]), float(flat[7]), float(flat[11]))
     scale = (
-        column_length(flat[0:3]),
-        column_length(flat[4:7]),
-        column_length(flat[8:11]),
+        column_length((flat[0], flat[4], flat[8])),
+        column_length((flat[1], flat[5], flat[9])),
+        column_length((flat[2], flat[6], flat[10])),
     )
     quaternion = quaternion_from_matrix(flat, scale)
     return (

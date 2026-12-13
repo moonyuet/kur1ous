@@ -55,23 +55,27 @@ fn cmd_inspect(args: &[String]) -> ExitCode {
     match kur1ous_index::MappedFile::open(&args[0]) {
         Ok(mapped) => {
             let index = mapped.index();
-            if let Some(header) = index.header() {
-                let magic = String::from_utf8_lossy(&header.magic);
+            let Some(header) = index.header_copy() else {
+                eprintln!("inspect: {}: not a valid kur1ous container", args[0]);
+                return ExitCode::from(1);
+            };
+            let magic = String::from_utf8_lossy(&header.magic);
+            println!(
+                "magic={magic} version={} records={}",
+                header.version, header.record_count
+            );
+            for i in 0..header.record_count as usize {
+                let Some(record) = index.record(i) else {
+                    eprintln!("inspect: {}: missing or invalid record {i}", args[0]);
+                    return ExitCode::from(1);
+                };
                 println!(
-                    "magic={magic} version={} records={}",
-                    header.version, header.record_count
+                    "[{i}] kind={:?} offset={} size={} hash={}",
+                    record.kind(),
+                    record.offset,
+                    record.size,
+                    kur1ous_hash::hex(&record.hash)
                 );
-            }
-            if let Some(records) = index.records() {
-                for (i, record) in records.iter().enumerate() {
-                    println!(
-                        "[{i}] kind={:?} offset={} size={} hash={}",
-                        record.kind(),
-                        record.offset,
-                        record.size,
-                        kur1ous_hash::hex(&record.hash)
-                    );
-                }
             }
             ExitCode::SUCCESS
         }
@@ -127,10 +131,14 @@ fn verify_bytes(bytes: &[u8]) -> Result<usize, String> {
         if i == 0 {
             first_kind = Some(record.kind());
         }
-        let payload = index
-            .payload(&record)
-            .ok_or_else(|| format!("record {i} payload out of range"))?;
-        let found = kur1ous_hash::sha256(payload);
+        let payload = index.payload_uncompressed(&record).ok_or_else(|| {
+            format!(
+                "record {i} ({:?}) payload out of range, corrupted, or uses unsupported flags ({:#x})",
+                record.kind(),
+                record.flags
+            )
+        })?;
+        let found = kur1ous_hash::sha256(&payload);
         if found != record.hash {
             return Err(format!(
                 "record {i} ({:?}) hash mismatch: expected {}, found {}",
@@ -218,46 +226,34 @@ struct SlotMatchOutcome {
     used_indices: Vec<usize>,
 }
 
-fn fold_slot(slot: &str, case_sensitive: bool) -> String {
-    if case_sensitive {
-        slot.to_string()
-    } else {
-        slot.to_lowercase()
-    }
+fn fold_slot(slot: &str) -> String {
+    slot.trim().to_lowercase()
 }
 
-fn find_duplicate_bindings(
-    bindings: &[MaterialBinding],
-    case_sensitive: bool,
-) -> BTreeMap<String, usize> {
-    let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
+fn find_duplicate_bindings(bindings: &[MaterialBinding]) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for binding in bindings {
-        let key = fold_slot(&binding.slot, case_sensitive);
-        counts
-            .entry(key)
-            .and_modify(|(_, count)| *count += 1)
-            .or_insert_with(|| (binding.slot.clone(), 1));
+        *counts.entry(binding.slot.clone()).or_insert(0) += 1;
     }
-    counts
-        .into_values()
-        .filter(|(_, count)| *count > 1)
-        .collect()
+    counts.into_iter().filter(|(_, count)| *count > 1).collect()
 }
 
 fn match_look_to_model(look: &Look, model: &Model, case_sensitive: bool) -> SlotMatchOutcome {
     let mut exact: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut folded: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, binding) in look.bindings.iter().enumerate() {
-        exact.entry(binding.slot.as_str()).or_default().push(idx);
-        if !case_sensitive {
+        let entries = exact.entry(binding.slot.as_str()).or_default();
+        let is_first = entries.is_empty();
+        entries.push(idx);
+        if !case_sensitive && is_first {
             folded
-                .entry(binding.slot.to_lowercase())
+                .entry(fold_slot(&binding.slot))
                 .or_default()
                 .push(idx);
         }
     }
 
-    let duplicate_bindings = find_duplicate_bindings(&look.bindings, case_sensitive);
+    let duplicate_bindings = find_duplicate_bindings(&look.bindings);
     let mut assigned = BTreeMap::new();
     let mut missing = Vec::new();
     let mut conflicts = BTreeMap::new();
@@ -274,7 +270,7 @@ fn match_look_to_model(look: &Look, model: &Model, case_sensitive: bool) -> Slot
             continue;
         }
         if !case_sensitive {
-            if let Some(indices) = folded.get(&slot.to_lowercase()) {
+            if let Some(indices) = folded.get(&fold_slot(slot)) {
                 if indices.len() == 1 {
                     let idx = indices[0];
                     assigned.insert(

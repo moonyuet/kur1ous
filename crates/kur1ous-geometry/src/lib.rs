@@ -137,6 +137,15 @@ impl Geometry {
     /// `serde_json` writes NaN/Infinity as `null`, producing a blob that cannot
     /// be decoded at all.
     pub fn validate(&self) -> Result<(), EncodeError> {
+        let check_len = |what: &'static str, s: &str| -> Result<(), EncodeError> {
+            let len = s.len();
+            if len > u8::MAX as usize {
+                return Err(EncodeError::StringTooLong { what, len });
+            }
+            Ok(())
+        };
+        check_len("up_axis", &self.up_axis)?;
+        check_len("units", &self.units)?;
         for (index, vertex) in self.verts.iter().enumerate() {
             if !(vertex[0].is_finite() && vertex[1].is_finite() && vertex[2].is_finite()) {
                 return Err(EncodeError::NonFinite {
@@ -198,6 +207,14 @@ impl Geometry {
                     });
                 }
             }
+            for joint in &weights.joints {
+                if joint.len() > u8::MAX as usize {
+                    return Err(EncodeError::StringTooLong {
+                        what: "joint name",
+                        len: joint.len(),
+                    });
+                }
+            }
             for (index, weight) in weights.weights.iter().enumerate() {
                 if !weight.is_finite() {
                     return Err(EncodeError::NonFinite {
@@ -210,6 +227,12 @@ impl Geometry {
         if let Some(attributes) = &self.attributes {
             let mut seen: Vec<&str> = Vec::new();
             for attribute in attributes {
+                if attribute.name.len() > u8::MAX as usize {
+                    return Err(EncodeError::StringTooLong {
+                        what: "attribute name",
+                        len: attribute.name.len(),
+                    });
+                }
                 if attribute.name.trim().is_empty() || seen.contains(&attribute.name.as_str()) {
                     return Err(EncodeError::AttributeName {
                         name: attribute.name.clone(),
@@ -258,6 +281,12 @@ impl Geometry {
         if let Some(uv_sets) = &self.uv_sets {
             let mut seen: Vec<&str> = Vec::new();
             for set in uv_sets {
+                if set.name.len() > u8::MAX as usize {
+                    return Err(EncodeError::StringTooLong {
+                        what: "uv set name",
+                        len: set.name.len(),
+                    });
+                }
                 if set.name.trim().is_empty() || seen.contains(&set.name.as_str()) {
                     return Err(EncodeError::UvSetName {
                         name: set.name.clone(),
@@ -588,7 +617,7 @@ impl Geometry {
         };
         let uv_sets = if flags & 0b10_0000 != 0 {
             let count = read_u32(bytes, &mut p)? as usize;
-            check_remaining(bytes, p, count, 4)?;
+            check_remaining(bytes, p, count, 1)?;
             let mut sets = Vec::with_capacity(count);
             for _ in 0..count {
                 let name = read_str(bytes, &mut p)?;
@@ -621,6 +650,8 @@ impl Geometry {
 #[derive(Debug)]
 pub enum EncodeError {
     UnknownEncoding(String),
+    /// A string exceeds the 255-byte binary length prefix.
+    StringTooLong { what: &'static str, len: usize },
     /// A coordinate JSON cannot represent (NaN or Infinity).
     NonFinite { what: &'static str, index: usize },
     /// `corner_uvs` must hold exactly one U/V pair per polygon index.
@@ -673,6 +704,10 @@ impl std::fmt::Display for EncodeError {
                 "attribute {name:?} covers {found} values, expected {expected}"
             ),
             Self::UnknownEncoding(e) => write!(f, "unknown geometry encoding: {e}"),
+            Self::StringTooLong { what, len } => write!(
+                f,
+                "{what} is {len} bytes, exceeding the 255-byte binary limit"
+            ),
             Self::NonFinite { what, index } => write!(
                 f,
                 "{what} {index} is not finite (NaN or Infinity); geometry must be finite to encode"
@@ -1319,5 +1354,30 @@ mod attribute_tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn strings_over_255_bytes_are_refused_and_empty_mesh_uv_sets_round_trip() {
+        let mut long_uv = geometry(None);
+        long_uv.uv_sets = Some(vec![UvSet {
+            name: "a".repeat(260),
+            uvs: vec![[0.0, 0.0]; 3],
+        }]);
+        assert!(matches!(
+            long_uv.encode_binary().unwrap_err(),
+            EncodeError::StringTooLong { what: "uv set name", len: 260 }
+        ));
+        assert!(matches!(
+            long_uv.encode_ascii().unwrap_err(),
+            EncodeError::StringTooLong { what: "uv set name", len: 260 }
+        ));
+
+        let mut empty_uv = Geometry::new(Vec::new(), Vec::new());
+        empty_uv.uv_sets = Some(vec![UvSet {
+            name: "uv".to_string(),
+            uvs: Vec::new(),
+        }]);
+        let encoded = empty_uv.encode_binary().expect("empty mesh uv set encodes");
+        assert_eq!(Geometry::decode(&encoded).expect("decodes"), empty_uv);
     }
 }
