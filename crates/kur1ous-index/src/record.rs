@@ -8,6 +8,9 @@ pub const MAGIC: [u8; 4] = *b"KRS1";
 /// Size of a serialized record in bytes.
 pub const RECORD_SIZE: usize = 64;
 
+/// Flag bit indicating a zlib-compressed record payload (`KRSRecord::flags`).
+pub const FLAG_COMPRESSED_ZLIB: u8 = 0x01;
+
 /// Logical kind of the payload a record points at.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,7 +123,7 @@ impl RecordKind {
 /// Layout (all little-endian):
 /// - `magic`    [0..4]   `KRS1`
 /// - `kind`     [4]      payload kind code
-/// - `flags`    [5]      reserved, zero in v0.1
+/// - `flags`    [5]      compression/encoding flags (`0` = uncompressed, `0x01` = zlib)
 /// - `version`  [6..8]   member version
 /// - `offset`   [8..16]  payload start within the container
 /// - `size`     [16..24] payload byte length
@@ -157,6 +160,11 @@ impl KRSRecord {
     /// The record's kind as an enum.
     pub fn kind(&self) -> RecordKind {
         RecordKind::from_byte(self.kind)
+    }
+
+    /// True if the record payload is zlib-compressed (`FLAG_COMPRESSED_ZLIB`).
+    pub fn is_compressed(&self) -> bool {
+        self.flags & FLAG_COMPRESSED_ZLIB != 0
     }
 
     /// True if the record carries the expected magic.

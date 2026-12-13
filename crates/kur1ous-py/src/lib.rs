@@ -581,6 +581,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unpack_cache, m)?)?;
     m.add_function(wrap_pyfunction!(container_hash, m)?)?;
     m.add_function(wrap_pyfunction!(container_payload, m)?)?;
+    m.add_function(wrap_pyfunction!(compress_container, m)?)?;
+    m.add_function(wrap_pyfunction!(decompress_container, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
@@ -684,9 +686,26 @@ fn container_payload(data: &[u8]) -> PyResult<Vec<u8>> {
         .and_then(|records| records.first())
         .ok_or_else(|| PyValueError::new_err("not a member container"))?;
     Ok(index
-        .payload(record)
+        .payload_uncompressed(record)
         .ok_or_else(|| PyValueError::new_err("the record has no payload"))?
-        .to_vec())
+        .into_owned())
+}
+
+/// Compress every record payload in `data` with zlib when smaller, preserving uncompressed content
+/// addresses in `record.hash`.
+#[pyfunction]
+fn compress_container(py: Python<'_>, data: &[u8]) -> PyResult<Py<PyBytes>> {
+    let out = kur1ous_index::compress_container(data)
+        .ok_or_else(|| PyValueError::new_err("invalid or corrupted container"))?;
+    Ok(PyBytes::new_bound(py, &out).unbind())
+}
+
+/// Decompress any zlib-compressed record payloads in `data` back to uncompressed records (`flags = 0`).
+#[pyfunction]
+fn decompress_container(py: Python<'_>, data: &[u8]) -> PyResult<Py<PyBytes>> {
+    let out = kur1ous_index::decompress_container(data)
+        .ok_or_else(|| PyValueError::new_err("invalid or corrupted container"))?;
+    Ok(PyBytes::new_bound(py, &out).unbind())
 }
 
 /// The named per-vertex attributes a geometry blob carries: `[(name, width, data)]`.
