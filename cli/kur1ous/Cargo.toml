@@ -14,7 +14,8 @@ kur1ous-cache = { workspace = true }
 kur1ous-combo = { workspace = true }
 kur1ous-diff = { workspace = true }
 kur1ous-hash = { workspace = true }
-kur1ous-index = { workspace = true }
+# The CLI maps files, so it opts back into the index's mmap feature.
+kur1ous-index = { workspace = true, features = ["mmap"] }
 kur1ous-layout = { workspace = true }
 kur1ous-library = { workspace = true }
 kur1ous-look = { workspace = true }

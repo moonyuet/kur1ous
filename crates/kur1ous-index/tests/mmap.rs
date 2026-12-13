@@ -1,3 +1,5 @@
+#![cfg(feature = "mmap")]
+
 use kur1ous_index::{build_container, MappedFile, RecordKind};
 
 #[test]

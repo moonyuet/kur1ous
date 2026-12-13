@@ -6,6 +6,7 @@
 
 pub mod header;
 pub mod member;
+#[cfg(feature = "mmap")]
 pub mod mmap;
 pub mod record;
 
@@ -13,6 +14,7 @@ pub use header::{Header, CONTAINER_MAGIC, HEADER_SIZE};
 pub use member::{
     decode_member, encode_member, encode_member_compressed, member_address, Member, MemberError,
 };
+#[cfg(feature = "mmap")]
 pub use mmap::MappedFile;
 pub use record::{FLAG_COMPRESSED_ZLIB, KRSRecord, RecordKind, MAGIC, RECORD_SIZE};
 
@@ -100,6 +102,7 @@ impl<'a> Index<'a> {
     }
 }
 
+#[cfg(feature = "mmap")]
 impl MappedFile {
     /// View this mapped file as a zero-copy [`Index`].
     pub fn index(&self) -> Index<'_> {
