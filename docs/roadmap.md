@@ -9,7 +9,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Layer | Extension | Kind | State |
 |---|---|---|---|
 | Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, skin weights, per-vertex attributes, corner normals (bit 4), named UV sets (bit 5), verified in 4 DCCs |
-| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four |
+| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four; MaterialX/OpenPBR interchange proposed |
 | Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **done** — v1 schema, fixture, Python API, and create/read in 4 DCCs |
@@ -36,6 +36,12 @@ had to repair twice is what a second list would invite.
 - [ ] **KTX2 texture payloads** for `.krsmt`: `TextureStore` already resolves image files on disk by
   SHA-256, while KTX2 payloads can still travel as content-addressed binary members.
   *Done when* a KTX2 member exists and embeds in bundles alongside `.krsmt`.
+- [ ] **MaterialX / OpenPBR interchange** — add a `kur1ous.materialx` adapter for `.mtlx`
+  documents, mapping `open_pbr_surface` and `standard_surface` inputs onto canonical `.krsmt`
+  channels and content-addressed textures without making the `.krs*` wire format depend on
+  MaterialX. *Done when* an OpenPBR MaterialX graph with color, roughness, metallic, specular,
+  normal, emission and opacity round-trips through `.krsmt` and renders all channels in Enigma,
+  with unsupported nodes or unresolved textures reported explicitly.
 
 
 **Services and tooling**
@@ -228,6 +234,26 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
   for an unmentioned slot alone, which the unbound-slot checks assert. Overwriting is an explicit
   choice: `reuse_existing=False` builds `skin_2` beside the artist's material (implemented in
   Houdini and Maya).
+
+### MaterialX interchange — proposed (2026-12-15)
+
+MaterialX is an interchange graph, not a new `.krs*` member. Keep `.krsmt` canonical and add an
+optional adapter that reads/writes MaterialX without making the wire format depend on MaterialX.
+
+- **Inputs.** An `.mtlx` document or in-memory graph. Resolve `<image>` references through
+  `AssetSource`/`TextureStore`; store textures by content address and keep unresolved references
+  explicit.
+- **Profiles.** Map `open_pbr_surface` and `standard_surface` inputs onto canonical channels:
+  color, roughness, metallic, specular, normal, emission, opacity, plus the existing scalar values.
+  Preserve unsupported nodes and graph hints as notes rather than silently dropping them.
+- **Output.** Deterministic `.krsmt` payload(s) and `.krsz` bindings, addressable and usable by
+  the existing look/store pipeline. DCC import can rebuild a MaterialX node from a `.krsmt`.
+- **Hosts.** Start with `kur1ous.materialx` and the Blender / Maya / Houdini DCC adapters; Houdini's
+  existing MaterialX profile is the first host-side consumer, not a reason to special-case the
+  interchange format.
+- **Acceptance.** An OpenPBR MaterialX graph for the soldier/Vanguard material (color, normal and
+  specular textures) round-trips into `.krsmt` and renders every channel in Enigma; an unsupported
+  node or missing texture is reported, not guessed.
 
 ### Skinning — done in all four hosts, with an acceptance test
 
