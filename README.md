@@ -44,6 +44,9 @@ between hosts.
 | Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
 | Animation | `.krsa` | capture in **4**, apply in **3** |
 | FX cache | `.krsf` | capture in **3** (Maya, Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
+| Point clouds | `.krspt` | format + API |
+| Volume references | `.krsvol` | format + API — resolve by content, moves detected |
+| KTX2 textures | `.krstx` | format + API — embeds in `.krsc` bundles beside `.krsmt` |
 | Blend shapes | `.krsb` | format + API |
 | Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |
 | Light rig | `.krsx` | **4 DCCs** — v1 schema, fixture, create/read |

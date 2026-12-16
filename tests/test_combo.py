@@ -87,7 +87,7 @@ def test_the_shipped_manifest_matches_the_members_beside_it():
 def test_a_bundle_round_trips_through_its_parts():
     model, look, light = hero_model(), hero_look(), studio_soft()
     data = Combo.bundle("hero_combo", model, look, light)
-    combo, back_model, back_look, back_light, embedded_geometry, materials = Combo.unpack(data)
+    combo, back_model, back_look, back_light, embedded_geometry, materials, _textures = Combo.unpack(data)
     assert back_model == model
     assert back_look == look
     assert back_light == light
@@ -102,7 +102,7 @@ def test_geometry_and_materials_embed_in_binding_order():
     data = Combo.bundle(
         "embedded", model, look, light, geometry=geometry(), materials=[skin()]
     )
-    combo, back_model, back_look, back_light, embedded_geometry, materials = Combo.unpack(data)
+    combo, back_model, back_look, back_light, embedded_geometry, materials, _textures = Combo.unpack(data)
     assert combo.names() == ["model", "geometry", "look", "light", "material"]
     assert back_model == model
     assert back_look == look
@@ -137,7 +137,7 @@ def test_a_bundle_holds_the_manifest_first_then_each_part():
 def test_the_shipped_bundle_unpacks():
     with open(os.path.join(FIXTURES, "hero_bundle.krsc"), "rb") as handle:
         data = handle.read()
-    combo, model, look, light, embedded_geometry, materials = Combo.unpack(data)
+    combo, model, look, light, embedded_geometry, materials, _textures = Combo.unpack(data)
     assert model == hero_model()
     assert look == hero_look()
     assert light == studio_soft()
@@ -150,7 +150,7 @@ def test_the_shipped_bundle_unpacks():
 
 def test_optional_parts_can_be_omitted():
     data = Combo.bundle("model_only", hero_model())
-    combo, model, look, light, embedded_geometry, materials = Combo.unpack(data)
+    combo, model, look, light, embedded_geometry, materials, _textures = Combo.unpack(data)
     assert model == hero_model()
     assert look is None and light is None
     assert embedded_geometry is None and materials == []

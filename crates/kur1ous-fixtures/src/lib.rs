@@ -238,6 +238,7 @@ pub fn hero_bundle() -> std::io::Result<Vec<u8>> {
         look: Some(&look),
         light: Some(&light),
         materials: &[],
+          textures: &[],
     };
     hero_combo().bundle(&parts).map_err(io_err)
 }
@@ -312,6 +313,39 @@ pub fn hero_library() -> Library {
 /// hand-written list of `(name, encoded)` pairs: a new fixture made it red until the pair was
 /// added by hand, which took three attempts for the rig. Adding a member is now one entry here
 /// and nothing else.
+/// The canonical `.krspt` point cloud fixture: three points, no polygons.
+pub fn hero_pointcloud() -> kur1ous_pointcloud::PointCloud {
+    kur1ous_pointcloud::PointCloud::new(
+        "hero_points",
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    )
+}
+
+/// The canonical `.krsvol` volume fixture: two references to files that live beside the scene.
+pub fn hero_volumes() -> kur1ous_volume::VolumeSet {
+    kur1ous_volume::VolumeSet::new(
+        "hero_volumes",
+        vec![
+            kur1ous_volume::VolumeReference::new("smoke", "volumes/smoke.vdb", [0x11; 32], 4096),
+            kur1ous_volume::VolumeReference::new("dust", "volumes/dust.vdb", [0x22; 32], 1024),
+        ],
+    )
+}
+
+/// A minimal KTX2 file for the texture fixture: the identifier plus the 80-byte header.
+pub fn hero_ktx2() -> Vec<u8> {
+    let mut bytes = vec![0u8; kur1ous_texture::KTX2_HEADER_SIZE];
+    bytes[..12].copy_from_slice(&kur1ous_texture::KTX2_MAGIC);
+    bytes[20..24].copy_from_slice(&64u32.to_le_bytes());
+    bytes[24..28].copy_from_slice(&64u32.to_le_bytes());
+    bytes
+}
+
+/// The canonical `.krstx` texture payload fixture.
+pub fn hero_texture() -> std::io::Result<Vec<u8>> {
+    kur1ous_texture::encode(&hero_ktx2()).map_err(io_err)
+}
+
 pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
     vec![
         ("hero.krsm", hero_model().encode().map_err(io_err)),
@@ -325,6 +359,9 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
         ("hero_bundle.krsc", hero_bundle()),
         ("hero_library.krsl", hero_library().encode().map_err(io_err)),
         ("hero_cache.krsf", hero_cache().encode().map_err(io_err)),
+          ("hero_points.krspt", hero_pointcloud().encode().map_err(io_err)),
+          ("hero_volumes.krsvol", hero_volumes().encode().map_err(io_err)),
+          ("hero_texture.krstx", hero_texture()),
     ]
 }
 

@@ -20,6 +20,9 @@ python tests/test_plugin_conformance.py  # every registered plugin implements th
 python tests/test_cache.py               # .krsf frames, the range and the dedupe maths
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
+python tests/test_pointcloud.py       # .krspt points, validation and the 0x0C kind
+python tests/test_volume.py           # .krsvol references and move detection
+python tests/test_texture.py          # .krstx KTX2 payloads and bundle embedding
 python tests/test_layout_apply.py         # layout -> placements: ordering and transforms
 python tests/test_library.py              # .krsl presets: names, kinds and addresses
 python tests/test_material_store.py       # .krsmt payloads and the store resolver

@@ -583,6 +583,19 @@ mod bundle_tests {
     }
 
     #[test]
+    fn a_point_cloud_cannot_be_a_cache_frame() {
+        let payload = br#"{"name":"points","points":[[0.0,0.0,0.0]]}"#;
+        let address = kur1ous_hash::sha256(payload);
+        let cache = Cache::new("clouds", vec![Frame::new(0.0, address, payload.len() as u64)]);
+        let manifest = serde_json::to_vec(&cache).expect("manifest");
+        let bundled = build_container_multi(&[
+            RecordSpec::new(RecordKind::Cache, VERSION, &manifest),
+            RecordSpec::new(RecordKind::PointCloud, VERSION, payload),
+        ]);
+        assert!(matches!(Cache::unpack(&bundled).unwrap_err(), BundleError::RecordOrder));
+    }
+
+    #[test]
     fn unpack_refuses_a_payload_no_frame_names_and_a_wrong_first_record() {
         let (cache, still, moved) = sample();
         let (still_address, moved_address) = (kur1ous_hash::sha256(&still), kur1ous_hash::sha256(&moved));

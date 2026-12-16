@@ -25,6 +25,8 @@ use kur1ous_layout::Layout;
 use kur1ous_light::LightRig;
 use kur1ous_look::Look;
 use kur1ous_model::Model;
+use kur1ous_pointcloud::PointCloud;
+use kur1ous_volume::VolumeSet;
 
 /// Hash arbitrary bytes and return the lowercase hex SHA-256.
 #[pyfunction]
@@ -529,7 +531,7 @@ fn member_payload<T: serde::de::DeserializeOwned + serde::Serialize>(json: &str)
 /// Geometry is raw `.krsgeo` payload bytes; materials are their members' JSON forms, in the look's
 /// binding order.
 #[pyfunction]
-#[pyo3(signature = (name, model_json, look_json=None, light_json=None, geometry=None, materials=None))]
+#[pyo3(signature = (name, model_json, look_json=None, light_json=None, geometry=None, materials=None, textures=None))]
 fn bundle_combo(
     py: Python<'_>,
     name: &str,
@@ -538,6 +540,7 @@ fn bundle_combo(
     light_json: Option<&str>,
     geometry: Option<&[u8]>,
     materials: Option<Vec<String>>,
+    textures: Option<Vec<Vec<u8>>>,
 ) -> PyResult<Py<PyBytes>> {
     let model = member_payload::<Model>(model_json)?;
     let look = match look_json {
@@ -559,6 +562,10 @@ fn bundle_combo(
     for text in materials.unwrap_or_default() {
         material_payloads.push(member_payload::<Material>(&text)?);
     }
+    let texture_payloads: Vec<Vec<u8>> = textures.unwrap_or_default();
+    for bytes in &texture_payloads {
+        kur1ous_texture::validate(bytes).map_err(value_err)?;
+    }
 
     let mut combo = Combo::new(name, kur1ous_hash::sha256(&model));
     if let Some(bytes) = &geometry {
@@ -578,17 +585,30 @@ fn bundle_combo(
                 .collect(),
         );
     }
+    if !texture_payloads.is_empty() {
+        combo = combo.with_textures(
+            texture_payloads
+                .iter()
+                .map(|bytes| kur1ous_hash::sha256(bytes))
+                .collect(),
+        );
+    }
 
     let material_refs: Vec<&[u8]> = material_payloads
         .iter()
         .map(|bytes| bytes.as_slice())
         .collect();
+      let texture_refs: Vec<&[u8]> = texture_payloads
+          .iter()
+          .map(|bytes| bytes.as_slice())
+          .collect();
     let parts = kur1ous_combo::BundleParts {
         model: &model,
         geometry: geometry.as_deref(),
         look: look.as_deref(),
         light: light.as_deref(),
         materials: &material_refs,
+        textures: &texture_refs,
     };
     let bytes = combo.bundle(&parts).map_err(value_err)?;
     Ok(PyBytes::new_bound(py, &bytes).unbind())
@@ -607,6 +627,7 @@ fn unpack_combo(
     Option<String>,
     Option<Py<PyBytes>>,
     Vec<String>,
+      Vec<Py<PyBytes>>,
 )> {
     let unpacked = kur1ous_combo::unpack(data).map_err(value_err)?;
     let manifest = serde_json::to_string(&unpacked.combo).map_err(value_err)?;
@@ -634,7 +655,11 @@ fn unpack_combo(
         let value: Material = serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
         materials.push(serde_json::to_string(&value).map_err(value_err)?);
     }
-    Ok((manifest, model_json, look, light, geometry, materials))
+    let mut textures = Vec::with_capacity(unpacked.textures.len());
+      for bytes in unpacked.textures {
+          textures.push(PyBytes::new_bound(py, bytes.as_ref()).unbind());
+      }
+      Ok((manifest, model_json, look, light, geometry, materials, textures))
 }
 
 #[pymodule]
@@ -656,6 +681,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         Combo, encode_combo, decode_combo, ".krsc";
         Library, encode_library, decode_library, ".krsl";
         Cache, encode_cache, decode_cache, ".krsf";
+          PointCloud, encode_pointcloud, decode_pointcloud, ".krspt";
+          VolumeSet, encode_volume, decode_volume, ".krsvol";
     );
     m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;
@@ -669,6 +696,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decompress_container, m)?)?;
     m.add_function(wrap_pyfunction!(encode_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_texture, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_texture, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_uv, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_full, m)?)?;
     m.add_function(wrap_pyfunction!(decode_geometry_buffers, m)?)?;
@@ -868,4 +897,18 @@ fn decode_geometry_uv_sets(data: &[u8]) -> PyResult<Vec<(String, Vec<f32>)>> {
         .into_iter()
         .map(|set| (set.name, set.uvs.into_iter().flatten().collect()))
         .collect())
+}
+
+
+/// Wrap KTX2 bytes in a `.krstx` container. Returns the container bytes.
+#[pyfunction]
+fn encode_texture(py: Python<'_>, data: &[u8]) -> PyResult<Py<PyBytes>> {
+    let bytes = kur1ous_texture::encode(data).map_err(value_err)?;
+    Ok(PyBytes::new_bound(py, &bytes).unbind())
+}
+
+/// Read the KTX2 bytes back out of a `.krstx` container.
+#[pyfunction]
+fn decode_texture(data: &[u8]) -> PyResult<Vec<u8>> {
+    kur1ous_texture::decode(data).map_err(value_err)
 }

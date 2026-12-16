@@ -21,6 +21,9 @@ kur1ous-geometry = { workspace = true }
 kur1ous-hash = { workspace = true }
 serde_json = { workspace = true }
 kur1ous-layout = { workspace = true }
+  kur1ous-pointcloud = { workspace = true }
+  kur1ous-volume = { workspace = true }
+  kur1ous-texture = { workspace = true }
 
 [[bin]]
 name = "gen-fixtures"

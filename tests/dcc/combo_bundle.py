@@ -137,7 +137,7 @@ def main():
             str([record[0] for record in records]),
         )
 
-        _unpacked, model, look, light, embedded_geometry, materials = Combo.unpack(data)
+        _unpacked, model, look, light, embedded_geometry, materials, _textures = Combo.unpack(data)
         check("the look is the one that went in", look == Look.load(_LOOK))
         check("the light is the one that went in", light == LightRig.load(_LIGHT))
 
@@ -184,7 +184,7 @@ def main():
         )
         with open(composed_path, "rb") as handle:
             composed_data = handle.read()
-        _, composed_model, composed_look, _, composed_geometry, _ = Combo.unpack(composed_data)
+        _, composed_model, composed_look, _, composed_geometry, _, _ = Combo.unpack(composed_data)
         check("the composed model is the captured one", composed_model == model)
         check("the composed look is the one that went in", composed_look == Look.load(_LOOK))
         check(

@@ -70,6 +70,10 @@ pub struct Combo {
     /// Content addresses of the embedded `.krsmt` payloads, in the look's binding order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<[u8; 32]>,
+    /// Content addresses of the embedded KTX2 texture payloads — each the SHA-256 of the file's
+    /// bytes, which is the same address a material's `textures` map names. After the materials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<[u8; 32]>,
 }
 
 impl Combo {
@@ -82,6 +86,7 @@ impl Combo {
             look: None,
             light: None,
             materials: Vec::new(),
+            textures: Vec::new(),
         }
     }
 
@@ -103,6 +108,12 @@ impl Combo {
     /// Embed the look's materials, in its binding order.
     pub fn with_materials(mut self, materials: Vec<[u8; 32]>) -> Self {
         self.materials = materials;
+        self
+    }
+
+    /// Embed KTX2 texture payloads, in the order they are stored after the materials.
+    pub fn with_textures(mut self, textures: Vec<[u8; 32]>) -> Self {
+        self.textures = textures;
         self
     }
 
@@ -149,6 +160,14 @@ impl Combo {
                 required: false,
             });
         }
+        for address in &self.textures {
+            parts.push(Part {
+                name: "texture",
+                kind: RecordKind::Texture,
+                address: *address,
+                required: false,
+            });
+        }
         parts
     }
 
@@ -168,6 +187,7 @@ impl Combo {
             && self.look.map_or(true, real)
             && self.light.map_or(true, real)
             && self.materials.iter().all(|address| real(*address))
+            && self.textures.iter().all(|address| real(*address))
     }
 
     /// Build this combo's manifest-only container: the first record and nothing else.
@@ -207,6 +227,15 @@ impl Combo {
         for (address, bytes) in self.materials.iter().zip(parts.materials) {
             payloads.push(("material", *address, bytes));
         }
+        if self.textures.len() != parts.textures.len() {
+            return Err(match parts.textures.len() < self.textures.len() {
+                true => BundleError::MissingPayload { part: "texture" },
+                false => BundleError::UnreferencedPayload { part: "texture" },
+            });
+        }
+        for (address, bytes) in self.textures.iter().zip(parts.textures) {
+            payloads.push(("texture", *address, bytes));
+        }
 
         for (part, address, bytes) in &payloads {
             let found = kur1ous_hash::sha256(bytes);
@@ -245,6 +274,14 @@ impl Combo {
         {
             return Err(BundleError::ZeroReference { part: "material" });
         }
+
+if self
+    .textures
+    .iter()
+    .any(|address| address.iter().all(|byte| *byte == 0))
+{
+    return Err(BundleError::ZeroReference { part: "texture" });
+}
         Ok(())
     }
 }
@@ -266,6 +303,8 @@ pub struct BundleParts<'a> {
     pub light: Option<&'a [u8]>,
     /// The `.krsmt` payloads, in the same order as the manifest's material addresses.
     pub materials: &'a [&'a [u8]],
+    /// The KTX2 texture payloads, in the same order as the manifest's texture addresses.
+    pub textures: &'a [&'a [u8]],
 }
 
 /// Pair an optional manifest reference with the payload supplied for it.
@@ -297,6 +336,8 @@ pub struct Unpacked<'a> {
     pub light: Option<Cow<'a, [u8]>>,
     /// The `.krsmt` payload bytes, in the look's binding order.
     pub materials: Vec<Cow<'a, [u8]>>,
+    /// The KTX2 texture payload bytes, in the manifest's texture order.
+    pub textures: Vec<Cow<'a, [u8]>>,
 }
 
 /// Read a bundle back, checking every record against the manifest.
@@ -356,6 +397,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let mut look = None;
     let mut light = None;
     let mut materials = Vec::new();
+    let mut textures = Vec::new();
     for (part, record) in references.iter().zip(&records) {
         let payload = index
             .payload_uncompressed(record)
@@ -381,6 +423,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
             "look" => look = Some(payload),
             "light" => light = Some(payload),
             "material" => materials.push(payload),
+            "texture" => textures.push(payload),
             other => unreachable!("unknown part {other}"),
         }
     }
@@ -391,6 +434,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
         look,
         light,
         materials,
+        textures,
     })
 }
 
@@ -509,6 +553,7 @@ mod tests {
                 look: Some(&look),
                 light: Some(&light),
                 materials: &materials,
+                  textures: &[],
             })
             .expect("bundles")
     }
@@ -674,6 +719,7 @@ mod tests {
                 look: Some(&bytes("look")),
                 light: Some(&bytes("light")),
                 materials: &too_many,
+                  textures: &[],
             })
             .expect_err("three materials where the manifest names two");
         assert!(error.to_string().contains("does not name one"), "{error}");
@@ -768,6 +814,46 @@ mod tests {
         assert!(matches!(
             unpack(&tampered),
             Err(BundleError::Member(MemberError::HashMismatch { kind: RecordKind::Combo, .. }))
+        ));
+    }
+
+
+    #[test]
+    fn textures_embed_after_the_materials() {
+        let model = bytes("model");
+        let material = bytes("material");
+        let texture = b"KTX2 payload";
+        let material_address = kur1ous_hash::sha256(&material);
+        let texture_address = kur1ous_hash::sha256(texture);
+        let combo = Combo::new("textured", kur1ous_hash::sha256(&model))
+            .with_materials(vec![material_address])
+            .with_textures(vec![texture_address]);
+        assert_eq!(combo.names(), vec!["model", "material", "texture"]);
+        let materials: [&[u8]; 1] = [&material];
+        let textures: [&[u8]; 1] = [texture];
+        let bundled = combo
+            .bundle(&BundleParts {
+                model: &model,
+                materials: &materials,
+                textures: &textures,
+                ..Default::default()
+            })
+            .expect("bundles");
+        assert_eq!(
+            kur1ous_index::record_kinds(&bundled).expect("kinds"),
+            vec![RecordKind::Combo, RecordKind::Model, RecordKind::Material, RecordKind::Texture]
+        );
+        let unpacked = unpack(&bundled).expect("unpacks");
+        assert_eq!(unpacked.textures.len(), 1);
+        assert_eq!(unpacked.textures[0].as_ref(), texture);
+        assert!(matches!(
+            combo.bundle(&BundleParts {
+                model: &model,
+                materials: &materials,
+                ..Default::default()
+            })
+            .unwrap_err(),
+            BundleError::MissingPayload { part: "texture" }
         ));
     }
 }

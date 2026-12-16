@@ -222,7 +222,10 @@ dependencies = [
  "kur1ous-look",
  "kur1ous-material",
  "kur1ous-model",
+ "kur1ous-pointcloud",
  "kur1ous-rig",
+ "kur1ous-texture",
+ "kur1ous-volume",
  "serde_json",
 ]
 
@@ -308,6 +311,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kur1ous-pointcloud"
+version = "0.1.1"
+dependencies = [
+ "kur1ous-index",
+ "serde",
+]
+
+[[package]]
 name = "kur1ous-py"
 version = "0.1.1"
 dependencies = [
@@ -327,7 +338,10 @@ dependencies = [
  "kur1ous-look",
  "kur1ous-material",
  "kur1ous-model",
+ "kur1ous-pointcloud",
  "kur1ous-rig",
+ "kur1ous-texture",
+ "kur1ous-volume",
  "pyo3",
  "serde",
  "serde_json",
@@ -341,6 +355,22 @@ dependencies = [
  "kur1ous-index",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "kur1ous-texture"
+version = "0.1.1"
+dependencies = [
+ "kur1ous-hash",
+ "kur1ous-index",
+]
+
+[[package]]
+name = "kur1ous-volume"
+version = "0.1.1"
+dependencies = [
+ "kur1ous-index",
+ "serde",
 ]
 
 [[package]]

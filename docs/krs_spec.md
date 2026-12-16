@@ -18,6 +18,9 @@ and in each crate's documentation.
 | `.krsr` | Rig | skeleton: joints with local transforms, parented by name | v0.1 |
 | `.krsa` | Animation | keyed channels on named targets, canonical seconds | v0.1 |
 | `.krsf` | FX cache | frames naming geometry payloads by address | v0.1 |
+| `.krspt` | Point cloud | positions without polygons | v0.1 |
+| `.krsvol` | Volume references | VDB files by path plus content hash, never embedded | v0.1 |
+| `.krstx` | Texture payload | a KTX2 file's bytes, addressed by its SHA-256 | v0.1 |
 | `.krsb` | Blend shapes | per-vertex offsets over one vertex count | v0.1 |
 | `.krsc` | Combo | a bundle: model + optional geometry, look, light, materials | v0.1 |
 | `.krsl` | Library | named presets pointing at looks, lights and materials | v0.1 |
@@ -80,10 +83,12 @@ contiguous `KRSRecord` array directly over the mapped region.
 | `0x09` | Rig | `.krsr` |
 | `0x0A` | Animation | `.krsa` |
 | `0x0B` | Cache | `.krsf` |
-| `0x0C` | Point cloud | `.krspt` — proposed, not implemented |
+| `0x0C` | PointCloud | `.krspt` |
 | `0x0D` | Material | `.krsmt` |
 | `0x0E` | Blend | `.krsb` |
 | `0x0F` | Geometry | `.krsgeo` — a geometry payload inside a bundle |
+| `0x11` | Volume | `.krsvol` — volume references, never embedded |
+| `0x12` | Texture | `.krstx` — a KTX2 texture payload |
 
 `Unknown(u8)` exists for forward compatibility and is never written: `as_byte` returns the payload it
 carries. A reader that meets a kind it does not know can still hash and copy the payload.
@@ -99,7 +104,8 @@ carries. A reader that meets a kind it does not know can still hash and copy the
   provides the multi-record builder (`build_container_multi`) and a `payload_of_kind` lookup.
 - **A combo can embed what a model and look only reference.** A model names its geometry by address
   and a look names its materials that way; a bundle may carry both, the geometry under kind `0x0F`
-  and the materials in the look's **binding order**, so a file can be self-contained. Their manifest
+  and the materials in the look's **binding order**, so a file can be self-contained. A bundle may also carry the KTX2 texture payloads those
+    materials name, under kind `0x12` after the materials, in the manifest's `textures` order. Their manifest
   addresses are the hashes of the **encoded payloads** in the bundle — which, for geometry, is the
   model's canonical address only when that payload is binary. The canonical address and the payload
   address are both defined; they are not used interchangeably.
@@ -178,6 +184,7 @@ kur1ous/
 │   ├── krs_spec.md             # ← this document
 │   ├── krsm_spec.md  krsz_spec.md  krsx_spec.md  krsmt_spec.md
 │   ├── krsly_spec.md  krsgeo_spec.md  krscam_spec.md
+  │   ├── krspt_spec.md  krsvol_spec.md  krstx_spec.md
 │   ├── architecture.md         # the map: layers, members, plugin contract
 │   └── roadmap.md              # what exists, what remains
 ├── crates/                     # one crate per member, plus:
@@ -211,6 +218,9 @@ kur1ous/
 - [`krsf_spec.md`](krsf_spec.md) — FX caches: frames naming payloads, and the bundled form
 - [`krsc_spec.md`](krsc_spec.md) — combo bundles: manifest order, embedded parts
 - [`krsl_spec.md`](krsl_spec.md) — libraries: named presets and the bundled form
+- [`krspt_spec.md`](krspt_spec.md) — point clouds: positions without polygons
+- [`krsvol_spec.md`](krsvol_spec.md) — volume references: path plus content hash, resolved by hash
+- [`krstx_spec.md`](krstx_spec.md) — KTX2 texture payloads, embedded in combo bundles
 
 Every member now has a spec beside the older ones. The design arguments for each still live in
 [`roadmap.md`](roadmap.md), and the crate documentation carries the doc comments; the roadmap also

@@ -37,13 +37,16 @@ per-member specs in this directory carry the payload detail, and
 | `.krsm` + `.krsgeo` | `0x02` / `0x0F` | `kur1ous-model` / `kur1ous-geometry` | geometry + material slots, and the geometry blob it names |
 | `.krsz` | `0x03` | `kur1ous-look` | texture references and material bindings, by address |
 | `.krsx` | `0x04` | `kur1ous-light` | light rig — `VERSION 0` stub |
-| `.krsc` | `0x05` | `kur1ous-combo` | a bundle: model + optional geometry, look, light, materials |
+| `.krsc` | `0x05` | `kur1ous-combo` | a bundle: model + optional geometry, look, light, materials, texture payloads |
 | `.krsl` | `0x06` | `kur1ous-library` | named presets pointing at looks, lights, materials |
 | `.krsly` | `0x07` | `kur1ous-layout` | placements: node, model, parent, local transform |
 | `.krscam` | `0x08` | `kur1ous-camera` | cameras: shot parameters and a canonical placement |
 | `.krsr` | `0x09` | `kur1ous-rig` | joints with local transforms, parented by name |
 | `.krsa` | `0x0A` | `kur1ous-animation` | tracks of keyed channels on named targets |
 | `.krsf` | `0x0B` | `kur1ous-cache` | frames naming geometry payloads, canonical seconds |
+| `.krspt` | `0x0C` | `kur1ous-pointcloud` | positions without polygons; a cache cannot hold one |
+| `.krsvol` | `0x11` | `kur1ous-volume` | VDB references: path plus content hash, resolved by hash |
+| `.krstx` | `0x12` | `kur1ous-texture` | KTX2 bytes, addressed by their SHA-256 |
 | `.krsmt` | `0x0D` | `kur1ous-material` | the material a look binding points at |
 | `.krsb` | `0x0E` | `kur1ous-blend` | shapes: per-vertex offsets over one vertex count |
 

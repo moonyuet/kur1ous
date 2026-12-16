@@ -103,7 +103,7 @@ def test_compressed_bundles_and_container_payload_tamper_refusal() -> None:
     geo_hash = hashlib.sha256(geo).digest()
     model = Model("hero", ["skin"], geo_hash, len(geo))
     combo_bytes = Combo.bundle("hero_combo", model, geometry=geo)
-    unpacked_combo, unpacked_model, _, _, unpacked_geo, _ = Combo.unpack(
+    unpacked_combo, unpacked_model, _, _, unpacked_geo, _, _ = Combo.unpack(
         native.compress_container(combo_bytes)
     )
     assert unpacked_combo.name == "hero_combo" and unpacked_model == model and unpacked_geo == geo

@@ -37,12 +37,18 @@ pub enum RecordKind {
     Animation = 0x0A,
     /// `.krsf` — an FX cache: geometry sampled over time, named by content address.
     Cache = 0x0B,
+    /// `.krspt` — a point cloud: positions without polygons.
+    PointCloud = 0x0C,
     /// `.krsb` — blend shapes: a named set of per-vertex offsets.
     Blend = 0x0E,
     /// `.krsgeo` — the geometry bytes a model names, carried inside a bundle.
     Geometry = 0x0F,
     /// `.krsmt` — a material definition: the payload a `.krsz` binding points at.
     Material = 0x0D,
+    /// `.krsvol` — volume references: a VDB stays on disk, the member carries path and hash.
+    Volume = 0x11,
+    /// `.krstx` — a KTX2 texture payload, addressed by the SHA-256 of its bytes.
+    Texture = 0x12,
     /// Anything else; kept for forward compatibility.
     ///
     /// The discriminant is explicit and high because it is never written: `as_byte` returns the
@@ -65,9 +71,12 @@ impl RecordKind {
             0x09 => Self::Rig,
             0x0A => Self::Animation,
               0x0B => Self::Cache,
+              0x0C => Self::PointCloud,
             0x0E => Self::Blend,
               0x0F => Self::Geometry,
             0x0D => Self::Material,
+              0x11 => Self::Volume,
+              0x12 => Self::Texture,
             other => Self::Unknown(other),
         }
     }
@@ -85,9 +94,12 @@ impl RecordKind {
             Self::Rig => 0x09,
             Self::Animation => 0x0A,
               Self::Cache => 0x0B,
+              Self::PointCloud => 0x0C,
             Self::Blend => 0x0E,
               Self::Geometry => 0x0F,
             Self::Material => 0x0D,
+              Self::Volume => 0x11,
+              Self::Texture => 0x12,
             Self::Unknown(b) => b,
         }
     }
@@ -110,9 +122,12 @@ impl RecordKind {
             Self::Rig => ".krsr",
             Self::Animation => ".krsa",
             Self::Cache => ".krsf",
+              Self::PointCloud => ".krspt",
             Self::Blend => ".krsb",
             Self::Geometry => ".krsgeo",
             Self::Material => ".krsmt",
+              Self::Volume => ".krsvol",
+              Self::Texture => ".krstx",
             Self::Unknown(_) => ".krs",
         }
     }

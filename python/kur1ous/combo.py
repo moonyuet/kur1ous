@@ -34,6 +34,7 @@ LOOK_KIND = 0x03
 LIGHT_KIND = 0x04
 GEOMETRY_KIND = 0x0F
 MATERIAL_KIND = 0x0D
+TEXTURE_KIND = 0x12
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Combo(MemberFile):
     look: Optional[bytes] = None
     light: Optional[bytes] = None
     materials: List[bytes] = field(default_factory=list)
+    textures: List[bytes] = field(default_factory=list)
 
     def references(self) -> List[Tuple[str, bytes]]:
         """The named parts and their content addresses, the required part first.
@@ -68,6 +70,8 @@ class Combo(MemberFile):
             parts.append(("light", self.light))
         for address in self.materials:
             parts.append(("material", address))
+        for address in self.textures:
+            parts.append(("texture", address))
         return parts
 
     def names(self) -> List[str]:
@@ -79,7 +83,7 @@ class Combo(MemberFile):
         return all(any(address) for _name, address in self.references())
 
     @staticmethod
-    def bundle(name: str, model, look=None, light=None, geometry=None, materials=None) -> bytes:
+    def bundle(name: str, model, look=None, light=None, geometry=None, materials=None, textures=None) -> bytes:
         """Build a `.krsc` bundle from member objects; returns the container bytes.
 
         The addresses are derived inside the core from the payloads being written, so a manifest and
@@ -95,12 +99,13 @@ class Combo(MemberFile):
                 json.dumps(light.to_dict()) if light is not None else None,
                 bytes(geometry) if geometry is not None else None,
                 [json.dumps(material.to_dict()) for material in (materials or [])],
+                  [bytes(payload) for payload in (textures or [])],
             )
         )
 
     @staticmethod
     def unpack(data: bytes):
-        """Read a bundle back as ``(combo, model, look, light, geometry, materials)``.
+        """Read a bundle back as ``(combo, model, look, light, geometry, materials, textures)``.
 
         Every payload is verified against the manifest before anything is returned, so a bundle whose
         bytes are not what it says raises rather than handing back the wrong look or geometry.
@@ -113,7 +118,7 @@ class Combo(MemberFile):
         from .model import Model
 
         native = _ensure_native()
-        manifest, model_json, look_json, light_json, geometry, material_json = native.unpack_combo(
+        manifest, model_json, look_json, light_json, geometry, material_json, texture_payloads = native.unpack_combo(
             bytes(data)
         )
         return (
@@ -123,6 +128,7 @@ class Combo(MemberFile):
             LightRig.from_dict(json.loads(light_json)) if light_json is not None else None,
             bytes(geometry) if geometry is not None else None,
             [Material.from_dict(json.loads(text)) for text in material_json],
+              [bytes(payload) for payload in texture_payloads],
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -136,6 +142,8 @@ class Combo(MemberFile):
             data["light"] = list(self.light)
         if self.materials:
             data["materials"] = [list(address) for address in self.materials]
+        if self.textures:
+            data["textures"] = [list(address) for address in self.textures]
         return data
 
     @classmethod
@@ -151,4 +159,5 @@ class Combo(MemberFile):
             look=address("look"),
             light=address("light"),
             materials=[bytes(raw) for raw in data.get("materials", [])],
+            textures=[bytes(raw) for raw in data.get("textures", [])],
         )

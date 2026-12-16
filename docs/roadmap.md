@@ -16,7 +16,10 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
-| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture, bundled form, per-vertex attributes (`.krsgeo` bit 3), and `export_cache` verified in Maya, Blender, and Houdini with matching canonical positions. Open: point clouds, volumes |
+| FX cache | `.krsf` | `0x0B` | **done** — format, Python API, fixture, bundled form, per-vertex attributes (`.krsgeo` bit 3), and `export_cache` verified in Maya, Blender, and Houdini with matching canonical positions; point clouds and volume references are separate members |
+| Point cloud | `.krspt` | `0x0C` | **done** — positions without polygons; a cache cannot hold one |
+| Volume references | `.krsvol` | `0x11` | **done** — path plus content hash, hash is identity; `resolve` detects moves |
+| Texture payload | `.krstx` | `0x12` | **done** — KTX2 bytes as a content-addressed member; embeds in `.krsc` beside `.krsmt` |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **done** — member, kind, unique-name and known-kind checks, Python API, fixture, bundled form, and `export_library` verified in all four hosts |
 
@@ -29,13 +32,6 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **Point clouds** are a different payload, not polygons: `.krspt`, kind `0x0C`, still proposed.
-  *Done when* the member exists and a cache can hold one.
-- [ ] **Volumes/VDB** are referenced, not embedded: path plus content hash, so moves and dedupe stay
-  detectable. *Done when* a `.krsx`-style reference resolves and a moved file is detected.
-- [ ] **KTX2 texture payloads** for `.krsmt`: `TextureStore` already resolves image files on disk by
-  SHA-256, while KTX2 payloads can still travel as content-addressed binary members.
-  *Done when* a KTX2 member exists and embeds in bundles alongside `.krsmt`.
 - [ ] **OpenPBR look profile** — make OpenPBR a first-class profile of the look workflow, not only
   a DCC shader name. Canonical `.krsmt` channels, factors, texture references and unsupported
   inputs map to and from OpenPBR surface inputs; `export_look`/`import_look` can emit or consume
@@ -650,7 +646,7 @@ the same materials, and the bundled form carries them all.
 |---|---|---|
 | mmap reader, SHA-256, index record | done | |
 | Store-backed resolver | **done** | the material layer's real gap, closed |
-| Texture addressing | **done** | files addressed by SHA-256 of their bytes; a KTX2 payload member can still land later |
+| Texture addressing | **done** | files addressed by SHA-256 of their bytes; KTX2 payloads travel as `.krstx` members and embed in `.krsc` bundles beside `.krsmt` |
 | Payload compression | **done** | belongs to the store, not the payload: `kur1ous-index` supports transparent zlib per-record compression keeping the uncompressed SHA-256 address, used by `MaterialStore` and `verify` |
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | stub | excluded from build/deploy by decision |
@@ -669,12 +665,14 @@ the same materials, and the bundled form carries them all.
 | `0x09` | `.krsr` | Rig / skeleton | **taken** |
 | `0x0A` | `.krsa` | Animation | **taken** |
 | `0x0B` | `.krsf` | FX cache manifest | **taken** |
-| `0x0C` | `.krspt` | Point cloud | proposed |
+| `0x0C` | `.krspt` | Point cloud | **taken** |
 | `0x0D` | `.krsmt` | Material payload | **taken** |
 | `0x0E` | `.krsb` | Blend shapes | **taken** |
 | `0x0F` | `.krsgeo` | Geometry payload (inside bundles) | **taken** |
+| `0x11` | `.krsvol` | Volume references | **taken** |
+| `0x12` | `.krstx` | KTX2 texture payload | **taken** |
 
-Every allocated kind is now taken except `0x0C` (`.krspt`, point clouds), which stays proposed.
+Every allocated kind is taken. `0x10` stays reserved for the sealed-envelope proposal in `kur1ous-optics`; `0x0C` (`.krspt`), `0x11` (`.krsvol`) and `0x12` (`.krstx`) landed 2026-12-16.
 
 ## Recommended order
 
@@ -727,7 +725,7 @@ Ordered by dependency, not by size:
    Houdini (`tests/dcc/library_palette.py`).
 8. **FX cache (`.krsf`) — done.** Format, Python API, fixture, per-vertex attributes (`.krsgeo`
    bit 3), bundled form (`Cache::bundle` / `unpack`), and `export_cache` verified in Maya, Blender,
-   and Houdini (`tests/dcc/cache_capture.py`). Open: point clouds and volumes.
+   and Houdini (`tests/dcc/cache_capture.py`). Point clouds and volumes landed 2026-12-16.
 9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
 10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
     refreshed 2026-12-02.
@@ -748,12 +746,10 @@ Ordered by dependency, not by size:
    vocabulary and sampled linearly — the one part of this still outstanding, named in the
    animation section rather than half-implemented.
 5. **Cache compression and VDB** — *settled in principle, not yet used*: compression belongs to
-   the store (the address is the hash of the *uncompressed* payload) and a volume is referenced by
-   path plus content hash rather than embedded. The FX cache section carries the rest.
+   the store (the address is the hash of the *uncompressed* payload) and a volume is referenced, not embedded, and the reference is now a member: `.krsvol` (kind `0x11`) carries path plus content hash, and `VolumeSet.resolve` detects moves and changes. The FX cache section carries the rest.
 6. **Material store shape** — *settled*: a `.krsmt` payload member plus on-disk `MaterialStore` /
    `TextureStore` resolution by content address. Host-supplied resolvers still work (the seam is
-   unchanged). What remains is **KTX2 binary payloads**: image files resolve from `TextureStore` by
-   SHA-256 today, and KTX2 members plus bundle embedding are the next step.
+   unchanged). **KTX2 binary payloads** are now members too: a `.krstx` (kind `0x12`) carries the file's bytes at the address `TextureStore` already uses, and combo bundles embed them beside `.krsmt` payloads.
 7. **Houdini shader backend** — *settled*: implemented as pluggable profiles, Principled by
    default, with MaterialX (`mtlxstandard_surface`, textures wired as `mtlximage` nodes)
    available per call. The only open question is **when MaterialX becomes the default**,
