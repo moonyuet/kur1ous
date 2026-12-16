@@ -529,25 +529,278 @@ def _set_max_channel(rt, material, channel, value):
     return False
 
 
+#: OpenPBR material (3ds Max 2027 ``OpenPBR``): canonical channel -> property with a value.
+#: Opacity exists only as a map on Max's OpenPBR material, so its scalar has no property here.
+_MAX_OPENPBR_CHANNELS = {
+    "color": "base_color",
+    "roughness": "specular_roughness",
+    "metallic": "base_metalness",
+    "specular": "specular_weight",
+    "emission": "emission_color",
+}
+
+#: Canonical channel -> (map property, on property) on the OpenPBR material.
+_MAX_OPENPBR_MAPS = {
+    "color": ("base_color_map", "base_color_map_on"),
+    "roughness": ("specular_roughness_map", "specular_roughness_map_on"),
+    "metallic": ("base_metalness_map", "base_metalness_map_on"),
+    "specular": ("specular_weight_map", "specular_weight_map_on"),
+    "emission": ("emission_color_map", "emission_color_map_on"),
+    "opacity": ("geometry_opacity_map", "geometry_opacity_map_on"),
+    "normal": ("geometry_normal_map", "geometry_normal_map_on"),
+}
+
+#: OpenPBR surface input -> property on the OpenPBR material (capture and unmapped reporting).
+_MAX_OPENPBR_PROPS = {
+    "base_weight": "base_weight",
+    "base_color": "base_color",
+    "base_metalness": "base_metalness",
+    "base_diffuse_roughness": "base_diffuse_roughness",
+    "specular_weight": "specular_weight",
+    "specular_color": "specular_color",
+    "specular_roughness": "specular_roughness",
+    "specular_roughness_anisotropy": "specular_roughness_anisotropy",
+    "specular_ior": "specular_ior",
+    "transmission_weight": "transmission_weight",
+    "transmission_color": "transmission_color",
+    "transmission_depth": "transmission_depth",
+    "transmission_scatter": "transmission_scatter",
+    "transmission_scatter_anisotropy": "transmission_scatter_anisotropy",
+    "transmission_dispersion": "transmission_dispersion_scale",
+    "subsurface_weight": "subsurface_weight",
+    "subsurface_color": "subsurface_color",
+    "subsurface_radius": "subsurface_radius",
+    "subsurface_radius_scale": "subsurface_radius_scale",
+    "subsurface_scatter_anisotropy": "subsurface_scatter_anisotropy",
+    "coat_weight": "coat_weight",
+    "coat_color": "coat_color",
+    "coat_roughness": "coat_roughness",
+    "coat_roughness_anisotropy": "coat_roughness_anisotropy",
+    "coat_ior": "coat_ior",
+    "coat_darkening": "coat_darkening",
+    "fuzz_weight": "fuzz_weight",
+    "fuzz_color": "fuzz_color",
+    "fuzz_roughness": "fuzz_roughness",
+    "thin_film_weight": "thin_film_weight",
+    "thin_film_thickness": "thin_film_thickness",
+    "thin_film_ior": "thin_film_ior",
+    "emission_color": "emission_color",
+    "emission_luminance": "emission_luminance",
+    "geometry_thin_walled": "geometry_thin_walled",
+}
+
+#: Where Max's own OpenPBR defaults differ from the OpenPBR spec (probed on 3ds Max 2027).
+_MAX_OPENPBR_DEFAULTS = {
+    "emission_luminance": 1000.0,
+    "subsurface_radius_scale": (0.7947038239123775, 0.5317337335324754, 0.2928541295668658),
+}
+
+
+def _max_bitmap(rt, path, colorspace):
+    """A Bitmaptexture for ``path`` with the channel's gamma, or None when it cannot load."""
+    try:
+        gamma = 1.0 if colorspace == "raw" else 2.2
+        try:
+            return rt.Bitmaptexture(filename=path, gamma=gamma)
+        except Exception:
+            return rt.Bitmaptexture(filename=path)
+    except Exception:
+        return None
+
+
+def _set_max_property(rt, material, property_name, value):
+    """Set ``material.<property_name>`` and confirm the property kept the value."""
+    rgb = as_rgb(value)
+    scalar = as_scalar(value)
+    try:
+        current = getattr(material, property_name)
+    except Exception:
+        return False
+    attempts = []
+    if rgb is not None and (hasattr(current, "x") or hasattr(current, "r")):
+        attempts = [_max_color(rt, rgb), rt.Point3(rgb[0], rgb[1], rgb[2])]
+    elif scalar is not None:
+        attempts = [scalar]
+    for attempt in attempts:
+        try:
+            setattr(material, property_name, attempt)
+        except Exception:
+            continue
+        try:
+            stored = getattr(material, property_name)
+        except Exception:
+            continue
+        if _max_channel_matches(stored, rgb, scalar):
+            return True
+    return False
+
+
+def _is_openpbr_material(rt, material):
+    """Whether a 3ds Max material is the OpenPBR material (class ``OpenPBR_Material``)."""
+    try:
+        return rt.classOf(material) == rt.OpenPBR_Material
+    except Exception:
+        return "openpbr" in str(rt.classOf(material)).lower()
+
+
+def _read_openpbr_material(rt, material, notes=None):
+    """Read a 3ds Max OpenPBR material through the shared OpenPBR profile."""
+    from kur1ous import openpbr as openpbr_profile
+
+    name = str(material.name)
+    inputs = {}
+    for input_name, property_name in _MAX_OPENPBR_PROPS.items():
+        try:
+            stored = getattr(material, property_name)
+        except Exception:
+            continue
+        if isinstance(stored, bool):
+            inputs[input_name] = stored
+            continue
+        value = _property_value(stored)
+        if value is not None:
+            inputs[input_name] = value
+
+    # Max's OpenPBR material enables emission with emission_weight; when it is off the colour is
+    # a default and must not become a canonical emission channel.
+    try:
+        emission_weight = float(getattr(material, "emission_weight"))
+    except Exception:
+        emission_weight = None
+    emission_luminance = inputs.get("emission_luminance")
+    emission_on = (
+        (emission_weight is None or emission_weight > 0.0)
+        and (emission_luminance is None or float(emission_luminance) > 0.0)
+    )
+    if not emission_on:
+        inputs.pop("emission_color", None)
+        inputs.pop("emission_luminance", None)
+    elif emission_weight is not None and abs(emission_weight - 1.0) > 1e-6:
+        # Max's own factor, not an OpenPBR input: report it as unknown rather than lose it.
+        inputs["emission_weight"] = emission_weight
+
+    textures = {}
+    colorspaces = {}
+    for input_name in openpbr_profile.OPENPBR_INPUTS:
+        try:
+            mapping = getattr(material, f"{input_name}_map")
+        except Exception:
+            continue
+        if not mapping:
+            continue
+        try:
+            enabled = bool(getattr(material, f"{input_name}_map_on"))
+        except Exception:
+            enabled = True
+        if not enabled:
+            continue
+        path = _map_filename(mapping)
+        if path:
+            textures[input_name] = path
+            if input_name in (
+                "geometry_normal",
+                "geometry_tangent",
+                "geometry_coat_normal",
+                "geometry_coat_tangent",
+            ):
+                colorspaces[input_name] = "raw"
+
+    defaults = dict(openpbr_profile.DEFAULTS)
+    defaults.update(_MAX_OPENPBR_DEFAULTS)
+    capture = openpbr_profile.from_openpbr(
+        inputs,
+        textures,
+        name=name,
+        shader="openpbr",
+        colorspaces=colorspaces,
+        defaults=defaults,
+    )
+    if notes is not None:
+        notes.extend((name, note) for note in capture.notes)
+    return capture.material
+
+
 def _apply_material_def(rt, slot, definition):
-    """Build ``definition`` as a 3ds Max material; returns ``(material, notes)``."""
-    material = _new_material(rt, definition.name or slot or "kur1ous_material")
+    """Build ``definition`` as a 3ds Max material; returns ``(material, notes)``.
+
+    A ``shader`` hint of ``openpbr`` (or a captured ``OpenPBR_Material`` class name) builds the
+    native 3ds Max OpenPBR material when the build exposes one; anything else builds a
+    PhysicalMaterial/StandardMaterial as before. The OpenPBR path only writes the canonical
+    channels the profile maps and reports every other channel as a note.
+    """
+    notes = []
+    name = definition.name or slot or "kur1ous_material"
+    requested = str(getattr(definition, "shader", "") or "").strip()
+    openpbr = requested.lower() in {"openpbr", "openpbr_material"}
+    material = None
+    if openpbr:
+        maker = getattr(rt, "OpenPBR", None)
+        if maker is None:
+            notes.append(
+                "OpenPBR shader requested, but this 3ds Max build exposes no OpenPBR material; "
+                "using PhysicalMaterial"
+            )
+            openpbr = False
+        else:
+            try:
+                material = maker()
+                material.name = name
+            except Exception:
+                notes.append(
+                    "could not create the 3ds Max OpenPBR material; using PhysicalMaterial"
+                )
+                material = None
+                openpbr = False
+    if material is None:
+        material = _new_material(rt, name)
     if material is None:
         return None, ["this 3ds Max build exposes no material class"]
 
-    notes = []
+    if openpbr:
+        for channel, value in definition.values.items():
+            property_name = _MAX_OPENPBR_CHANNELS.get(channel)
+            if property_name is None:
+                if channel == "opacity":
+                    notes.append(
+                        "OpenPBR material has no geometry_opacity scalar; opacity value not applied"
+                    )
+                else:
+                    notes.append(f"OpenPBR material has no channel for {channel!r}")
+                continue
+            if not _set_max_property(rt, material, property_name, value):
+                notes.append(f"OpenPBR material has no channel for {channel!r}")
+                continue
+            if channel == "emission":
+                _set_max_property(rt, material, "emission_weight", 1.0)
+                _set_max_property(rt, material, "emission_luminance", 1.0)
+        for channel, path in definition.textures.items():
+            entry = _MAX_OPENPBR_MAPS.get(channel)
+            if entry is None:
+                notes.append(f"OpenPBR material has no channel for {channel!r}")
+                continue
+            map_property, on_property = entry
+            texture = _max_bitmap(rt, path, definition.colorspace(channel))
+            if texture is None:
+                notes.append(f"could not load a bitmap for {channel!r} from {path!r}")
+                continue
+            try:
+                setattr(material, map_property, texture)
+            except Exception:
+                notes.append(f"OpenPBR material has no map slot for {channel!r}")
+                continue
+            try:
+                setattr(material, on_property, True)
+            except Exception:
+                pass
+        return material, notes
+
     for channel, value in definition.values.items():
         if not _set_max_channel(rt, material, channel, value):
             notes.append(f"material has no channel for {channel!r}")
 
     for channel, path in definition.textures.items():
-        try:
-            gamma = 1.0 if definition.colorspace(channel) == "raw" else 2.2
-            try:
-                texture = rt.Bitmaptexture(filename=path, gamma=gamma)
-            except Exception:
-                texture = rt.Bitmaptexture(filename=path)
-        except Exception:
+        texture = _max_bitmap(rt, path, definition.colorspace(channel))
+        if texture is None:
             notes.append(f"could not load a bitmap for {channel!r} from {path!r}")
             continue
         if channel == "normal" and getattr(rt, "Normal_Bump", None) is not None:
@@ -945,7 +1198,7 @@ class MaxPlugin(DccPlugin):
             **kwargs,
         )
 
-    def read_materials(self, selection=None):
+    def read_materials(self, selection=None, notes=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A 3ds Max material is a flat property set rather
@@ -966,6 +1219,10 @@ class MaxPlugin(DccPlugin):
 
         captured = []
         for material in sorted(library, key=lambda item: str(item.name)):
+            name = str(material.name)
+            if _is_openpbr_material(rt, material):
+                captured.append((name, _read_openpbr_material(rt, material, notes)))
+                continue
             values = {}
             textures = {}
             for channel, properties in _MAX_CHANNELS.items():
@@ -1255,9 +1512,9 @@ class MaxPlugin(DccPlugin):
         ]
 
 
-def export_look(path, selection=None, name=None, texture_directory=None):
+def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
-    return _PLUGIN.export_look(path, selection, name, texture_directory)
+    return _PLUGIN.export_look(path, selection, name, texture_directory, notes=notes)
 
 
 def import_rig(path):

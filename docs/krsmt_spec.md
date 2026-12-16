@@ -42,10 +42,11 @@ together with the materials it refers to.
 - **Shape-compatible with the DCC layer.** `kur1ous.material.Material` carries the same four
   attributes as `MaterialDef`, and `resolve_material` normalises a payload-shaped answer into a
   `MaterialDef`, so a store drops straight into `import_look(look, store)` with no adapter.
-- **The `shader` hint is advice, not a command.** It names a host profile when the host has
-  one (`principled`, `materialx` in Houdini) and is ignored with a note when it does not, rather
-  than failing the import or passing silently. Only Houdini has profiles today; the other hosts
-  have one material type each, so a hint there is a no-op by construction.
+- **The `shader` hint is advice, not a command.** It names a host profile when the host has one
+  (Houdini: `principled`, `materialx`, `openpbr`; Maya: `standardSurface`, and `openpbr` → its
+  `openPBRSurface`; 3ds Max: `openpbr` → its OpenPBR material; Blender always builds its
+  Principled BSDF) and is ignored with a note when it does not, rather than failing the import
+  or passing silently.
 - **A look touches only what it names.** `import_look` plans against the slots bound in the
   look; a material for a slot the look does not mention is left exactly as it is. That is why
   the unbound-slot checks in the DCC suites matter.
@@ -54,6 +55,49 @@ together with the materials it refers to.
   default to `"srgb"`; non-colour data channels default to `"raw"`. A host that cannot express one
   says so in the application notes rather than dropping it silently (Houdini's MaterialX profile
   notes `specular` and `opacity`; its Principled profile maps `specular` onto `reflect`).
+
+## OpenPBR look profile
+
+`kur1ous.openpbr` is the shared profile between the OpenPBR surface inputs and the canonical
+channels. The `.krs*` wire format does not change: an OpenPBR material is captured into `.krsmt`
+with the `openpbr` shader hint, and `import_look` builds an OpenPBR-backed host material from it.
+
+| canonical channel | OpenPBR input |
+|---|---|
+| `color` | `base_color` |
+| `roughness` | `specular_roughness` |
+| `metallic` | `base_metalness` |
+| `specular` | `specular_weight` |
+| `emission` | `emission_color` |
+| `opacity` | `geometry_opacity` |
+| `normal` | `geometry_normal` (texture) |
+
+**Unmapped inputs are reported, never dropped.** Every other OpenPBR surface input — `coat_*`,
+`fuzz_*`, `transmission_*`, `subsurface_*`, `thin_film_*`, `specular_color`, `specular_ior`,
+`specular_ior_level`, `base_weight`, `base_diffuse_roughness`, `emission_luminance`, the geometry
+tangents, … — is carried in `OpenPbrCapture.unmapped` with a human-readable note when it is present
+and not at its default. Inputs outside the OpenPBR vocabulary are listed in `.unknown`. The
+canonical channels OpenPBR has no input for (`bump`, `displacement`) are reported in
+`OpenPbrSurface.unmapped` on the way out.
+
+**Emission.** `emission` is a colour in `.krsmt` and has no separate luminance. Applying it writes
+`emission_luminance = 1.0`; capture maps `emission_color` only when the luminance is above zero,
+treats `1.0` as the neutral factor, and reports any other non-zero luminance as unmapped.
+
+**Host adapters** use the same mapping: Maya `openPBRSurface` (hint `openpbr`), Houdini
+`mtlxopen_pbr_surface` (profile `openpbr`), 3ds Max `OpenPBR` (hint `openpbr`), and Blender's
+Principled BSDF (Blender's OpenPBR adapter; captured materials keep the `principled` hint). Each
+host's `read_materials(selection, notes=None)` appends `(slot, note)` pairs for unmapped OpenPBR
+inputs, and `export_look(..., notes=None)` forwards the list; the look still exports.
+
+**Explicit conversion form.** `openpbr.to_openpbr(material)` returns an `OpenPbrSurface` whose
+`to_dict()` is JSON-serialisable (`name`, `shader`, `inputs`, `textures`, `colorspaces`,
+`unmapped`, `notes`); `openpbr.from_document(...)` reads it back into a material through
+`openpbr.from_openpbr(...)` — which is also the DCC capture entry point and returns
+`OpenPbrCapture(material, unmapped, unknown, notes)`.
+
+Tests: `tests/test_openpbr.py` (DCC-free: mapping, notes, emission, document, store workflow) and
+`tests/dcc/openpbr_look.py` (the round trip in Maya, Blender, Houdini and 3ds Max).
 
 ## API
 
@@ -68,7 +112,8 @@ together with the materials it refers to.
 
 ## Not in this version
 
-- **KTX2 binary texture members.** Image files and `<UDIM>` tile sequences resolve through `TextureStore`
-  by content address today; KTX2 binary members can travel beside `.krsmt` in bundles later.
+- **MaterialX document adapter.** `kur1ous.materialx` for `.mtlx` documents is still proposed;
+  the OpenPBR look profile below is the mapping it builds on. KTX2 payloads already travel as
+  `.krstx` members and embed in `.krsc` bundles beside `.krsmt`.
 - **Material layers and shader graphs.** Additions rather than changes: extra optional fields are
   ignored by older readers.

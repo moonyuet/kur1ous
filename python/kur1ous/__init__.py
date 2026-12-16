@@ -22,6 +22,7 @@ __all__ = [
     "look",
     "material",
     "model",
+    "openpbr",
     "texture",
     "volume",
     "pointcloud",

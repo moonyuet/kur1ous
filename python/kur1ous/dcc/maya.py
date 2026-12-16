@@ -467,6 +467,8 @@ _MAYA_SHADERS = {
     "": "standardSurface",
     "standard_surface": "standardSurface",
     "standardSurface": "standardSurface",
+    "openpbr": "openPBRSurface",
+    "openPBRSurface": "openPBRSurface",
     "lambert": "lambert",
     "blinn": "blinn",
     "phong": "phong",
@@ -479,6 +481,58 @@ _MAYA_CHANNELS = {
     "specular": "specular",
     "emission": "emissionColor",
     "opacity": "opacity",
+}
+
+#: OpenPBR surface (Maya 2027 ``openPBRSurface``): canonical channel -> Maya attribute.
+_MAYA_OPENPBR_CHANNELS = {
+    "color": "baseColor",
+    "roughness": "specularRoughness",
+    "metallic": "baseMetalness",
+    "specular": "specularWeight",
+    "emission": "emissionColor",
+    "opacity": "geometryOpacity",
+}
+
+#: OpenPBR surface input -> Maya attribute on ``openPBRSurface`` (capture, and unmapped notes).
+_MAYA_OPENPBR_INPUTS = {
+    "base_weight": "baseWeight",
+    "base_color": "baseColor",
+    "base_metalness": "baseMetalness",
+    "base_diffuse_roughness": "baseDiffuseRoughness",
+    "specular_weight": "specularWeight",
+    "specular_color": "specularColor",
+    "specular_roughness": "specularRoughness",
+    "specular_roughness_anisotropy": "specularRoughnessAnisotropy",
+    "specular_ior": "specularIOR",
+    "transmission_weight": "transmissionWeight",
+    "transmission_color": "transmissionColor",
+    "transmission_depth": "transmissionDepth",
+    "transmission_scatter": "transmissionScatter",
+    "transmission_scatter_anisotropy": "transmissionScatterAnisotropy",
+    "transmission_dispersion": "transmissionDispersionScale",
+    "subsurface_weight": "subsurfaceWeight",
+    "subsurface_color": "subsurfaceColor",
+    "subsurface_radius": "subsurfaceRadius",
+    "subsurface_radius_scale": "subsurfaceRadiusScale",
+    "subsurface_scatter_anisotropy": "subsurfaceScatterAnisotropy",
+    "coat_weight": "coatWeight",
+    "coat_color": "coatColor",
+    "coat_roughness": "coatRoughness",
+    "coat_roughness_anisotropy": "coatRoughnessAnisotropy",
+    "coat_ior": "coatIOR",
+    "coat_darkening": "coatDarkening",
+    "fuzz_weight": "fuzzWeight",
+    "fuzz_color": "fuzzColor",
+    "fuzz_roughness": "fuzzRoughness",
+    "thin_film_weight": "thinFilmWeight",
+    "thin_film_thickness": "thinFilmThickness",
+    "thin_film_ior": "thinFilmIOR",
+    "emission_color": "emissionColor",
+    "emission_luminance": "emissionLuminance",
+    "geometry_opacity": "geometryOpacity",
+    "geometry_thin_walled": "geometryThinWalled",
+    "geometry_coat_normal": "geometryCoatNormal",
+    "geometry_coat_tangent": "geometryCoatTangent",
 }
 
 
@@ -543,6 +597,81 @@ def _set_maya_colorspace(cmds, file_node, colorspace):
             continue
 
 
+def _read_openpbr_shader(cmds, shader, notes=None):
+    """Read a Maya ``openPBRSurface`` into a canonical Material through the OpenPBR profile.
+
+    Every OpenPBR input the node exposes is read; the profile maps the supported ones to
+    canonical channels and reports the rest (coat, transmission, subsurface, fuzz, thin film,
+    the factors) explicitly into ``notes``. The normal map is the one texture that comes in
+    through ``normalCamera`` — a ``bump2d`` in normal mode — like every Maya shader.
+    """
+    from kur1ous import openpbr as openpbr_profile
+
+    inputs = {}
+    textures = {}
+    colorspaces = {}
+    for input_name, attribute in _MAYA_OPENPBR_INPUTS.items():
+        if not cmds.attributeQuery(attribute, node=shader, exists=True):
+            continue
+        sources = (
+            cmds.listConnections(f"{shader}.{attribute}", source=True, destination=False) or []
+        )
+        file_node = next((node for node in sources if cmds.nodeType(node) == "file"), None)
+        if file_node is not None:
+            path = cmds.getAttr(file_node + ".fileTextureName")
+            if path:
+                textures[input_name] = str(path)
+                if cmds.attributeQuery("colorSpace", node=file_node, exists=True):
+                    cs = str(cmds.getAttr(f"{file_node}.colorSpace") or "").lower()
+                    if "raw" in cs:
+                        colorspaces[input_name] = "raw"
+                    elif "srgb" in cs:
+                        colorspaces[input_name] = "srgb"
+            continue
+        try:
+            raw = cmds.getAttr(f"{shader}.{attribute}")
+        except Exception:  # pragma: no cover - unreadable attribute
+            continue
+        if isinstance(raw, bool):
+            inputs[input_name] = raw
+        elif isinstance(raw, list):
+            inputs[input_name] = [float(component) for component in raw[0]]
+        else:
+            inputs[input_name] = float(raw)
+
+    extra_notes = []
+    if cmds.attributeQuery("normalCamera", node=shader, exists=True):
+        for bump_node in cmds.listConnections(f"{shader}.normalCamera", source=True) or []:
+            if cmds.nodeType(bump_node) != "bump2d":
+                continue
+            interp = int(cmds.getAttr(f"{bump_node}.bumpInterp"))
+            for fnode in cmds.listConnections(f"{bump_node}.bumpValue", source=True) or []:
+                if cmds.nodeType(fnode) != "file":
+                    continue
+                path = cmds.getAttr(f"{fnode}.fileTextureName")
+                if path and interp == 1:
+                    textures["geometry_normal"] = str(path)
+                    colorspaces["geometry_normal"] = "raw"
+                elif path:
+                    extra_notes.append(
+                        "openPBRSurface bump (height) texture is not an OpenPBR input; not carried"
+                    )
+                break
+            break
+
+    name = _layout_name(shader)
+    capture = openpbr_profile.from_openpbr(
+        inputs,
+        textures,
+        name=name,
+        shader=openpbr_profile.SHADER_HINT,
+        colorspaces=colorspaces,
+    )
+    if notes is not None:
+        notes.extend((name, note) for note in list(capture.notes) + extra_notes)
+    return capture.material
+
+
 def _apply_material_def(cmds, slot, definition, reuse=True):
     """Build ``definition`` as the material for ``slot``.
 
@@ -567,15 +696,38 @@ def _apply_material_def(cmds, slot, definition, reuse=True):
     )
 
     notes = []
+    openpbr = shader_type == "openPBRSurface"
+    channels = _MAYA_OPENPBR_CHANNELS if openpbr else _MAYA_CHANNELS
+    skipped: set = set()
+    if openpbr:
+        from kur1ous import openpbr as openpbr_profile
+
+        surface = openpbr_profile.to_openpbr(definition)
+        skipped = set(surface.unmapped)
+        notes.extend(
+            f"{shader_type} (OpenPBR) has no channel for {channel!r}"
+            for channel in surface.unmapped
+        )
     for channel, value in definition.values.items():
-        attribute = _MAYA_CHANNELS.get(channel)
+        if channel in skipped:
+            continue
+        attribute = channels.get(channel)
         if attribute is None or not _set_channel(cmds, shader, attribute, value):
             notes.append(f"{shader_type} has no channel for {channel!r}")
+            continue
+        if (
+            openpbr
+            and channel == "emission"
+            and cmds.attributeQuery("emissionLuminance", node=shader, exists=True)
+        ):
+            cmds.setAttr(f"{shader}.emissionLuminance", 1.0)
 
     cmds.connectAttr(f"{shader}.outColor", f"{engine}.surfaceShader", force=True)
 
     for channel, path in definition.textures.items():
-        if channel in {"normal", "bump"}:
+        if channel in skipped:
+            continue
+        if channel in ({"normal"} if openpbr else {"normal", "bump"}):
             if not cmds.attributeQuery("normalCamera", node=shader, exists=True):
                 notes.append(f"{shader_type} has no channel for {channel!r}")
                 continue
@@ -1122,7 +1274,7 @@ class MayaPlugin(DccPlugin):
                 cmds.setAttr(attribute, float(values[offset]))
         return mesh
 
-    def read_materials(self, selection=None):
+    def read_materials(self, selection=None, notes=None):
         """Read the scene's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A Maya material is a shader node driving a shading
@@ -1145,6 +1297,11 @@ class MayaPlugin(DccPlugin):
             if not shaders:
                 continue
             shader = shaders[0]
+
+            if cmds.nodeType(shader) == "openPBRSurface":
+                name = _layout_name(shader)
+                captured.append((name, _read_openpbr_shader(cmds, shader, notes)))
+                continue
 
             values = {}
             textures = {}
@@ -1242,9 +1399,9 @@ def export_light(path, selection=None, name=None):
     return _PLUGIN.export_light(path, selection, name)
 
 
-def export_look(path, selection=None, name=None, texture_directory=None):
+def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
-    return _PLUGIN.export_look(path, selection, name, texture_directory)
+    return _PLUGIN.export_look(path, selection, name, texture_directory, notes=notes)
 
 
 def import_rig(path):

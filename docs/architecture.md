@@ -52,6 +52,10 @@ per-member specs in this directory carry the payload detail, and
 
 `kur1ous-fixtures` holds the canonical fixtures and the test that they are reproduced byte for byte.
 
+`kur1ous.openpbr` is the **OpenPBR look profile**: it maps the canonical channels to OpenPBR
+surface inputs, reports unmapped OpenPBR inputs in notes, and has an explicit JSON document
+form. The four host plugins use it for OpenPBR apply and capture.
+
 ## One container, every member
 
 `[header][record × N][payloads]`: a 16-byte header, a 64-byte record per payload, then the payloads.

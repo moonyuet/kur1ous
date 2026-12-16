@@ -267,6 +267,47 @@ _BLENDER_CHANNELS = {
     "opacity": ("Alpha",),
 }
 
+#: OpenPBR surface input -> Principled BSDF socket names. Blender 5.2 has no separate OpenPBR
+#: node: the Principled BSDF is the adapter, so its OpenPBR-named sockets carry the profile.
+_BLENDER_OPENPBR_SOCKETS = {
+    "base_color": ("Base Color",),
+    "base_metalness": ("Metallic",),
+    "base_diffuse_roughness": ("Diffuse Roughness",),
+    "specular_weight": ("Specular IOR Level", "Specular"),
+    "specular_color": ("Specular Tint",),
+    "specular_roughness": ("Roughness",),
+    "specular_roughness_anisotropy": ("Anisotropic",),
+    "specular_ior": ("IOR",),
+    "transmission_weight": ("Transmission Weight",),
+    "coat_weight": ("Coat Weight",),
+    "coat_roughness": ("Coat Roughness",),
+    "coat_ior": ("Coat IOR",),
+    "coat_color": ("Coat Tint",),
+    "fuzz_weight": ("Sheen Weight",),
+    "fuzz_roughness": ("Sheen Roughness",),
+    "fuzz_color": ("Sheen Tint",),
+    "thin_film_thickness": ("Thin Film Thickness",),
+    "thin_film_ior": ("Thin Film IOR",),
+    "emission_color": ("Emission Color", "Emission"),
+    "emission_luminance": ("Emission Strength",),
+    "geometry_opacity": ("Alpha",),
+    "geometry_thin_walled": ("Thin Wall",),
+    "geometry_tangent": ("Tangent",),
+    "geometry_coat_normal": ("Coat Normal",),
+    "subsurface_weight": ("Subsurface Weight",),
+    "subsurface_radius": ("Subsurface Radius",),
+}
+
+#: Blender's Principled defaults where they differ from the OpenPBR spec defaults (Blender 5.2).
+#: Used so an untouched socket is not reported as an unmapped OpenPBR input.
+_BLENDER_OPENPBR_DEFAULTS = {
+    "coat_roughness": 0.03,
+    "coat_ior": 1.5,
+    "subsurface_radius": (1.0, 0.2, 0.1),
+    "thin_film_thickness": 0.0,
+    "thin_film_ior": 1.33,
+}
+
 
 def _find_socket(node, names):
     """Return the first input socket matching ``names`` (case-insensitive fallback)."""
@@ -290,6 +331,50 @@ def _set_blender_colorspace(image, colorspace):
         settings.name = wanted
     except Exception:
         pass
+
+
+def _blender_openpbr_notes(tree, bsdf):
+    """OpenPBR inputs a Principled BSDF exposes that ``.krsmt`` cannot carry, as notes.
+
+    Only the unsupported inputs are gathered, so the canonical capture stays exactly what
+    ``read_materials`` already writes; a value equal to Blender's own default (or the OpenPBR
+    default) is not reported, and a texture wired into one is.
+    """
+    from kur1ous import openpbr as openpbr_profile
+
+    inputs = {}
+    textures = {}
+    for input_name, socket_names in _BLENDER_OPENPBR_SOCKETS.items():
+        if input_name not in openpbr_profile.OPENPBR_INPUTS:
+            continue
+        if input_name in openpbr_profile.OPENPBR_TO_CANONICAL:
+            continue
+        socket = _find_socket(bsdf, socket_names)
+        if socket is None:
+            continue
+        source = next((link.from_node for link in tree.links if link.to_socket == socket), None)
+        if source is not None and getattr(source, "type", "") == "TEX_IMAGE":
+            image = getattr(source, "image", None)
+            path = getattr(image, "filepath", "")
+            if path:
+                textures[input_name] = str(path)
+            continue
+        default = getattr(socket, "default_value", None)
+        if default is None:
+            continue
+        if hasattr(default, "__len__"):
+            values = [float(component) for component in list(default)]
+            inputs[input_name] = values[:3] if len(values) == 4 else values
+        elif isinstance(default, bool):
+            inputs[input_name] = default
+        else:
+            inputs[input_name] = float(default)
+    defaults = dict(openpbr_profile.DEFAULTS)
+    defaults.update(_BLENDER_OPENPBR_DEFAULTS)
+    capture = openpbr_profile.from_openpbr(
+        inputs, textures, shader="principled", defaults=defaults
+    )
+    return capture.notes
 
 
 def _apply_material_def(bpy, slot, definition):
@@ -326,6 +411,13 @@ def _apply_material_def(bpy, slot, definition):
                 notes.append(f"cannot use {value!r} for {channel!r}")
         except Exception:
             notes.append(f"cannot set {channel!r} on the Principled BSDF")
+        if channel == "emission":
+            strength = _find_socket(bsdf, ("Emission Strength",))
+            if strength is not None:
+                try:
+                    strength.default_value = 1.0
+                except Exception:
+                    notes.append("cannot set the Principled emission strength")
 
     for channel, path in definition.textures.items():
         if channel in {"normal", "bump"}:
@@ -1071,7 +1163,7 @@ class BlenderPlugin(DccPlugin):
                 )
         return mesh
 
-    def read_materials(self, selection=None):
+    def read_materials(self, selection=None, notes=None):
         """Read this file's materials back out: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. Blender keeps a channel on a Principled BSDF input
@@ -1147,6 +1239,10 @@ class BlenderPlugin(DccPlugin):
                             textures[ch] = str(path)
                             colorspaces[ch] = "raw"
 
+            if notes is not None:
+                notes.extend(
+                    (material.name, note) for note in _blender_openpbr_notes(tree, bsdf)
+                )
             captured.append(
                 (
                     material.name,
@@ -1190,9 +1286,9 @@ def export_light(path, selection=None, name=None):
     return _PLUGIN.export_light(path, selection, name)
 
 
-def export_look(path, selection=None, name=None, texture_directory=None):
+def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
     """Capture the file's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
-    return _PLUGIN.export_look(path, selection, name, texture_directory)
+    return _PLUGIN.export_look(path, selection, name, texture_directory, notes=notes)
 
 
 def import_rig(path):

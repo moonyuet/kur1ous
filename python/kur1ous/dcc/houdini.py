@@ -298,12 +298,17 @@ class ShaderProfile:
     profile cannot express exactly — so a caller sees what it lost instead of guessing.
     """
 
-    def __init__(self, type_name, channels, texture_parms=None, texture_inputs=None, notes=None):
+    def __init__(
+        self, type_name, channels, texture_parms=None, texture_inputs=None, notes=None, factors=None
+    ):
         self.type_name = type_name
         self.channels = dict(channels)
         self.texture_parms = dict(texture_parms or {})
         self.texture_inputs = dict(texture_inputs or {})
         self.notes = dict(notes or {})
+        # canonical channel -> ((parm, value), ...) set when that channel is applied
+        # (e.g. emission_luminance = 1.0 so an emission colour is actually visible).
+        self.factors = dict(factors or {})
 
 
 #: The default: one Principled Shader per slot, textures as parm paths.
@@ -355,8 +360,41 @@ MATERIALX = ShaderProfile(
     },
 )
 
+#: OpenPBR surface: the MaterialX node Karma/Solaris provide and Houdini 22 ships as
+#: ``mtlxopen_pbr_surface``. The canonical model carries base colour, roughness, metallic,
+#: specular, normal, emission and opacity; everything else the node exposes is reported in a
+#: note rather than dropped.
+OPENPBR = ShaderProfile(
+    type_name="mtlxopen_pbr_surface",
+    channels={
+        "color": ("base_colorr", "base_colorg", "base_colorb"),
+        "roughness": ("specular_roughness",),
+        "metallic": ("base_metalness",),
+        "specular": ("specular_weight",),
+        "emission": ("emission_colorr", "emission_colorg", "emission_colorb"),
+        "opacity": ("geometry_opacity",),
+        "normal": ("geometry_normalx", "geometry_normaly", "geometry_normalz"),
+    },
+    texture_inputs={
+        "color": "base_color",
+        "roughness": "specular_roughness",
+        "metallic": "base_metalness",
+        "specular": "specular_weight",
+        "emission": "emission_color",
+        "opacity": "geometry_opacity",
+        "normal": "geometry_normal",
+    },
+    factors={"emission": (("emission_luminance", 1.0),)},
+    notes={
+        "bump": "mtlxopen_pbr_surface (OpenPBR) has no bump input; not carried by the profile",
+        "displacement": (
+            "mtlxopen_pbr_surface (OpenPBR) has no displacement input; not carried by the profile"
+        ),
+    },
+)
+
 #: Profiles by name, and the default.
-PROFILES = {"principled": PRINCIPLED, "materialx": MATERIALX}
+PROFILES = {"principled": PRINCIPLED, "materialx": MATERIALX, "openpbr": OPENPBR}
 DEFAULT_PROFILE = PRINCIPLED
 
 #: Kept for callers that referred to the type name directly.
@@ -510,6 +548,89 @@ def _ensure_image_node(material, path):
     return image
 
 
+#: OpenPBR surface input -> ``mtlxopen_pbr_surface`` parms. Probed on Houdini 22: colours are
+#: three parms (``*r``/``*g``/``*b``), vectors ``*x``/``*y``/``*z``.
+_HOUDINI_OPENPBR_PARMS = {
+    "base_weight": ("base_weight",),
+    "base_color": ("base_colorr", "base_colorg", "base_colorb"),
+    "base_metalness": ("base_metalness",),
+    "base_diffuse_roughness": ("base_diffuse_roughness",),
+    "specular_weight": ("specular_weight",),
+    "specular_color": ("specular_colorr", "specular_colorg", "specular_colorb"),
+    "specular_roughness": ("specular_roughness",),
+    "specular_roughness_anisotropy": ("specular_roughness_anisotropy",),
+    "specular_ior": ("specular_ior",),
+    "transmission_weight": ("transmission_weight",),
+    "transmission_color": ("transmission_colorr", "transmission_colorg", "transmission_colorb"),
+    "transmission_depth": ("transmission_depth",),
+    "transmission_scatter": ("transmission_scatterr", "transmission_scatterg", "transmission_scatterb"),
+    "transmission_scatter_anisotropy": ("transmission_scatter_anisotropy",),
+    "transmission_dispersion": ("transmission_dispersion_scale",),
+    "subsurface_weight": ("subsurface_weight",),
+    "subsurface_color": ("subsurface_colorr", "subsurface_colorg", "subsurface_colorb"),
+    "subsurface_radius": ("subsurface_radius",),
+    "subsurface_radius_scale": ("subsurface_radius_scaler", "subsurface_radius_scaleg", "subsurface_radius_scaleb"),
+    "subsurface_scatter_anisotropy": ("subsurface_scatter_anisotropy",),
+    "coat_weight": ("coat_weight",),
+    "coat_color": ("coat_colorr", "coat_colorg", "coat_colorb"),
+    "coat_roughness": ("coat_roughness",),
+    "coat_roughness_anisotropy": ("coat_roughness_anisotropy",),
+    "coat_ior": ("coat_ior",),
+    "coat_darkening": ("coat_darkening",),
+    "fuzz_weight": ("fuzz_weight",),
+    "fuzz_color": ("fuzz_colorr", "fuzz_colorg", "fuzz_colorb"),
+    "fuzz_roughness": ("fuzz_roughness",),
+    "thin_film_weight": ("thin_film_weight",),
+    "thin_film_thickness": ("thin_film_thickness",),
+    "thin_film_ior": ("thin_film_ior",),
+    "emission_color": ("emission_colorr", "emission_colorg", "emission_colorb"),
+    "emission_luminance": ("emission_luminance",),
+    "geometry_opacity": ("geometry_opacity",),
+    "geometry_thin_walled": ("geometry_thin_walled",),
+    "geometry_normal": ("geometry_normalx", "geometry_normaly", "geometry_normalz"),
+    "geometry_tangent": ("geometry_tangentx", "geometry_tangenty", "geometry_tangentz"),
+    "geometry_coat_normal": ("geometry_coat_normalx", "geometry_coat_normaly", "geometry_coat_normalz"),
+    "geometry_coat_tangent": ("geometry_coat_tangentx", "geometry_coat_tangenty", "geometry_coat_tangentz"),
+}
+
+
+def _read_openpbr_node(node, notes=None):
+    """Read a Houdini ``mtlxopen_pbr_surface`` through the shared OpenPBR profile."""
+    from kur1ous import openpbr as openpbr_profile
+
+    inputs = {}
+    for input_name, parm_names in _HOUDINI_OPENPBR_PARMS.items():
+        parms = [node.parm(name) for name in parm_names]
+        if any(parm is None for parm in parms):
+            continue
+        values = [parm.eval() for parm in parms]
+        if input_name == "geometry_normal" and all(abs(float(value)) < 1e-6 for value in values):
+            # The untouched default is not a normal value; only a real vector (or a wire) counts.
+            continue
+        inputs[input_name] = [float(value) for value in values] if len(values) == 3 else values[0]
+
+    textures = {}
+    for connection in node.inputConnections():
+        input_node = connection.inputNode()
+        filename = input_node.parm("file") or input_node.parm("filename")
+        if filename is None:
+            continue
+        path = str(filename.eval())
+        if path:
+            # MaterialX connections report the source output as inputName() and the destination
+            # input as outputName() (probed on Houdini 22); take whichever is a profile input.
+            candidate = connection.inputName()
+            if candidate not in _HOUDINI_OPENPBR_PARMS:
+                candidate = connection.outputName()
+            textures[candidate] = path
+
+    name = node.name()
+    capture = openpbr_profile.from_openpbr(inputs, textures, name=name, shader="openpbr")
+    if notes is not None:
+        notes.extend((name, note) for note in capture.notes)
+    return capture.material
+
+
 def _apply_material_def(hou, slot, definition, profile=None, reuse=True):
     """Point the material for ``slot`` at ``definition``; returns ``(node, notes)``."""
     profile = profile or DEFAULT_PROFILE
@@ -539,6 +660,10 @@ def _apply_material_def(hou, slot, definition, profile=None, reuse=True):
             notes.append(f"{profile.type_name} is missing {parms[0]!r} for {channel!r}")
         else:
             notes.append(f"cannot use {value!r} for {channel!r}")
+        for parm_name, factor in profile.factors.get(channel, ()):
+            parm = node.parm(parm_name)
+            if parm is not None:
+                parm.set(factor)
         if channel in profile.notes:
             notes.append(profile.notes[channel])
 
@@ -909,7 +1034,7 @@ class HoudiniPlugin(DccPlugin):
     def parent_name(self, mesh):
         return _layout_parent_name(mesh[1])
 
-    def read_materials(self, selection=None):
+    def read_materials(self, selection=None, notes=None):
         """Read `/mat` back into payload form: `(slot, Material)` pairs.
 
         The reverse of `_apply_material_def`. A slot *is* a `/mat` node's name, so the scene's
@@ -934,6 +1059,9 @@ class HoudiniPlugin(DccPlugin):
             )
             profile = PROFILES.get(profile_name) if profile_name else None
             if profile is None:
+                continue
+            if profile_name == "openpbr":
+                captured.append((node.name(), _read_openpbr_node(node, notes)))
                 continue
 
             values = {}
@@ -1405,9 +1533,9 @@ def export_light(path, selection=None, name=None):
     return _PLUGIN.export_light(path, selection, name)
 
 
-def export_look(path, selection=None, name=None, texture_directory=None):
+def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
-    return _PLUGIN.export_look(path, selection, name, texture_directory)
+    return _PLUGIN.export_look(path, selection, name, texture_directory, notes=notes)
 
 
 def _joint_sop_code(entries):

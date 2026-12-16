@@ -20,6 +20,7 @@ python tests/test_plugin_conformance.py  # every registered plugin implements th
 python tests/test_cache.py               # .krsf frames, the range and the dedupe maths
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
+python tests/test_openpbr.py               # OpenPBR profile: mapping, notes, document, look workflow
 python tests/test_pointcloud.py       # .krspt points, validation and the 0x0C kind
 python tests/test_volume.py           # .krsvol references and move detection
 python tests/test_texture.py          # .krstx KTX2 payloads and bundle embedding
@@ -118,6 +119,21 @@ DCC-specific behaviour worth protecting (Maya restores the caller's selection an
 the texture to the colour channel; Blender drives the Principled BSDF sockets; Max
 replaces the sub-material in place and leaves unbound slots alone), the skip when a
 resolver does not cover a hash, and that `strict=True` refuses a partial resolver.
+
+## OpenPBR look profile test
+
+`python tests\test_openpbr.py` is DCC-free: the mapping tables, unmapped reporting, emission
+luminance handling, the JSON document form, and the look workflow with textures resolved to
+content addresses. `tests/dcc/openpbr_look.py` drives the same round trip in each live host:
+build the OpenPBR material on apply, change one unmapped input (coat weight), capture with
+`export_look(..., notes=...)`, resolve the texture, and build the material from the payload.
+
+| DCC | command |
+|-----|---------|
+| Maya 2027 | `mayapy tests\dcc\openpbr_look.py` |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\openpbr_look.py` |
+| Houdini 22 | `hython tests\dcc\openpbr_look.py` |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\openpbr_look.py -v 1 -listenerlog tmp\max_openpbr.log` |
 
 ## What a slot name is
 

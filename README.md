@@ -39,7 +39,7 @@ between hosts.
 | | format | state |
 |---|---|---|
 | Model + geometry | `.krsm` / `.krsgeo` | **4 DCCs** — canonical hash, corner UVs, per-face slots |
-| Look + materials | `.krsz` / `.krsmt` | **4 DCCs** — content-addressed textures, store-backed resolver |
+| Look + materials | `.krsz` / `.krsmt` | **4 DCCs** — content-addressed textures, store-backed resolver, OpenPBR look profile |
 | Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **4 DCCs** |
 | Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
 | Animation | `.krsa` | capture in **4**, apply in **3** |

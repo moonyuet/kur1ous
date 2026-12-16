@@ -486,11 +486,14 @@ class DccPlugin(ABC):
         """Apply a payload of that shape to a mesh. Returns the mesh."""
         raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
 
-    def read_materials(self, selection=None):
+    def read_materials(self, selection=None, notes=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 
         The reverse of applying a look, and the one thing that cannot be shared: a host decides
         where a channel value lives. Whatever it returns is what `export_look` writes.
+        When ``notes`` is a list, a host that captured an OpenPBR material appends a ``(slot, note)``
+        pair for every OpenPBR input the canonical material cannot carry (see ``kur1ous.openpbr``);
+        the look still exports, and the gaps are explicit.
         """
         raise NotImplementedError(f"material capture is not implemented for {self.name} yet")
 
@@ -878,7 +881,7 @@ class DccPlugin(ABC):
             caches.append(cache)
         return caches
 
-    def export_library(self, path, name=None, selection=None):
+    def export_library(self, path, name=None, selection=None, notes=None):
         """Write a `.krsl` palette from the materials this scene already resolved.
 
         Each material becomes a preset named after its **slot**, kind `.krsmt`, addressed by the
@@ -895,7 +898,8 @@ class DccPlugin(ABC):
         store = MaterialStore(directory)
         presets = []
         used: set = set()
-        for slot, material in self.read_materials(selection):
+        captured = self.read_materials(selection) if notes is None else self.read_materials(selection, notes=notes)
+        for slot, material in captured:
             # A palette's names must be unique, and a host may report one shader name for several
             # slots (Maya does when the look created placeholders). Suffix rather than drop: the
             # preset still describes a material, just one whose name needed disambiguation.
@@ -911,7 +915,7 @@ class DccPlugin(ABC):
         library.save(path)
         return library
 
-    def export_look(self, path, selection=None, name=None, texture_directory=None):
+    def export_look(self, path, selection=None, name=None, texture_directory=None, notes=None):
         """Capture this scene's materials as a `.krsz` look plus a `.krsmt` per material.
 
         The export-side counterpart of `import_look`: what `read_materials` reads becomes a look
@@ -919,13 +923,16 @@ class DccPlugin(ABC):
         no hand-written map. Payloads are written to `<look>_materials/` beside the look. Given a
         `texture_directory`, captured texture paths become content addresses, so the images travel
         too. Returns the `MaterialStore` holding everything.
+        When ``notes`` is a list, a host that captured an OpenPBR material appends a ``(slot, note)``
+        pair for every OpenPBR input the canonical material cannot carry, so the loss is explicit.
         """
         from kur1ous.store import MaterialStore
 
         stem = os.path.splitext(os.path.basename(path))[0]
         directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
         store = MaterialStore(directory, textures=texture_directory)
-        store.write_look(path, self.read_materials(selection), name=name, textures=store.textures)
+        captured = self.read_materials(selection) if notes is None else self.read_materials(selection, notes=notes)
+        store.write_look(path, captured, name=name, textures=store.textures)
         return store
 
     def export_combo(
