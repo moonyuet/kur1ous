@@ -49,10 +49,10 @@ had to repair twice is what a second list would invite.
 
 **Services and tooling**
 
-- [ ] **Tooling** — Nuke parity (excluded from build/deploy by decision, so this is a decision
-  as much as a task). `kur1ous verify`, `plan`, and `assign` CLI commands landed alongside
-  `hash`/`inspect`/`diff`; `docs/architecture.md` and the format index were refreshed 2026-12-02.
-  *Done when* Nuke parity is either implemented or reaffirmed as excluded in writing.
+**Tooling — settled (2026-12-16).** Nuke parity is reaffirmed as excluded from build/deploy by
+decision, written in `docs/architecture.md`, the layer table below and `pyproject.toml`. The CLI is
+complete: `hash`, `inspect`, `diff`, `verify`, `plan`, `assign` — so this item's own done-condition
+was already met and it left the open list in the 2026-12-16 audit.
 
 **Prioritized fixes (2026-12-13 review)**
 
@@ -68,13 +68,14 @@ EditBone/data-textures/pose-bones). The remaining medium/low items are scheduled
 - [ ] **Core robustness, validation & spec alignment (Medium)** — iterative `kur1ous-diff`
   backtrack and OOM guard, `kur1ous-index` `rewrite_container` bounds check before allocating,
   checked `u64` sums in `kur1ous-cache`, checked `Shape::at` and negative-index guard in Python
-  `blend`, non-finite float validation in `blend`/`animation`/`rig`/`layout` plus `Track::sample(NaN)`
-  and unsorted key rejection, `encode_geometry` empty `attributes=[]`/`uv_sets=[]` normalization,
+  `blend`, crate-level non-finite validation in `blend`/`animation`/`rig`/`layout` (the Python JSON boundary
+  already refuses NaN there) plus `Track::sample(NaN)` and unsorted key rejection (unsorted keys
+  are still accepted), `encode_geometry` empty `attributes=[]`/`uv_sets=[]` normalization,
   `krsly` identity-transform omission, `krsb` empty-set validation, `krsa` fixture, and `Cargo.toml`
   cleanup. *Done when* every crate validates non-finite inputs, avoids OOM/stack-overflow on large
   or malformed inputs, and matches its spec.
-- [ ] **Store, scripts & packaging polish (Medium/Low)** — `TextureStore` underscore UDIM regex,
-  stat-cache persistence, and Windows `normcase`; `scripts/build_wheel.sh` macOS Blender path,
+- [ ] **Store, scripts & packaging polish (Medium/Low)** — `TextureStore` underscore UDIM regex and
+  Windows `normcase` (the stat cache already exists: `.kur1ous_textures.json`, keyed by size and `mtime_ns`); `scripts/build_wheel.sh` macOS Blender path,
   space-safe quoting, and clean dry-run; `scripts/build_wheel.ps1` dry-run, `KUR1OUS_PYTHON`, and
   comma `-Dcc`; cross-platform `.githooks/pre-push`; bump `kur1ous.__version__` to `0.1.1`; wire
   `test_layout_schema()` in `tests/test_python_api.py` and clean up `mkdtemp` leaks. *Done when*
@@ -649,7 +650,7 @@ the same materials, and the bundled form carries them all.
 | Texture addressing | **done** | files addressed by SHA-256 of their bytes; KTX2 payloads travel as `.krstx` members and embed in `.krsc` bundles beside `.krsmt` |
 | Payload compression | **done** | belongs to the store, not the payload: `kur1ous-index` supports transparent zlib per-record compression keeping the uncompressed SHA-256 address, used by `MaterialStore` and `verify` |
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
-| Nuke parity | stub | excluded from build/deploy by decision |
+| Nuke parity | **excluded by decision** | reaffirmed 2026-12-16 in writing; the stub stays out of the build |
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
 | Pre-push gate | **done** | `.githooks/pre-push` runs `cargo test --workspace` and the DCC-free suites; `.github/workflows/ci.yml` runs the same gate on every push and pull request, so it is visible and not only local. Four red pushes in this project motivated it |
 | CLI | **done** | `hash`, `inspect`, `diff`, `verify`, `plan`, and `assign` |
@@ -726,9 +727,10 @@ Ordered by dependency, not by size:
 8. **FX cache (`.krsf`) — done.** Format, Python API, fixture, per-vertex attributes (`.krsgeo`
    bit 3), bundled form (`Cache::bundle` / `unpack`), and `export_cache` verified in Maya, Blender,
    and Houdini (`tests/dcc/cache_capture.py`). Point clouds and volumes landed 2026-12-16.
-9. **Light rig** — the stub becomes real; natural companion to camera/shot work.
-10. **Tooling** — Nuke parity and an `assign`/`plan` CLI; the architecture and format docs were
-    refreshed 2026-12-02.
+9. **Light rig (`.krsx`) — done.** The stub became real: v1 schema, fixture, Python API, and
+    create/read in all four hosts (`studio_soft.krsx`).
+10. **Tooling — settled (2026-12-16).** Nuke parity is excluded from build/deploy by written
+    decision; the CLI (`hash`, `inspect`, `diff`, `verify`, `plan`, `assign`) is complete.
 
 ## Decisions that block work
 
