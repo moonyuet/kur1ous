@@ -99,6 +99,26 @@ inputs, and `export_look(..., notes=None)` forwards the list; the look still exp
 Tests: `tests/test_openpbr.py` (DCC-free: mapping, notes, emission, document, store workflow) and
 `tests/dcc/openpbr_look.py` (the round trip in Maya, Blender, Houdini and 3ds Max).
 
+## Specular/glossiness look profile
+
+The same `.krsmt` payload also carries the classic specular/glossiness workflow. A material
+using that workflow sets the `shader` hint to `specular_glossiness` (aliases:
+`specularGlossiness`, `specgloss`, `specular_gloss`). The canonical bridge is:
+
+| spec/gloss input | canonical channel | conversion |
+|---|---|---|
+| `diffuse` | `color` | direct (also accepted as `color`) |
+| `glossiness` | `roughness` | `roughness = 1 - glossiness` |
+| `specular` | `specular` | colour/scalar reflectance |
+| `normal` | `normal` | direct |
+| `emission` | `emission` | direct |
+| `opacity` | `opacity` | direct |
+
+`diffuse` and `glossiness` are accepted as aliases when such a material is captured; OpenPBR
+materials continue to use `color`/`roughness` with the `openpbr` hint. A host that cannot express
+one of these inputs reports it as an application note. Enigma renders both profiles through the
+same Look pass, with glossiness converted to roughness and specular treated as an F0 colour.
+
 ## API
 
 - **Rust** — `kur1ous_material::Material`: `new`, `with_value`, `with_texture`, `with_shader`,
