@@ -370,27 +370,67 @@ class DccPlugin(ABC):
     def camera_scene_transform(self, camera, row_vector=None):
         """A camera's canonical placement in this host's axes and units.
 
-        Every host was repeating this expression with its own three arguments. What each host
-        still owns is its parm names — the part that genuinely differs — not the conversion.
-        ``row_vector`` overrides the plugin's own convention, because a host's camera parm can
-        disagree with its node transforms: Houdini's `setParmTransform` takes a row-vector matrix
-        while the obj transforms around it do not.
+        Camera transforms differ from mesh placements: a mesh has geometry in the
+        host's axis convention, while a camera's local frame is a camera frame.
+        The canonical `.krscam` convention is +X right, +Y up and +Z forward;
+        Blender/Maya/Max/Houdini cameras look down local -Z, so the local frame is
+        flipped through 180° about local Y. The host world axes are then changed
+        with a left-multiplied change of basis (not the model-layout conjugation),
+        and the translation is converted to host units.
         """
-        return canonical_matrix_to_scene(
-            camera.transform,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
+        matrix = list(camera.transform)
+        if self.up_axis.upper() == "Z":
+            # C * M_canonical: scene (x, y, z) = (canonical x, -canonical z, canonical y)
+            matrix = [
+                *matrix[0:4],
+                *[-value for value in matrix[8:12]],
+                *matrix[4:8],
+                *matrix[12:16],
+            ]
+        elif self.up_axis.upper() != "Y":
+            raise ValueError(f"unsupported camera up axis {self.up_axis!r}")
+        unit = self.metres_per_unit()
+        if unit:
+            for row in range(3):
+                matrix[row * 4 + 3] /= unit
+        # Host camera local -Z forward -> canonical +Z forward.
+        for row in range(4):
+            matrix[row * 4] = -matrix[row * 4]
+            matrix[row * 4 + 2] = -matrix[row * 4 + 2]
+        use_row_vector = self.row_vector if row_vector is None else row_vector
+        if use_row_vector:
+            matrix = [matrix[column * 4 + row] for row in range(4) for column in range(4)]
+        return matrix
 
     def camera_canonical_transform(self, flat, row_vector=None):
-        """A host placement, back in canonical space. See `camera_scene_transform`."""
-        return scene_matrix_to_canonical(
-            flat,
-            self.up_axis,
-            self.metres_per_unit(),
-            self.row_vector if row_vector is None else row_vector,
-        )
+        """A host camera placement, back in canonical camera space.
+
+        This is the inverse of :meth:`camera_scene_transform`: transpose a row-vector
+        host matrix, normalize the host camera's -Z forward to canonical +Z, apply
+        ``C⁻¹`` to the world axes, and convert host units to canonical metres.
+        """
+        use_row_vector = self.row_vector if row_vector is None else row_vector
+        matrix = list(flat)
+        if use_row_vector:
+            matrix = [matrix[column * 4 + row] for row in range(4) for column in range(4)]
+        for row in range(4):
+            matrix[row * 4] = -matrix[row * 4]
+            matrix[row * 4 + 2] = -matrix[row * 4 + 2]
+        if self.up_axis.upper() == "Z":
+            # C⁻¹: canonical (x, y, z) = (scene x, scene z, -scene y)
+            matrix = [
+                *matrix[0:4],
+                *matrix[8:12],
+                *[-value for value in matrix[4:8]],
+                *matrix[12:16],
+            ]
+        elif self.up_axis.upper() != "Y":
+            raise ValueError(f"unsupported camera up axis {self.up_axis!r}")
+        unit = self.metres_per_unit()
+        if unit:
+            for row in range(3):
+                matrix[row * 4 + 3] *= unit
+        return matrix
 
     def clip_to_scene(self, metres):
         """Canonical metres as this host's scene units."""

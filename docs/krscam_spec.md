@@ -47,6 +47,25 @@ payload is JSON inside the shared container (`docs/krs_spec.md`).
 }
 ```
 
+## Camera frame
+
+A `.krscam` transform is a **camera world placement** with the canonical local frame:
+
+- local **+X** right
+- local **+Y** up
+- local **+Z** forward
+
+The placement is a column-vector, row-major 4x4 (translation in the fourth column), like
+`.krsly`. Most DCCs (Blender, Maya, 3ds Max, Houdini) look down camera-local **−Z**, so a host
+exporter maps its local −Z forward to canonical +Z (a 180° rotation about local Y) and converts
+its world axes with a **left-multiplied** change of basis. Camera conversion is therefore not the
+same as mesh-instance conjugation used for `.krsly`: a mesh's local geometry axes are converted
+with the scene basis, while a camera's local axes are a camera frame. `DccPlugin.camera_scene_transform`
+/ `camera_canonical_transform` implement the conversions in both directions.
+
+`.krscam` files written before this convention was implemented may point in the wrong direction;
+re-export them from the source DCC.
+
 ## Conventions
 
 - **Canonical space** — right-handed, Y-up, metres, exactly as `.krsly`. A DCC converts at
