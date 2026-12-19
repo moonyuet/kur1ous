@@ -1239,6 +1239,31 @@ class BlenderPlugin(DccPlugin):
                             textures[ch] = str(path)
                             colorspaces[ch] = "raw"
 
+            # Principled keeps an emission colour even when Emission Strength is
+            # zero (Blender's default).  The canonical material has no strength
+            # field, so a zero-strength emitter must not become a glowing
+            # material; for a non-unit strength fold it into the colour.
+            if "emission" in values or "emission" in textures:
+                strength_socket = _find_socket(bsdf, ("Emission Strength",))
+                strength = (
+                    float(getattr(strength_socket, "default_value", 1.0))
+                    if strength_socket is not None
+                    else 1.0
+                )
+                if strength <= 0.0:
+                    values.pop("emission", None)
+                    textures.pop("emission", None)
+                    colorspaces.pop("emission", None)
+                elif strength != 1.0:
+                    if "emission" in values:
+                        values["emission"] = [
+                            float(component) * strength for component in values["emission"]
+                        ]
+                    elif notes is not None:
+                        notes.append(
+                            (material.name, "emission strength folded into texture is not representable")
+                        )
+
             if notes is not None:
                 notes.extend(
                     (material.name, note) for note in _blender_openpbr_notes(tree, bsdf)
