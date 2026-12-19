@@ -45,3 +45,22 @@ All new v1 fields carry serde defaults so v0 provisional `.krsx` payloads still 
 - **Rust**: `kur1ous_light::{Light, LightRig, identity}` (`VERSION = 1`).
 - **Python**: `kur1ous.light.{Light, LightRig}` (`encode`, `decode`, `save`, `load`, `address`).
 - **DCC**: `DccPlugin.{import_light, export_light}` and host primitives in `maya`, `blender`, `houdini`, `max`.
+
+## Host light kinds
+
+The canonical kinds are `area`, `directional`, `point`, `spot` and `dome`. There is **no separate
+`ambient` kind**: `dome` is the environment/ambient light kind, and the DCCs' ambient/sky lights map
+to it.
+
+| canonical kind | Maya 2027 | Blender 5.2 | Houdini 22 | 3ds Max 2027 |
+|---|---|---|---|---|
+| `directional` | `directionalLight` | `SUN` | `hlight` (`light_type=distant`) | `DirectionalLight` / `TargetDirectionalLight` |
+| `point` | `pointLight` | `POINT` | `hlight` (`light_type=point`) | `OmniLight` |
+| `area` | `areaLight` (`width`, `height`) | `AREA` (`width`, `height`, `spread`) | `hlight` (`light_type=grid`/`disk`/`sphere`/`tube`/`line`, `width`, `height`) | `Free_Area` / `Target_Area` (`width`, `length`) |
+| `spot` | `spotLight` (`coneAngle`, `penumbraAngle`) | `SPOT` (`cone_angle`, `penumbra_angle`) | `hlight` with `coneenable` (`coneangle`, `conedelta`) | `FreeSpot` / `TargetSpot` (`falloff`, `hotspot`) |
+| `dome` | `ambientLight`, or `aiSkyDomeLight` when mtoa is loaded | imported as `AREA` — Blender has no dome/ambient **light object**, and a World environment is not captured, so an imported dome reads back as `area` | `envlight` | `Skylight` |
+
+Exported dimensions are canonical metres (`area` `width`/`height`); each host converts at its own
+scene units. `spread` is carried by Blender's `AREA` light; Maya's `areaLight` has no `spread`
+attribute, and Houdini and 3ds Max export `None` for it. `tests/dcc/light_roundtrip.py` verifies
+spot, directional, point, area and dome in all four hosts (Blender's dome as its AREA adapter).

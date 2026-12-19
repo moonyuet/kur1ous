@@ -596,6 +596,20 @@ _MAX_OPENPBR_DEFAULTS = {
 }
 
 
+def _is_light_class(rt, node, class_names):
+    """Whether ``node`` is any of the named 3ds Max light classes (missing ones are skipped)."""
+    for class_name in class_names:
+        candidate = getattr(rt, class_name, None)
+        if candidate is None:
+            continue
+        try:
+            if rt.isKindOf(node, candidate):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _max_bitmap(rt, path, colorspace):
     """A Bitmaptexture for ``path`` with the channel's gamma, or None when it cannot load."""
     try:
@@ -1140,6 +1154,13 @@ class MaxPlugin(DccPlugin):
             node = rt.FreeSpot()
         elif kind == "directional":
             node = rt.DirectionalLight()
+        elif kind == "area":
+            maker = getattr(rt, "Free_Area", None)
+            node = maker() if maker is not None else rt.OmniLight()
+        elif kind == "dome":
+            # Max's own ambient/sky light: 3ds Max calls it Skylight; canonical calls it dome.
+            maker = getattr(rt, "Skylight", None)
+            node = maker() if maker is not None else rt.OmniLight()
         else:
             node = rt.OmniLight()
         node.name = name or light.name or "kur1ous_light"
@@ -1157,6 +1178,14 @@ class MaxPlugin(DccPlugin):
                 node.hotspot = hotspot
             if rt.isProperty(node, "falloff"):
                 node.falloff = float(light.cone_angle)
+        if kind == "area":
+            # 3ds Max Free_Area/Target_Area call the emitter dimensions width and length.
+            for property_name, value in (("width", light.width), ("length", light.height)):
+                if value is not None and rt.isProperty(node, property_name):
+                    try:
+                        setattr(node, property_name, self.clip_to_scene(value))
+                    except Exception:
+                        pass
         flat = self.light_scene_transform(light)
         node.transform = rt.Matrix3(
             rt.Point3(flat[0], flat[1], flat[2]),
@@ -1174,6 +1203,11 @@ class MaxPlugin(DccPlugin):
             kind = "spot"
         elif rt.isKindOf(node, rt.DirectionalLight) or rt.isKindOf(node, rt.TargetDirectionalLight):
             kind = "directional"
+        elif _is_light_class(rt, node, ("Free_Area", "Target_Area")):
+            kind = "area"
+        elif _is_light_class(rt, node, ("Skylight",)):
+            # Max's ambient/sky light is the canonical dome.
+            kind = "dome"
         else:
             kind = "point"
 
@@ -1187,6 +1221,16 @@ class MaxPlugin(DccPlugin):
             hotspot = float(node.hotspot)
             kwargs["cone_angle"] = falloff
             kwargs["penumbra_angle"] = max(0.0, falloff - hotspot)
+        elif kind == "area":
+            # 3ds Max Free_Area/Target_Area carry the emitter size as width and length.
+            if rt.isProperty(node, "width"):
+                width = float(node.width)
+                if width > 0.0:
+                    kwargs["width"] = self.clip_from_scene(width)
+            if rt.isProperty(node, "length"):
+                height = float(node.length)
+                if height > 0.0:
+                    kwargs["height"] = self.clip_from_scene(height)
 
         matrix = node.transform
         return Light(

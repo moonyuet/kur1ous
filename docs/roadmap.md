@@ -12,7 +12,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four; OpenPBR look profile done (2026-12-16); MaterialX adapter proposed |
 | Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
-| Light rig | `.krsx` | `0x04` | **done** — v1 schema, fixture, Python API, and create/read in 4 DCCs |
+| Light rig | `.krsx` | `0x04` | **done** — v1 schema, fixture, Python API, and create/read in 4 DCCs; directional, point, area and dome (ambient) lights export, including Maya area sizes and Max `Free_Area`/`Skylight` (2026-12-19) |
 | Rig / skeleton | `.krsr` | `0x09` | **done** — member, fixture, Python API, and create/read in all four hosts, verified by a standing suite |
 | Animation | `.krsa` | `0x0A` | **done** — member, binding, Python API, sampling, one format for joints and shape keys; capture in all four hosts (Houdini as a cache), apply in Maya, Blender and 3ds Max |
 | Blend shapes | `.krsb` | `0x0E` | **done** — member, fixture, binding and Python API; shapes are per-vertex offsets a mesh is driven by |
@@ -80,7 +80,7 @@ EditBone/data-textures/pose-bones). The remaining medium/low items are scheduled
   negative indices, Blender multi-instance material naming / non-metre child-bone unit scale /
   evaluated depsgraph in `export_cache`, Maya `worldSpace=True` on camera/light / `displacement`
   read / `key_transform` scale, Max `read_materials` normal/bump/displacement / `MultiMaterial`
-  descent / area+dome lights, and `create_model_mesh` honoring layout node `name` across hosts.
+  descent, and `create_model_mesh` honoring layout node `name` across hosts.
   *Done when* all four live host suites pass and the remaining per-host fidelity gaps are closed.
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
@@ -732,7 +732,10 @@ Ordered by dependency, not by size:
    bit 3), bundled form (`Cache::bundle` / `unpack`), and `export_cache` verified in Maya, Blender,
    and Houdini (`tests/dcc/cache_capture.py`). Point clouds and volumes landed 2026-12-16.
 9. **Light rig (`.krsx`) — done.** The stub became real: v1 schema, fixture, Python API, and
-    create/read in all four hosts (`studio_soft.krsx`).
+    create/read in all four hosts (`studio_soft.krsx`). Directional, point, area and dome
+    (the ambient/environment kind) export from every host; Maya area `width`/`height` and 3ds Max
+    `Free_Area`/`Target_Area`/`Skylight` were mapped on 2026-12-19 (`tests/dcc/light_roundtrip.py`).
+    Blender has no dome light object: imported domes are its `AREA` adapter and read back as `area`.
 10. **Tooling — settled (2026-12-16).** Nuke parity is excluded from build/deploy by written
     decision; the CLI (`hash`, `inspect`, `diff`, `verify`, `plan`, `assign`) is complete.
   11. **OpenPBR look profile — done (2026-12-16).** `kur1ous.openpbr` maps the canonical channels

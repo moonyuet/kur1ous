@@ -167,6 +167,16 @@ is written by the Rust crate (`cargo run -p kur1ous-fixtures --bin gen-fixtures`
 loaded and compared against the rig the Python API builds, so the two implementations must
 agree exactly.
 
+## Light tests (`.krsx`)
+
+`tests/dcc/light_roundtrip.py` builds a rig with spot, directional, point, area and dome lights,
+imports it into the host, exports the created lights, and checks kinds, intensity, colour, area
+`width`/`height`, the spot cone and canonical positions. Dome is the canonical ambient/environment
+kind: Maya `ambientLight`, Houdini `envlight` and 3ds Max `Skylight` map to it; Blender has no dome
+light object and reads its imported dome back as its `AREA` adapter (`area`). 3ds Max
+`Free_Area`/`Target_Area` map to `area` and `Skylight` to `dome`; Maya's `areaLight`
+`width`/`height` are exported.
+
 ## Layout tests (`.krsly` hand-off)
 
 `import_layout(path, models=None)` places each layout node's model at its canonical

@@ -101,14 +101,25 @@ def main():
         key.transform[11] = -3.0
 
         fill = Light("fill_dir", kind="directional", intensity=0.75, color=(0.5, 0.75, 1.0))
+        point = Light("rim_point", kind="point", intensity=1.25, color=(0.2, 0.4, 1.0))
+        area = Light(
+            "area_soft",
+            kind="area",
+            intensity=2.0,
+            color=(1.0, 0.9, 0.8),
+            width=1.2,
+            height=0.8,
+        )
+        dome = Light("dome_env", kind="dome", intensity=0.5, color=(0.3, 0.4, 0.6))
+        lights = [key, fill, point, area, dome]
 
         source = os.path.join(root, "studio.krsx")
-        LightRig("studio", lights=[key, fill]).save(source)
+        LightRig("studio", lights=lights).save(source)
 
         created = module.import_light(source)
         check(
-            f"{name} created both lights",
-            sorted(created) == ["fill_dir", "key_spot"],
+            f"{name} created every light",
+            sorted(created) == sorted(light.name for light in lights),
             f"{sorted(created)}",
         )
 
@@ -116,26 +127,59 @@ def main():
         read_back = os.path.join(root, "read_back.krsx")
         rig = module.export_light(read_back)
         by_name = {light.name: light for light in rig.lights}
-        check(f"{name} exported both lights", sorted(by_name) == ["fill_dir", "key_spot"], f"{sorted(by_name)}")
+        check(
+            f"{name} exported every light",
+            sorted(by_name) == sorted(light.name for light in lights),
+            f"{sorted(by_name)}",
+        )
 
         got_key = by_name["key_spot"]
-        check(f"{name} key kind", got_key.kind == "spot", got_key.kind)
-        check(f"{name} key intensity", abs(got_key.intensity - 3.0) <= 1e-3, f"{got_key.intensity}")
-        check(f"{name} key color", close(got_key.color, (1.0, 0.5, 0.25), 1e-2), f"{got_key.color}")
+        check(f"{name} spot kind", got_key.kind == "spot", got_key.kind)
+        check(f"{name} spot intensity", abs(got_key.intensity - 3.0) <= 1e-3, f"{got_key.intensity}")
+        check(f"{name} spot color", close(got_key.color, (1.0, 0.5, 0.25), 1e-2), f"{got_key.color}")
         check(
-            f"{name} key cone angle",
+            f"{name} spot cone angle",
             got_key.cone_angle is not None and abs(got_key.cone_angle - 45.0) <= 0.1,
             f"{got_key.cone_angle}",
         )
         check(
-            f"{name} key position in canonical space",
+            f"{name} spot position in canonical space",
             close((got_key.transform[3], got_key.transform[7], got_key.transform[11]), (2.0, 1.5, -3.0), 1e-3),
             f"{(got_key.transform[3], got_key.transform[7], got_key.transform[11])}",
         )
 
         got_fill = by_name["fill_dir"]
-        check(f"{name} fill kind", got_fill.kind == "directional", got_fill.kind)
-        check(f"{name} fill intensity", abs(got_fill.intensity - 0.75) <= 1e-3, f"{got_fill.intensity}")
+        check(f"{name} directional kind", got_fill.kind == "directional", got_fill.kind)
+        check(f"{name} directional intensity", abs(got_fill.intensity - 0.75) <= 1e-3, f"{got_fill.intensity}")
+        check(f"{name} directional color", close(got_fill.color, (0.5, 0.75, 1.0), 1e-2), f"{got_fill.color}")
+
+        got_point = by_name["rim_point"]
+        check(f"{name} point kind", got_point.kind == "point", got_point.kind)
+        check(f"{name} point intensity", abs(got_point.intensity - 1.25) <= 1e-3, f"{got_point.intensity}")
+        check(f"{name} point color", close(got_point.color, (0.2, 0.4, 1.0), 1e-2), f"{got_point.color}")
+
+        got_area = by_name["area_soft"]
+        check(f"{name} area kind", got_area.kind == "area", got_area.kind)
+        check(f"{name} area intensity", abs(got_area.intensity - 2.0) <= 1e-3, f"{got_area.intensity}")
+        check(f"{name} area color", close(got_area.color, (1.0, 0.9, 0.8), 1e-2), f"{got_area.color}")
+        check(
+            f"{name} area width",
+            got_area.width is not None and abs(got_area.width - 1.2) <= 1e-2,
+            f"{got_area.width}",
+        )
+        check(
+            f"{name} area height",
+            got_area.height is not None and abs(got_area.height - 0.8) <= 1e-2,
+            f"{got_area.height}",
+        )
+
+        got_dome = by_name["dome_env"]
+        # Blender has no dome light object: its adapter builds the dome as an AREA light, and it
+        # reads back as an area. Every other host has a native ambient/dome light.
+        expected_dome_kind = "area" if name == "blender" else "dome"
+        check(f"{name} dome kind", got_dome.kind == expected_dome_kind, got_dome.kind)
+        check(f"{name} dome intensity", abs(got_dome.intensity - 0.5) <= 1e-3, f"{got_dome.intensity}")
+        check(f"{name} dome color", close(got_dome.color, (0.3, 0.4, 0.6), 1e-2), f"{got_dome.color}")
 
         print("LIGHT-ROUNDTRIP-OK")
     finally:

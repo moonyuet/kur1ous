@@ -1017,6 +1017,12 @@ class MayaPlugin(DccPlugin):
                 cmds.setAttr(f"{shape}.coneAngle", float(light.cone_angle))
             if light.penumbra_angle is not None:
                 cmds.setAttr(f"{shape}.penumbraAngle", float(light.penumbra_angle))
+        if node_type == "areaLight":
+            # Maya 2027 areaLight has width/height in scene linear units (no spread attribute).
+            if light.width is not None and cmds.attributeQuery("width", node=shape, exists=True):
+                cmds.setAttr(f"{shape}.width", self.clip_to_scene(light.width))
+            if light.height is not None and cmds.attributeQuery("height", node=shape, exists=True):
+                cmds.setAttr(f"{shape}.height", self.clip_to_scene(light.height))
         cmds.xform(transform, matrix=self.light_scene_transform(light))
         return transform
 
@@ -1043,6 +1049,17 @@ class MayaPlugin(DccPlugin):
             if node_type == "spotLight"
             else None
         )
+        width = None
+        height = None
+        if node_type == "areaLight":
+            if cmds.attributeQuery("width", node=node, exists=True):
+                raw_width = float(cmds.getAttr(f"{node}.width"))
+                if raw_width > 0.0:
+                    width = self.clip_from_scene(raw_width)
+            if cmds.attributeQuery("height", node=node, exists=True):
+                raw_height = float(cmds.getAttr(f"{node}.height"))
+                if raw_height > 0.0:
+                    height = self.clip_from_scene(raw_height)
         return Light(
             name=_layout_name(transform),
             kind=kind,
@@ -1051,6 +1068,8 @@ class MayaPlugin(DccPlugin):
             color=(float(color_rgb[0]), float(color_rgb[1]), float(color_rgb[2])),
             cone_angle=cone_angle,
             penumbra_angle=penumbra_angle,
+            width=width,
+            height=height,
             transform=self.light_canonical_transform(
                 cmds.xform(transform, query=True, matrix=True)
             ),
