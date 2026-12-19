@@ -1010,6 +1010,13 @@ class MayaPlugin(DccPlugin):
             float(light.color[2]),
             type="double3",
         )
+        if light.color_map:
+            try:
+                file_node = cmds.shadingNode("file", asTexture=True, name=f"{label}_color_map")
+                cmds.setAttr(f"{file_node}.fileTextureName", light.color_map, type="string")
+                cmds.connectAttr(f"{file_node}.outColor", f"{shape}.color", force=True)
+            except Exception:
+                pass
         if cmds.attributeQuery("aiExposure", node=shape, exists=True):
             cmds.setAttr(f"{shape}.aiExposure", float(light.exposure))
         if node_type == "spotLight":
@@ -1034,6 +1041,18 @@ class MayaPlugin(DccPlugin):
         node_type = cmds.objectType(node)
         kind = self._MAYA_LIGHT_KINDS.get(node_type, "point")
         color_rgb = cmds.getAttr(f"{node}.color")[0]
+        color_map = None
+        try:
+            sources = cmds.listConnections(f"{node}.color", source=True, destination=False) or []
+        except Exception:  # pragma: no cover - unreadable connection
+            sources = []
+        file_node = next((source for source in sources if cmds.nodeType(source) == "file"), None)
+        if file_node is not None:
+            map_path = cmds.getAttr(file_node + ".fileTextureName")
+            if map_path:
+                color_map = str(map_path)
+                # A driven attribute reads back as black; the map now carries the colour.
+                color_rgb = (1.0, 1.0, 1.0)
         exposure = (
             float(cmds.getAttr(f"{node}.aiExposure"))
             if cmds.attributeQuery("aiExposure", node=node, exists=True)
@@ -1068,6 +1087,7 @@ class MayaPlugin(DccPlugin):
             color=(float(color_rgb[0]), float(color_rgb[1]), float(color_rgb[2])),
             cone_angle=cone_angle,
             penumbra_angle=penumbra_angle,
+            color_map=color_map,
             width=width,
             height=height,
             transform=self.light_canonical_transform(

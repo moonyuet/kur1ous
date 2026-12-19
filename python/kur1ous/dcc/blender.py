@@ -377,6 +377,60 @@ def _blender_openpbr_notes(tree, bsdf):
     return capture.notes
 
 
+def _blender_light_color_map(tree):
+    """The image path driving a light's Emission Colour through its node tree, if any."""
+    if tree is None:
+        return None
+    emission = next((node for node in tree.nodes if node.bl_idname == "ShaderNodeEmission"), None)
+    if emission is None:
+        return None
+    seen = set()
+    pending = [emission.inputs["Color"]]
+    while pending:
+        socket = pending.pop(0)
+        if id(socket) in seen:
+            continue
+        seen.add(id(socket))
+        for link in tree.links:
+            if link.to_socket != socket:
+                continue
+            source = link.from_node
+            if source.type == "TEX_IMAGE":
+                image = getattr(source, "image", None)
+                path = getattr(image, "filepath", "")
+                if path:
+                    return str(path)
+            else:
+                pending.extend(list(link.from_node.inputs))
+    return None
+
+
+def _blender_wire_light_color_map(bpy, data, path):
+    """Wire a colour-map image into a light's Emission Colour (Blender 5.2 light nodes)."""
+    try:
+        data.use_nodes = True
+    except Exception:
+        pass
+    tree = getattr(data, "node_tree", None)
+    if tree is None:
+        return
+    emission = next((node for node in tree.nodes if node.bl_idname == "ShaderNodeEmission"), None)
+    output = next((node for node in tree.nodes if node.bl_idname == "ShaderNodeOutputLight"), None)
+    if emission is None:
+        emission = tree.nodes.new("ShaderNodeEmission")
+    if output is None:
+        output = tree.nodes.new("ShaderNodeOutputLight")
+    if not any(link.to_node is output for link in tree.links):
+        tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    image = bpy.data.images.load(path, check_existing=True)
+    texture = next((node for node in tree.nodes if node.name == "kur1ous_color_map"), None)
+    if texture is None:
+        texture = tree.nodes.new("ShaderNodeTexImage")
+        texture.name = "kur1ous_color_map"
+    texture.image = image
+    tree.links.new(texture.outputs["Color"], emission.inputs["Color"])
+
+
 def _apply_material_def(bpy, slot, definition):
     """Build ``definition`` as a Blender material; returns ``(material, notes)``."""
     material = bpy.data.materials.get(slot) if slot else None
@@ -833,6 +887,13 @@ class BlenderPlugin(DccPlugin):
 
         data.energy = float(light.intensity)
         data.color = tuple(float(c) for c in light.color[:3])
+        if light.color_temperature is not None:
+            if hasattr(data, "use_temperature"):
+                data.use_temperature = True
+            if hasattr(data, "temperature"):
+                data.temperature = float(light.color_temperature)
+        if light.color_map:
+            _blender_wire_light_color_map(bpy, data, light.color_map)
         if hasattr(data, "exposure"):
             data.exposure = float(light.exposure)
         if blender_type == "AREA":
@@ -866,6 +927,13 @@ class BlenderPlugin(DccPlugin):
             view_layer.update()
         data = node.data
         kind = self._BLENDER_LIGHT_KINDS.get(data.type, "point")
+        color_map = None
+        tree = getattr(data, "node_tree", None)
+        if tree is not None and bool(getattr(data, "use_nodes", False)):
+            color_map = _blender_light_color_map(tree)
+        color_temperature = None
+        if bool(getattr(data, "use_temperature", False)):
+            color_temperature = float(getattr(data, "temperature", 0.0) or 0.0)
         kwargs = {}
         if data.type == "AREA":
             kwargs["width"] = self.clip_from_scene(data.size)
@@ -885,6 +953,8 @@ class BlenderPlugin(DccPlugin):
             intensity=float(data.energy),
             exposure=float(getattr(data, "exposure", 0.0)),
             color=tuple(float(c) for c in data.color[:3]),
+            color_map=color_map,
+            color_temperature=color_temperature,
             transform=self.light_canonical_transform(
                 [float(node.matrix_world[i][j]) for i in range(4) for j in range(4)]
             ),

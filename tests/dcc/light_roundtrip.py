@@ -26,6 +26,12 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
 
 from kur1ous.light import Light, LightRig  # noqa: E402
 
+TINY_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c6300010000050001"
+    "0d0a2db40000000049454e44ae426082"
+)
+
 _FAILURES = []
 
 
@@ -95,6 +101,10 @@ def main():
     name, module, select = host()
     root = tempfile.mkdtemp(prefix=f"kur1ous_light_{name}_")
     try:
+        image = os.path.join(root, "light_color.png")
+        with open(image, "wb") as handle:
+            handle.write(TINY_PNG)
+
         key = Light("key_spot", kind="spot", intensity=3.0, color=(1.0, 0.5, 0.25), cone_angle=45.0, penumbra_angle=10.0)
         key.transform[3] = 2.0
         key.transform[7] = 1.5
@@ -102,6 +112,13 @@ def main():
 
         fill = Light("fill_dir", kind="directional", intensity=0.75, color=(0.5, 0.75, 1.0))
         point = Light("rim_point", kind="point", intensity=1.25, color=(0.2, 0.4, 1.0))
+        mapped = Light(
+            "mapped_point",
+            kind="point",
+            intensity=1.0,
+            color=(1.0, 1.0, 1.0),
+            color_map=image,
+        )
         area = Light(
             "area_soft",
             kind="area",
@@ -109,9 +126,10 @@ def main():
             color=(1.0, 0.9, 0.8),
             width=1.2,
             height=0.8,
+            color_temperature=4200.0,
         )
         dome = Light("dome_env", kind="dome", intensity=0.5, color=(0.3, 0.4, 0.6))
-        lights = [key, fill, point, area, dome]
+        lights = [key, fill, point, mapped, area, dome]
 
         source = os.path.join(root, "studio.krsx")
         LightRig("studio", lights=lights).save(source)
@@ -158,6 +176,17 @@ def main():
         check(f"{name} point intensity", abs(got_point.intensity - 1.25) <= 1e-3, f"{got_point.intensity}")
         check(f"{name} point color", close(got_point.color, (0.2, 0.4, 1.0), 1e-2), f"{got_point.color}")
 
+        got_mapped = by_name["mapped_point"]
+        check(f"{name} mapped point kind", got_mapped.kind == "point", got_mapped.kind)
+        check(f"{name} mapped point color", close(got_mapped.color, (1.0, 1.0, 1.0), 1e-2), f"{got_mapped.color}")
+        check(
+            f"{name} mapped point color map",
+            got_mapped.color_map is not None
+            and os.path.normcase(os.path.normpath(got_mapped.color_map))
+            == os.path.normcase(os.path.normpath(image)),
+            f"{got_mapped.color_map}",
+        )
+
         got_area = by_name["area_soft"]
         check(f"{name} area kind", got_area.kind == "area", got_area.kind)
         check(f"{name} area intensity", abs(got_area.intensity - 2.0) <= 1e-3, f"{got_area.intensity}")
@@ -172,6 +201,19 @@ def main():
             got_area.height is not None and abs(got_area.height - 0.8) <= 1e-2,
             f"{got_area.height}",
         )
+        expected_temperature = 4200.0 if name in ("blender", "max") else None
+        if expected_temperature is None:
+            check(
+                f"{name} area color temperature is not carried (no host light property)",
+                got_area.color_temperature is None,
+                f"{got_area.color_temperature}",
+            )
+        else:
+            check(
+                f"{name} area color temperature",
+                got_area.color_temperature is not None and abs(got_area.color_temperature - 4200.0) <= 1.0,
+                f"{got_area.color_temperature}",
+            )
 
         got_dome = by_name["dome_env"]
         # Blender has no dome light object: its adapter builds the dome as an AREA light, and it

@@ -52,6 +52,24 @@ def test_round_trip_is_exact():
     assert (key.transform[3], key.transform[7], key.transform[11]) == (2.0, 3.0, 2.0)
 
 
+def test_color_map_and_temperature_round_trip():
+    light = Light(
+        "warm",
+        kind="area",
+        color_temperature=4000.0,
+        color_map="textures/warm.png",
+        width=1.0,
+        height=1.0,
+    )
+    decoded = LightRig.decode(LightRig("r", lights=[light]).encode())
+    assert decoded.lights[0] == light
+    assert decoded.lights[0].color_map == "textures/warm.png"
+    assert decoded.lights[0].color_temperature == 4000.0
+    payload = light.to_dict()
+    assert payload["color_map"] == "textures/warm.png"
+    assert payload["color_temperature"] == 4000.0
+
+
 def test_defaults_and_spot_parameters():
     light = Light("spot1", kind="spot", cone_angle=45.0, penumbra_angle=5.0, spread=90.0)
     assert light.intensity == 1.0
@@ -76,6 +94,7 @@ def test_invalid_parameters_are_refused():
         ("color", lambda l: setattr(l, "color", (1.0, -0.2, 1.0)), "color"),
         ("width", lambda l: setattr(l, "width", 0.0), "width"),
         ("cone_angle", lambda l: setattr(l, "cone_angle", 210.0), "cone_angle"),
+        ("color_map", lambda l: setattr(l, "color_map", " "), "color_map"),
         ("penumbra_angle", lambda l: setattr(l, "penumbra_angle", -2.0), "penumbra_angle"),
     ):
         light = Light("bad", kind="spot")

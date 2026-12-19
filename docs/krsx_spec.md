@@ -30,6 +30,7 @@ bundled into `.krsc` combos.
 | `exposure`          | float             | `0.0`           | exposure stops (`2^exposure`)                       |
 | `color`             | `[float; 3]`      | `[1, 1, 1]`     | linear RGB tint (`>= 0`)                            |
 | `color_temperature` | float / null      | omitted         | Kelvin (`> 0`)                                      |
+| `color_map`         | string / null     | omitted         | colour-map texture reference: content address or path |
 | `width`             | float / null      | omitted         | emitter width in canonical metres (`> 0`)           |
 | `height`            | float / null      | omitted         | emitter height in canonical metres (`> 0`)          |
 | `cone_angle`        | float / null      | omitted         | spotlight outer cone angle in degrees `(0, 180]`    |
@@ -64,3 +65,23 @@ Exported dimensions are canonical metres (`area` `width`/`height`); each host co
 scene units. `spread` is carried by Blender's `AREA` light; Maya's `areaLight` has no `spread`
 attribute, and Houdini and 3ds Max export `None` for it. `tests/dcc/light_roundtrip.py` verifies
 spot, directional, point, area and dome in all four hosts (Blender's dome as its AREA adapter).
+
+### Colour, colour maps and colour temperature
+
+`color` — the flat linear RGB tint — exports and imports in all four hosts (`tests/dcc/light_roundtrip.py`
+checks it for every configured light).
+
+`color_map` is the optional colour-map reference (a texture content address or path, like the
+`textures` references in `.krsmt`). Each host maps it to its own colour map:
+
+| canonical | Maya 2027 | Blender 5.2 | Houdini 22 | 3ds Max 2027 |
+|---|---|---|---|---|
+| `color_map` | a `file` texture wired to the light's `.color` | an Image Texture wired to Emission `Color` in the light's node tree | `light_texture` (`hlight`), `env_map` (`envlight`) | `projectorMap`; `Skylight` uses `sky_color_map` |
+
+When a map drives the colour, `color` is exported as the flat tint (Maya reads a driven
+attribute as black, so it exports neutral white there).
+
+`color_temperature` exports/imports where the host exposes a light-temperature property:
+Blender (`use_temperature` + `temperature`) and 3ds Max area lights (`useKelvin` + `kelvin`).
+Maya and Houdini light nodes have no such property, so the field is omitted on export there.
+An empty `color_map` string is refused on encoding; a Kelvin value must be positive when present.

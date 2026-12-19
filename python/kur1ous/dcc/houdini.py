@@ -1305,6 +1305,11 @@ class HoudiniPlugin(DccPlugin):
             node.parm("light_exposure").set(float(light.exposure))
         if node.parmTuple("light_color") is not None:
             node.parmTuple("light_color").set(tuple(float(c) for c in light.color[:3]))
+        if light.color_map:
+            map_parm = "env_map" if node_type == "envlight" else "light_texture"
+            parm = node.parm(map_parm)
+            if parm is not None:
+                parm.set(light.color_map)
         node.setParmTransform(hou.Matrix4(self.light_scene_transform(light)))
         return node
 
@@ -1326,6 +1331,13 @@ class HoudiniPlugin(DccPlugin):
                 kind = "point"
 
         color_tuple = node.parmTuple("light_color").eval() if node.parmTuple("light_color") else (1.0, 1.0, 1.0)
+        map_parm = "env_map" if node.type().name() == "envlight" else "light_texture"
+        color_map = None
+        map_parameter = node.parm(map_parm)
+        if map_parameter is not None:
+            raw_map = str(map_parameter.eval())
+            if raw_map:
+                color_map = raw_map
         kwargs = {}
         if kind == "area":
             if node.parm("areasize1") is not None:
@@ -1344,6 +1356,7 @@ class HoudiniPlugin(DccPlugin):
             intensity=float(node.parm("light_intensity").eval()) if node.parm("light_intensity") else 1.0,
             exposure=float(node.parm("light_exposure").eval()) if node.parm("light_exposure") else 0.0,
             color=(float(color_tuple[0]), float(color_tuple[1]), float(color_tuple[2])),
+            color_map=color_map,
             transform=self.light_canonical_transform(_world_matrix(node), row_vector=False),
             **kwargs,
         )

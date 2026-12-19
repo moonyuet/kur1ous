@@ -34,6 +34,7 @@ class Light:
     exposure: float = 0.0
     color: Tuple[float, float, float] = (1.0, 1.0, 1.0)
     color_temperature: Optional[float] = None
+    color_map: Optional[str] = None
     width: Optional[float] = None
     height: Optional[float] = None
     cone_angle: Optional[float] = None
@@ -55,6 +56,8 @@ class Light:
             value = getattr(self, key)
             if value is not None:
                 data[key] = float(value)
+        if self.color_map is not None:
+            data["color_map"] = str(self.color_map)
         return data
 
     @classmethod
@@ -70,6 +73,7 @@ class Light:
             intensity=float(data.get("intensity", 1.0)),
             exposure=float(data.get("exposure", 0.0)),
             color=(float(raw_color[0]), float(raw_color[1]), float(raw_color[2])),
+            color_map=(str(data["color_map"]) if data.get("color_map") is not None else None),
             transform=list(transform) if transform is not None else list(IDENTITY),
             **kwargs,
         )

@@ -1172,6 +1172,28 @@ class MaxPlugin(DccPlugin):
                 float(light.color[1]) * 255.0,
                 float(light.color[2]) * 255.0,
             )
+        if light.color_map:
+            texture = _max_bitmap(rt, light.color_map, "srgb")
+            if texture is not None:
+                if kind == "dome" and rt.isProperty(node, "sky_color_map"):
+                    try:
+                        node.sky_color_map = texture
+                        if rt.isProperty(node, "sky_color_map_on"):
+                            node.sky_color_map_on = True
+                    except Exception:
+                        pass
+                elif rt.isProperty(node, "projectorMap"):
+                    try:
+                        node.projectorMap = texture
+                    except Exception:
+                        pass
+        if light.color_temperature is not None and rt.isProperty(node, "kelvin"):
+            try:
+                node.kelvin = float(light.color_temperature)
+                if rt.isProperty(node, "useKelvin"):
+                    node.useKelvin = True
+            except Exception:
+                pass
         if kind == "spot" and light.cone_angle is not None:
             hotspot = max(0.0, float(light.cone_angle) - float(light.penumbra_angle or 0.0))
             if rt.isProperty(node, "hotspot"):
@@ -1215,6 +1237,30 @@ class MaxPlugin(DccPlugin):
         if rt.isProperty(node, "rgb"):
             rgb = node.rgb
             color = (float(rgb.r) / 255.0, float(rgb.g) / 255.0, float(rgb.b) / 255.0)
+        color_map = None
+        if kind == "dome":
+            if rt.isProperty(node, "sky_color_map"):
+                mapping = node.sky_color_map
+                enabled = True
+                if rt.isProperty(node, "sky_color_map_on"):
+                    enabled = bool(node.sky_color_map_on)
+                if mapping and enabled:
+                    path = _map_filename(mapping)
+                    if path:
+                        color_map = path
+        elif rt.isProperty(node, "projectorMap"):
+            mapping = node.projectorMap
+            if mapping:
+                path = _map_filename(mapping)
+                if path:
+                    color_map = path
+        color_temperature = None
+        if rt.isProperty(node, "useKelvin") and rt.isProperty(node, "kelvin"):
+            try:
+                if bool(node.useKelvin):
+                    color_temperature = float(node.kelvin)
+            except Exception:
+                color_temperature = None
         kwargs = {}
         if kind == "spot" and rt.isProperty(node, "falloff") and rt.isProperty(node, "hotspot"):
             falloff = float(node.falloff)
@@ -1238,6 +1284,8 @@ class MaxPlugin(DccPlugin):
             kind=kind,
             intensity=float(node.multiplier) if rt.isProperty(node, "multiplier") else 1.0,
             color=color,
+            color_map=color_map,
+            color_temperature=color_temperature,
             transform=self.light_canonical_transform(_flat_matrix(matrix)),
             **kwargs,
         )

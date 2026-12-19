@@ -46,6 +46,10 @@ pub struct Light {
     /// Optional correlated colour temperature in Kelvin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_temperature: Option<f32>,
+    /// Optional colour-map reference: a texture content address or path, like the texture
+    /// references in `.krsmt`. A host wires it to drive the light's colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_map: Option<String>,
     /// Physical emitter width in canonical metres (area lights).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
@@ -76,6 +80,7 @@ impl Light {
             exposure: 0.0,
             color: default_color(),
             color_temperature: None,
+            color_map: None,
             width: None,
             height: None,
             cone_angle: None,
@@ -102,6 +107,11 @@ impl Light {
             }
             if c < 0.0 {
                 return Err(EncodeError::Negative("color", c));
+            }
+        }
+        if let Some(color_map) = &self.color_map {
+            if color_map.trim().is_empty() {
+                return Err(EncodeError::EmptyColorMap);
             }
         }
         for (label, opt) in [
@@ -184,6 +194,7 @@ pub enum EncodeError {
     Negative(&'static str, f32),
     NotPositive(&'static str, f32),
     OutOfRange(&'static str, f32),
+    EmptyColorMap,
     Json(kur1ous_index::MemberError),
 }
 
@@ -200,6 +211,7 @@ impl std::fmt::Display for EncodeError {
             Self::OutOfRange(what, value) => {
                 write!(f, "light {what} must be in (0, 180], got {value}")
             }
+            Self::EmptyColorMap => write!(f, "light color_map is empty"),
             Self::Json(e) => e.fmt(f),
         }
     }
@@ -304,5 +316,28 @@ mod tests {
                 other => panic!("expected validation error for {expected}, got {other:?}"),
             }
         }
+    }
+
+
+    #[test]
+    fn a_color_map_and_temperature_round_trip() {
+        let mut light = Light::new("warm", "area");
+        light.color_map = Some("textures/warm.png".into());
+        light.color_temperature = Some(4000.0);
+        let rig = LightRig::new("rig", vec![light.clone()]);
+        let decoded = LightRig::decode(&rig.encode().expect("encodes")).expect("decodes");
+        assert_eq!(decoded.lights[0], light);
+        assert_eq!(decoded.lights[0].color_map.as_deref(), Some("textures/warm.png"));
+        assert_eq!(decoded.lights[0].color_temperature, Some(4000.0));
+    }
+
+    #[test]
+    fn an_empty_color_map_is_refused() {
+        let mut light = Light::new("mapped", "point");
+        light.color_map = Some("   ".into());
+        assert!(matches!(
+            LightRig::new("rig", vec![light]).encode().unwrap_err(),
+            EncodeError::EmptyColorMap
+        ));
     }
 }

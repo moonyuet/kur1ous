@@ -176,6 +176,9 @@ kind: Maya `ambientLight`, Houdini `envlight` and 3ds Max `Skylight` map to it; 
 light object and reads its imported dome back as its `AREA` adapter (`area`). 3ds Max
 `Free_Area`/`Target_Area` map to `area` and `Skylight` to `dome`; Maya's `areaLight`
 `width`/`height` are exported.
+It also checks a light's `color_map` (Maya file colour, Blender light node tree, Houdini
+`light_texture`, Max `projectorMap`) and `color_temperature` where the host has a light
+temperature property (Blender, 3ds Max area).
 
 ## Layout tests (`.krsly` hand-off)
 
