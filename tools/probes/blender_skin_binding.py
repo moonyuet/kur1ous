@@ -9,13 +9,14 @@ even if write and read were consistently wrong. Expected: even vertices weighted
 vertices 0.1 hip / 0.6 spine / 0.3 arm_l.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import bpy
 
 from kur1ous.dcc import blender as module
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 WEIGHTS = {
     "joints": ["hip", "spine", "arm_l"],
     "influences": 3,

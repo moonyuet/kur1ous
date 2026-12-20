@@ -9,8 +9,9 @@ orientation. So rather than reason further, this runs four routes against the sa
 what each produces, next to Maya's emitted corners.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import bpy
 from mathutils import Matrix
 
@@ -18,7 +19,7 @@ from kur1ous.rig import Joint, Rig
 from kur1ous.dcc import blender as module
 from kur1ous.dcc._layout import _matmul_4x4
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 ANGLE = 0.4363323129985824  # 25 degrees
 ROTATION = [
     __import__("math").cos(ANGLE), 0.0, -__import__("math").sin(ANGLE), 0.0,

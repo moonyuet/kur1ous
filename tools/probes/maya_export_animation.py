@@ -4,7 +4,7 @@ Run: python tools/probe.py maya tools/probes/maya_export_animation.py
 """
 import os, sys, tempfile
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import maya.standalone
 maya.standalone.initialize(name="python")
 from maya import cmds

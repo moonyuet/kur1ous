@@ -6,8 +6,9 @@ A primitive committed without being exercised is the failure this project keeps 
 that compiles and is invisible. So this keys one joint at three frames and reads the keys back.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import maya.standalone
 maya.standalone.initialize(name="python")
 from maya import cmds

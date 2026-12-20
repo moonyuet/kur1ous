@@ -7,8 +7,9 @@ parent - so the case worth testing is a child read without its parent in the lis
 silently skipped those would return roots only and look perfectly healthy.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import pymxs
 
 rt = pymxs.runtime
@@ -23,7 +24,7 @@ def check(label, condition, detail=""):
         FAILURES.append(label)
 
 
-created = _PLUGIN.import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+created = _PLUGIN.import_rig(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 print(f"TARGETS created {sorted(created)}", flush=True)
 
 step = "all three, from the imported handles"
@@ -59,7 +60,7 @@ check("agrees with read_skeleton about which joints exist",
 
 # A second scene. Resolution that depended on what was imported first would pass the checks above and
 # fail here, which is the point of a stress test rather than another happy path.
-second = _PLUGIN.import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+second = _PLUGIN.import_rig(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 second_targets = _PLUGIN.animation_targets(list(second.values()))
 print(f"TARGETS second rig: {sorted(second_targets)}", flush=True)
 check("a second rig resolves all three of its own joints",

@@ -6,8 +6,9 @@ The fixture puts the hip 0.95 m above the origin, so a canonical bake must say 0
 own units are - the conversion read_skeleton already does.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 
 from kur1ous.dcc.max import _PLUGIN
 FAILURES = []
@@ -21,12 +22,12 @@ def check(label, condition, detail=""):
 
 from kur1ous.rig import Rig
 
-created = _PLUGIN.import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+created = _PLUGIN.import_rig(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 # A bake needs something keyed to bake over: the reader reports an empty read for an unkeyed scene,
 # which is right, and the earlier version of this probe assumed a full-timeline bake instead.
 from kur1ous.rig import Joint
 
-rig = Rig.load(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+rig = Rig.load(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 hip_joint = rig.joint("hip")
 # Two poses, because a key is written when the assigned value *differs*: one call at the rest pose
 # creates nothing, the same no-op rule that made the apply path need keys_transform.

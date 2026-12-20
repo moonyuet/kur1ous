@@ -146,7 +146,7 @@ def main():
     resolver = {
         SKIN: MaterialDef(
             values={"color": (0.8, 0.2, 0.2), "roughness": 0.35, "metallic": 1.0},
-            textures={"color": "D:/kur1ous/tmp/skin_albedo.png"},
+            textures={"color": "textures/skin_albedo.png"},
             name="skin",
         ),
         EYES: {"values": {"color": (0.1, 0.2, 0.9)}},
@@ -169,7 +169,7 @@ def main():
     )
     check(
         "the albedo texture is set on the material",
-        skin.parm("basecolor_texture").eval() == "D:/kur1ous/tmp/skin_albedo.png"
+        skin.parm("basecolor_texture").eval() == "textures/skin_albedo.png"
         and skin.parm("basecolor_useTexture").eval() == 1,
         f"{skin.parm('basecolor_texture').eval()}",
     )

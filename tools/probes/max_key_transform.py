@@ -8,15 +8,16 @@ key to the final pose until the flow started handing the matrix to key_transform
 first. So the check is the curve, not the key count: three poses must evaluate as three heights.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import pymxs
 
 rt = pymxs.runtime
 from kur1ous.dcc.max import _PLUGIN
 from kur1ous.rig import Joint
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 FAILURES = []
 
 

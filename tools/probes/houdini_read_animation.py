@@ -7,8 +7,9 @@ cook, read the skeleton. The fixture puts the hip 0.95 m above the origin and ro
 that is what a canonical bake has to report - a number the reader cannot get right by accident.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 
 from kur1ous.dcc.houdini import _PLUGIN, import_rig
 
@@ -21,7 +22,7 @@ def check(label, condition, detail=""):
         FAILURES.append(label)
 
 
-created = import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+created = import_rig(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 joints = created["hip"]
 print("JOINT sop:", joints.path(), flush=True)
 

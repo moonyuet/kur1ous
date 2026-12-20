@@ -299,7 +299,7 @@ canonical space with their own up axis, so a Y-up destination and a Z-up source
 are directly comparable.
 
 ```powershell
-$env:KUR1OUS_HANDOFF_DIR  = "D:\kur1ous\tmp\handoff"
+$env:KUR1OUS_HANDOFF_DIR  = "$PWD\tmp\handoff"
 $env:KUR1OUS_HANDOFF_MODE = "export"   # run all four harnesses (commands above)
 $env:KUR1OUS_HANDOFF_MODE = "import"   # run all four harnesses again
 python tests\dcc\compare_handoff.py

@@ -8,14 +8,15 @@ suite would run: import the fixture, key a bone canonically, read the channels b
 what comes out is canonical rather than a pose bone\'s rest-relative location.
 """
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import bpy
 
 from kur1ous.rig import Joint
 from kur1ous.dcc import blender as module
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 FAILURES = []
 
 

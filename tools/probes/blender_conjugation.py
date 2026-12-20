@@ -9,15 +9,16 @@ helper against that number, and then tests the inverse by going out and back.
 """
 import math
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import bpy
 from mathutils import Matrix
 
 from kur1ous.rig import Joint
 from kur1ous.dcc import blender as module
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 FAILURES = []
 
 

@@ -3,7 +3,8 @@
 Run: python tools/probe.py max tools/probes/max_weights_live.py   (read ALL of it)
 """
 import sys
-sys.path.insert(0, r"D:\kur1ous\python")
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import pymxs
 rt = pymxs.runtime
 from kur1ous.dcc.max import _PLUGIN

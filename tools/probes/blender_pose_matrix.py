@@ -9,15 +9,16 @@ canonical pose implies, so the difference is visible instead of inferred.
 """
 import math
 import sys
+import os
 
-sys.path.insert(0, r"D:\kur1ous\python")
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import bpy
 from mathutils import Matrix
 
 from kur1ous.rig import Joint, Rig
 from kur1ous.dcc import blender as module
 
-FIXTURE = r"D:\kur1ous\tests\fixtures\hero_rig.krsr"
+FIXTURE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr"))
 _ANGLE = math.radians(25.0)
 ROTATION = [
     math.cos(_ANGLE), 0.0, -math.sin(_ANGLE), 0.0,

@@ -1,6 +1,6 @@
 """Run a probe inside a DCC and report what happened, without hiding anything.
 
-    python tools/probe.py houdini tools/probes/houdini_capture.py
+    python tools/probe.py houdini tools/probes/houdini_read_animation.py
 
 Why this exists. Three times in one session a probe failed and the failure was invisible: twice
 because the command that ran it filtered the output for words the exception did not contain - a

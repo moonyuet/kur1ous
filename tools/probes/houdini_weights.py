@@ -3,10 +3,11 @@
 Run: python tools/probe.py houdini tools/probes/houdini_weights.py
 """
 import sys
-sys.path.insert(0, r"D:\kur1ous\python")
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 from kur1ous.dcc.houdini import _PLUGIN, import_rig
 
-created = import_rig(r"D:\kur1ous\tests\fixtures\hero_rig.krsr")
+created = import_rig(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "fixtures", "hero_rig.krsr")))
 joints = created["hip"]
 container = joints.parent()
 skeleton = container.createNode("kinefx::skeleton", "skel")

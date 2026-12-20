@@ -8,7 +8,8 @@ binding. So: a control that binds straight away, one that forces evaluation firs
 binds an Editable Poly instead of an Editable Mesh.
 """
 import sys
-sys.path.insert(0, r"D:\kur1ous\python")
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import pymxs
 rt = pymxs.runtime
 

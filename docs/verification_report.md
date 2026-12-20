@@ -32,8 +32,7 @@ first one.
 * Shared path/write logic lives in `python/kur1ous/dcc/_export.py`
   (`plan_output_paths`, `write_pair`).
 * **Callers to migrate:** anything doing `model.name` / `model.geometry_size` must now
-  do `models[0].name` or iterate. Already updated: `import_maya.py`, `import_max.py`,
-  `import_houdini.py`. `nuke.py` was intentionally left returning a single `Model`
+  do `models[0].name` or iterate. Already updated: the host wrappers. `nuke.py` was intentionally left returning a single `Model`
   (a Nuke ReadGeo selection has no parent hierarchy).
 
 ### 1.2 3ds Max containers: handled in code, **not executed** here

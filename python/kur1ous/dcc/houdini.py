@@ -397,10 +397,6 @@ OPENPBR = ShaderProfile(
 PROFILES = {"principled": PRINCIPLED, "materialx": MATERIALX, "openpbr": OPENPBR}
 DEFAULT_PROFILE = PRINCIPLED
 
-#: Kept for callers that referred to the type name directly.
-_PRINCIPLED = PRINCIPLED.type_name
-
-
 def shader_profile(shader=None):
     """Resolve a shader profile from ``None``, a name, or a :class:`ShaderProfile`."""
     if shader is None:

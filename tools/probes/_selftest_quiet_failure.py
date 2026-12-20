@@ -6,7 +6,8 @@ exit code calls this a pass. Prints no PROBE-OK.
 Run: python tools/probe.py houdini tools/probes/_selftest_quiet_failure.py
 """
 import sys, traceback
-sys.path.insert(0, r"D:\kur1ous\python")
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "python")))
 import hou
 
 print("PROBE about to fail quietly")

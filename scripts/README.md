@@ -72,24 +72,16 @@ usage/setup error (nothing was installed).
 ### What actually ships
 
 The wheel contains only `kur1ous/**` — the package modules plus the Houdini HDA
-asset (16 files). `tests/` and `scripts/` are never packaged.
+asset. `tests/` and `scripts/` are never packaged.
 
-Development scratch inside the package *is* excluded, via `[tool.maturin] exclude`
-in `pyproject.toml`, because everything under `python-source` is otherwise
-packaged and would be copied into every DCC by this script:
-
-* `dcc/import_*.py` — the five manual harnesses. They run destructive code at
-  **import** time (`import_maya` calls `cmds.file(new=True)`, `import_max` calls
-  `resetMaxFile`), so `import kur1ous.dcc.import_maya` in a live session destroys
-  the scene; they also hard-code `D:\kur1ous` paths.
-* `dcc/backup/*.hda` — HDA history kept for reference.
-* `dcc/todo_list.md` — development notes.
-
-Patterns are written as filesystem paths relative to the project root
-(`python/kur1ous/...`); matching by wheel-archive path also works but maturin
-warns that it is deprecated. Re-installing with `--force-reinstall` removes files
-that were dropped from the wheel, so a stale DCC tree is cleaned up by re-running
-the script.
+Local HDA history under `python/kur1ous/dcc/backup/` is excluded via
+`[tool.maturin] exclude` in `pyproject.toml` (and ignored by git), because
+everything under `python-source` is otherwise packaged and would be copied into
+every DCC by this script. The exclude pattern is written as a filesystem path
+relative to the project root (`python/kur1ous/...`); matching by wheel-archive
+path also works but maturin warns that it is deprecated. Re-installing with
+`--force-reinstall` removes files that were dropped from the wheel, so a stale
+DCC tree is cleaned up by re-running the script.
 
 `-AllVersions` on a typical Windows box finds e.g. Maya 2027 (3.13) and 2025 (3.11),
 3ds Max 2027 (3.13) and 2026 (3.11), Houdini 22.0.429 (3.13), Blender 5.2 and 5.1
@@ -114,7 +106,7 @@ directory with **no launch flags and no elevation**:
 ```
 installed into C:\Users\Kayla\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons\modules
 verify: ok
-loaded: C:\Users\Kayla\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons\modules\kur1ous\__init__.py (v0.1.0)
+loaded: C:\Users\Kayla\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons\modules\kur1ous\__init__.py (v0.1.1)
 ```
 
 If a plain run still fails, the script retries with `--python-use-system-env` (which
@@ -160,7 +152,7 @@ mayapy -m pip install maturin        # or: python -m pip install maturin
 * **DCCs load the installed copy, not your checkout.** Editing `python/kur1ous` does
   nothing inside Maya/Blender/Houdini/3ds Max until the wheel is rebuilt and installed.
   Always read the `loaded:` line in the verification output; if it points at
-  `D:\kur1ous\python`, something (usually `PYTHONPATH`) is shadowing the install.
+  `<repo>\python`, something (usually `PYTHONPATH`) is shadowing the install.
 * **The wheel is abi3 (`cp311`)**, so one build serves Python 3.11, 3.12 and 3.13 DCCs —
   but not DCCs on Python 3.10 or older (Maya 2024 and earlier, for example). Those are
   skipped with a printed reason rather than failing the run.

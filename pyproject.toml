@@ -29,22 +29,15 @@ python-source = "python"
 bindings = "pyo3"
 
 # Dev-only files that must not ship inside the wheel. Everything under
-# python-source is packaged, so without this the deploy script copies these into
-# every DCC as well:
-#   * import_*.py — manual harnesses that run destructive code at IMPORT time
-#     (import_maya calls cmds.file(new=True), import_max calls resetMaxFile), so
-#     `import kur1ous.dcc.import_maya` in a live session destroys the scene; they
-#     also hard-code D:\kur1ous paths.
-#   * backup/    — HDA history kept for reference.
-#   * todo_list.md — development notes.
+# python-source is packaged, so without this the deploy script would copy local
+# HDA history into every DCC as well:
+#   * backup/ — HDA history kept for reference.
 #
 # Patterns are filesystem paths relative to the project root (the python-source
 # form). Matching by wheel-archive path also works today but maturin warns that
 # it is deprecated and will be removed.
 exclude = [
-    "python/kur1ous/dcc/import_*.py",
     "python/kur1ous/dcc/backup/*",
-    "python/kur1ous/dcc/todo_list.md",
 ]
 
 [tool.ruff]
