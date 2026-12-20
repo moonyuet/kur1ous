@@ -119,6 +119,42 @@ materials continue to use `color`/`roughness` with the `openpbr` hint. A host th
 one of these inputs reports it as an application note. Enigma renders both profiles through the
 same Look pass, with glossiness converted to roughness and specular treated as an F0 colour.
 
+## MaterialX interchange (`kur1ous.materialx`)
+
+MaterialX is an interchange graph, not the canonical format: the `.krs*` wire format never depends
+on it. `kur1ous.materialx` reads `.mtlx` documents (or in-memory `ElementTree` graphs) whose
+`open_pbr_surface` or `standard_surface` shaders map through the OpenPBR profile above into
+canonical `.krsmt` materials, and emits deterministic `.mtlx` documents from canonical materials
+or an existing `.krsz` look. It uses the Python standard library's XML support — no MaterialX
+runtime is required.
+
+**Import.** `import_mtlx(source, texture_store=None, base_directory=None, name=None)` accepts a
+file path, XML text, `Element`, or `ElementTree`, and returns a `MaterialXImport` whose
+`materials` are `MaterialXMaterial` items (`material`, `surface`, `inputs`, `textures`, `unmapped`,
+`unknown`, `unsupported_nodes`, `unresolved`, `notes`). `open_pbr_surface` inputs go straight to
+`kur1ous.openpbr`; `standard_surface` inputs are mapped onto OpenPBR inputs first (base colour,
+metalness, specular/roughness, transmission, subsurface, coat, sheen, thin film, emission,
+opacity, normal/tangent, …). MaterialX `<image>` (and `<tiledimage>`) references — including a
+simple `<normalmap>` wrapping an image — are resolved through `TextureStore` to content addresses
+(the image is copied into the store's directory); with no store the existing file is still hashed
+to its address. A missing file, a URL or `op:` reference, or a content address with no store is
+kept as written and listed in `unresolved`/`notes`. A node driving an input that is not an image
+(e.g. `mix`) is listed in `unsupported_nodes`/`notes`; inputs OpenPBR does not know are listed as
+`unknown`.
+
+**Export.** `export_mtlx(material, name=None, surface="open_pbr_surface", texture_store=None)`
+converts through `kur1ous.openpbr` and writes a deterministic document (input order preserved,
+image nodes first, `surfacematerial` last). Content-address texture references are resolved back to
+file paths through `texture_store`; an address the store cannot resolve stays as written and is
+reported in `unresolved`/`notes`. `surface="standard_surface"` emits the same material through the
+standard-surface profile; canonical channels OpenPBR cannot express (`bump`, `displacement`) are
+reported in `unmapped`/`notes`. `export_look_mtlx(look, resolver, …)` emits one document per bound
+material of a `.krsz` look (missing bindings go to `missing`/`notes`), and
+`write_look_mtlx(look, resolver, directory, …)` writes `<slot>.mtlx` files.
+
+`tests/test_materialx.py` covers both surface profiles, content-addressed textures, `.krsmt` round
+trips, unsupported nodes, unresolved textures, in-memory graphs and emission from a look.
+
 ## API
 
 - **Rust** — `kur1ous_material::Material`: `new`, `with_value`, `with_texture`, `with_shader`,

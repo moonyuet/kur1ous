@@ -9,7 +9,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Layer | Extension | Kind | State |
 |---|---|---|---|
 | Mesh / geometry | `.krsm` + `.krsgeo` | `0x02` | **done** — canonically hashed, corner UVs, per-face material slots, skin weights, per-vertex attributes, corner normals (bit 4), named UV sets (bit 5), verified in 4 DCCs |
-| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four; OpenPBR look profile done (2026-12-16); MaterialX adapter proposed |
+| Look / material binding | `.krsz` | `0x03` | **done** — assignment + apply in 4 DCCs, `.krsmt` payloads, store-backed resolver, content-addressed textures, capture (DCC → look) in 4 DCCs, the overwrite flag in all four; OpenPBR look profile (2026-12-16) and MaterialX `.mtlx` adapter (2026-12-20); host `.mtlx` flows and Enigma acceptance pending |
 | Layout | `.krsly` | `0x07` | **done** — import in 4 DCCs, capture (DCC → file), a node can name a camera |
 | Camera | `.krscam` | `0x08` | **done** — create/read in 4 DCCs, conversions in `dcc/camera.py`, placed by `import_layout` |
 | Light rig | `.krsx` | `0x04` | **done** — v1 schema, fixture, Python API, and create/read in 4 DCCs; directional, point, area and dome (ambient) lights export, including Maya area sizes and Max `Free_Area`/`Skylight`, plus light `color_map` and colour temperature where hosts expose it (2026-12-19) |
@@ -32,13 +32,15 @@ had to repair twice is what a second list would invite.
 
 **Assets and members**
 
-- [ ] **MaterialX / OpenPBR interchange** — add a `kur1ous.materialx` adapter for `.mtlx`
-  documents, mapping `open_pbr_surface` and `standard_surface` inputs onto the OpenPBR profile and
-  canonical `.krsmt` channels with content-addressed textures, without making the `.krs*` wire
-  format depend on MaterialX. *Done when* an OpenPBR MaterialX graph with color, roughness,
-  metallic, specular, normal, emission and opacity round-trips through `.krsmt`, can be emitted
-  from an existing look, and renders all channels in Enigma with unsupported nodes or unresolved
-  textures reported explicitly.
+- [ ] **MaterialX host adapters & Enigma acceptance** — the `kur1ous.materialx` adapter is
+  done (2026-12-20): `.mtlx` documents and in-memory graphs with `open_pbr_surface` or
+  `standard_surface` map through `kur1ous.openpbr` into `.krsmt` with content-addressed
+  textures, unsupported nodes and unresolved textures are reported explicitly, and deterministic
+  `.mtlx` can be emitted from a material or a `.krsz` look. Remaining: host-side `.mtlx` file
+  import/export flows for Blender, Maya and Houdini, and the Enigma render check (Enigma is the
+  deferred `kur1ous-enigma` satellite). *Done when* the host `.mtlx` flows are verified live in
+  Blender, Maya and Houdini and every supported channel renders in Enigma with unsupported nodes
+  or unresolved textures reported explicitly.
 
 
 **Services and tooling**
@@ -233,7 +235,7 @@ payload-shaped answer. That closed the hole where a look travelled but its mater
   choice: `reuse_existing=False` builds `skin_2` beside the artist's material (implemented in
   Houdini and Maya).
 
-### OpenPBR and MaterialX interchange — OpenPBR look profile done (2026-12-16), MaterialX adapter proposed
+### OpenPBR and MaterialX interchange — OpenPBR look profile (2026-12-16) and MaterialX adapter (2026-12-20) done; host flows pending
 
 OpenPBR is the material model; MaterialX is one interchange graph that can carry it. Neither
 replaces `.krsmt`/`.krsz`: the `.krs*` family stays canonical, and both are conversion targets for
@@ -246,7 +248,7 @@ and capture it (Maya `openPBRSurface`, Houdini `mtlxopen_pbr_surface`, 3ds Max `
 Blender's Principled BSDF as its adapter), and `export_look(..., notes=...)` forwards the
 unmapped notes while resolving textures to content addresses. `tests/dcc/openpbr_look.py`
 verifies the round trip in all four hosts and `tests/test_openpbr.py` the DCC-free profile.
-The MaterialX adapter below is still proposed.
+The MaterialX adapter landed 2026-12-20 (see below).
 
 **OpenPBR look profile — done (2026-12-16)**
 
@@ -265,7 +267,16 @@ The MaterialX adapter below is still proposed.
   mapping. Unsupported OpenPBR inputs (for example coat, sheen, subsurface, transmission, thin
   film, fuzz) are reported as notes until the canonical material model carries them.
 
-**MaterialX adapter**
+**MaterialX adapter — done (2026-12-20)**
+
+`kur1ous.materialx` reads `.mtlx` documents or in-memory ElementTree graphs (stdlib XML, no
+MaterialX runtime dependency): `open_pbr_surface` inputs go straight through `kur1ous.openpbr`,
+`standard_surface` inputs are mapped onto OpenPBR inputs first, `<image>`/`<tiledimage>` (and a
+simple `<normalmap>` wrapping an image) resolve through `TextureStore` to content addresses,
+unsupported nodes and unresolved textures are listed with notes, and `.krsmt` round trips are
+covered by `tests/test_materialx.py`. Deterministic `.mtlx` is emitted per material or per
+`.krsz` look (`export_mtlx`, `export_look_mtlx`, `write_look_mtlx`). Host-side `.mtlx` file
+flows and the Enigma render acceptance remain (open item above; Enigma is a deferred satellite).
 
 - **Inputs.** An `.mtlx` document or in-memory graph. Resolve `<image>` references through
   `AssetSource`/`TextureStore`; store textures by content address and keep unresolved references
@@ -652,6 +663,7 @@ the same materials, and the bundled form carries them all.
 | Store-backed resolver | **done** | the material layer's real gap, closed |
 | Texture addressing | **done** | files addressed by SHA-256 of their bytes; KTX2 payloads travel as `.krstx` members and embed in `.krsc` bundles beside `.krsmt` |
 | OpenPBR look profile | **done** | `kur1ous.openpbr` maps the canonical channels to OpenPBR inputs, reports unmapped inputs in notes, and has a JSON document form; adapters in all four hosts (`tests/dcc/openpbr_look.py`) |
+| MaterialX adapter | **done** | `kur1ous.materialx` reads `.mtlx` (`open_pbr_surface`/`standard_surface`) through the OpenPBR profile with content-addressed textures and explicit unsupported/unresolved reports, and emits deterministic `.mtlx` per material or look (`tests/test_materialx.py`); host `.mtlx` flows and Enigma acceptance remain |
 | Payload compression | **done** | belongs to the store, not the payload: `kur1ous-index` supports transparent zlib per-record compression keeping the uncompressed SHA-256 address, used by `MaterialStore` and `verify` |
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | **excluded by decision** | reaffirmed 2026-12-16 in writing; the stub stays out of the build |
@@ -741,7 +753,12 @@ Ordered by dependency, not by size:
   11. **OpenPBR look profile — done (2026-12-16).** `kur1ous.openpbr` maps the canonical channels
       to OpenPBR inputs and reports unmapped inputs in notes; Maya `openPBRSurface`, Houdini
       `mtlxopen_pbr_surface`, 3ds Max `OpenPBR` and Blender's Principled BSDF are the four adapters;
-      `tests/dcc/openpbr_look.py` is the live suite. The MaterialX document adapter remains open.
+      `tests/dcc/openpbr_look.py` is the live suite. The MaterialX document adapter landed
+      2026-12-20 (item 12).
+  12. **MaterialX adapter — done (2026-12-20).** `kur1ous.materialx` imports `.mtlx`
+      (`open_pbr_surface` and `standard_surface`) through the OpenPBR profile into `.krsmt` with
+      content-addressed textures and explicit unsupported/unresolved reports; emits deterministic
+      `.mtlx` per material or look. Host `.mtlx` flows and Enigma render acceptance remain.
 
 ## Decisions that block work
 

@@ -21,6 +21,7 @@ __all__ = [
     "light",
     "look",
     "material",
+    "materialx",
     "model",
     "openpbr",
     "texture",

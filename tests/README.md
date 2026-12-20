@@ -21,6 +21,7 @@ python tests/test_cache.py               # .krsf frames, the range and the dedup
 python tests/test_camera.py               # .krscam fields, conversions and the fixture
 python tests/test_combo.py                # .krsc manifest, bundle and unpack verification
 python tests/test_openpbr.py               # OpenPBR profile: mapping, notes, document, look workflow
+python tests/test_materialx.py             # .mtlx adapter: profiles, textures, notes, round trips
 python tests/test_pointcloud.py       # .krspt points, validation and the 0x0C kind
 python tests/test_volume.py           # .krsvol references and move detection
 python tests/test_texture.py          # .krstx KTX2 payloads and bundle embedding
@@ -134,6 +135,15 @@ build the OpenPBR material on apply, change one unmapped input (coat weight), ca
 | Blender 5.2 | `blender -b --factory-startup --python tests\dcc\openpbr_look.py` |
 | Houdini 22 | `hython tests\dcc\openpbr_look.py` |
 | 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\openpbr_look.py -v 1 -listenerlog tmp\max_openpbr.log` |
+
+## MaterialX adapter tests (`.mtlx`)
+
+`python tests\test_materialx.py` is DCC-free. It imports `.mtlx` and in-memory ElementTree graphs
+for `open_pbr_surface` and `standard_surface`, checks that `<image>` / `<normalmap>` references
+become content addresses in a `TextureStore`, exercises `.krsmt` round trips, reports unsupported
+nodes and unresolved textures explicitly, emits deterministic `.mtlx` per material and per `.krsz`
+look (`export_mtlx`, `export_look_mtlx`, `write_look_mtlx`), and checks look export with a missing
+binding. Host-side `.mtlx` file flows and the Enigma render acceptance remain on the roadmap.
 
 ## What a slot name is
 

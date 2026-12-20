@@ -56,6 +56,11 @@ per-member specs in this directory carry the payload detail, and
 surface inputs, reports unmapped OpenPBR inputs in notes, and has an explicit JSON document
 form. The four host plugins use it for OpenPBR apply and capture.
 
+`kur1ous.materialx` reads MaterialX `.mtlx` documents (`open_pbr_surface` and
+`standard_surface`) through that profile into `.krsmt`, resolves images to content
+addresses, reports unsupported nodes and unresolved textures, and emits deterministic
+`.mtlx` per material or `.krsz` look.
+
 ## One container, every member
 
 `[header][record × N][payloads]`: a 16-byte header, a 64-byte record per payload, then the payloads.
