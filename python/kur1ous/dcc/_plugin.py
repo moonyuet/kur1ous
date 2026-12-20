@@ -1021,7 +1021,7 @@ class DccPlugin(ABC):
         one is given). ``notes`` receives ``(name, note)`` pairs for unmapped OpenPBR inputs,
         unsupported nodes, unresolved textures and any channel this host could not build.
         """
-        from kur1ous import materialx
+        from kur1ous import materialx, openpbr
         from kur1ous.dcc._look import MaterialDef
         from kur1ous.store import TextureStore
 
@@ -1052,7 +1052,7 @@ class DccPlugin(ABC):
             for input_name, resolved in item.material.textures.items():
                 # item.material.textures is keyed by canonical channel; item.references by
                 # OpenPBR input name.
-                openpbr_input = materialx.openpbr.CANONICAL_TO_OPENPBR.get(input_name, input_name)
+                openpbr_input = openpbr.CANONICAL_TO_OPENPBR.get(input_name, input_name)
                 reference = item.references.get(openpbr_input, resolved)
                 host_textures[input_name] = _host_path(resolved, reference)
             definition = MaterialDef(

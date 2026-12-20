@@ -40,7 +40,7 @@ SHA-256 of that canonical payload, which is what a binding or a manifest stores 
 - **The bundled form** is one container: the manifest record, then each distinct payload once in
   first-appearance order (`0x0F` geometry records). `Cache::unpack` proves the kinds, the addresses
   and each frame's declared size before handing anything back.
-- **Point clouds are not this member**: they are a different payload (`0x0C`, proposed).
+- **Point clouds are not this member**: they are a different payload (`0x0C`, the `.krspt` member).
 
 ## Tests
 

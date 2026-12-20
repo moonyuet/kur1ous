@@ -177,8 +177,6 @@ suite is `tests/dcc/materialx_look.py`.
 
 ## Not in this version
 
-- **MaterialX document adapter.** `kur1ous.materialx` for `.mtlx` documents is still proposed;
-  the OpenPBR look profile below is the mapping it builds on. KTX2 payloads already travel as
-  `.krstx` members and embed in `.krsc` bundles beside `.krsmt`.
 - **Material layers and shader graphs.** Additions rather than changes: extra optional fields are
-  ignored by older readers.
+  ignored by older readers. KTX2 payloads travel as `.krstx` members and embed in `.krsc` bundles
+  beside `.krsmt`; MaterialX `.mtlx` interchange is documented above.

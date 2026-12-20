@@ -3,20 +3,19 @@
 //! The binary `gen-fixtures` writes these into `tests/fixtures/`; tests and
 //! Python round-trips can reuse the same constructors to stay in lockstep.
 
-use kur1ous_layout::{identity, Layout, LayoutNode};
-use kur1ous_camera::{Camera, CameraRig};
-use kur1ous_material::Material;
-use kur1ous_blend::{BlendSet, Shape};
 use kur1ous_animation::{Clip, Key, Track};
+use kur1ous_blend::{BlendSet, Shape};
 use kur1ous_cache::{Cache, Frame};
+use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_combo::Combo;
+use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_library::{Library, Preset};
-use kur1ous_rig::{Joint, Rig, IDENTITY};
-
-use serde_json::json;
 use kur1ous_light::{Light, LightRig};
 use kur1ous_look::{Look, MaterialBinding, TextureRef};
+use kur1ous_material::Material;
 use kur1ous_model::{Model, PayloadRef};
+use kur1ous_rig::{Joint, Rig, IDENTITY};
+use serde_json::json;
 
 /// The canonical `.krsm` model fixture: `hero`.
 pub fn hero_model() -> Model {
@@ -323,13 +322,6 @@ pub fn hero_library() -> Library {
     )
 }
 
-/// Every canonical fixture: its filename and how to produce its bytes.
-///
-/// **One list, used by both the writer and the byte-for-byte test**, so the two cannot disagree
-/// about what the family ships. They used to keep separate copies, and the test's was a
-/// hand-written list of `(name, encoded)` pairs: a new fixture made it red until the pair was
-/// added by hand, which took three attempts for the rig. Adding a member is now one entry here
-/// and nothing else.
 /// The canonical `.krspt` point cloud fixture: three points, no polygons.
 pub fn hero_pointcloud() -> kur1ous_pointcloud::PointCloud {
     kur1ous_pointcloud::PointCloud::new(
@@ -363,6 +355,13 @@ pub fn hero_texture() -> std::io::Result<Vec<u8>> {
     kur1ous_texture::encode(&hero_ktx2()).map_err(io_err)
 }
 
+/// Every canonical fixture: its filename and how to produce its bytes.
+///
+/// **One list, used by both the writer and the byte-for-byte test**, so the two cannot disagree
+/// about what the family ships. They used to keep separate copies, and the test's was a
+/// hand-written list of `(name, encoded)` pairs: a new fixture made it red until the pair was
+/// added by hand, which took three attempts for the rig. Adding a member is now one entry here
+/// and nothing else.
 pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
     vec![
         ("hero.krsm", hero_model().encode().map_err(io_err)),
@@ -402,5 +401,5 @@ pub fn write_fixtures(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 fn io_err(err: impl std::fmt::Display) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::Other, err.to_string())
+    std::io::Error::other(err.to_string())
 }

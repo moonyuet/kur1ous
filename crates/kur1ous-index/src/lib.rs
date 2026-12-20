@@ -214,7 +214,7 @@ pub fn decompress_container(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Return the payload of the first record of the expected kind, if present.
-pub fn first_payload<'a>(bytes: &'a [u8], expected: RecordKind) -> Option<&'a [u8]> {
+pub fn first_payload(bytes: &[u8], expected: RecordKind) -> Option<&[u8]> {
     let index = Index::from_bytes(bytes);
     let record = index.record(0)?;
     if record.kind() != expected {
@@ -281,7 +281,7 @@ pub fn build_container_multi(records: &[RecordSpec<'_>]) -> Vec<u8> {
 ///
 /// [`first_payload`] asks only about the first record, which is right for a member that is its own
 /// kind; a bundle holds several kinds and has to be searched.
-pub fn payload_of_kind<'a>(bytes: &'a [u8], kind: RecordKind) -> Option<&'a [u8]> {
+pub fn payload_of_kind(bytes: &[u8], kind: RecordKind) -> Option<&[u8]> {
     let index = Index::from_bytes(bytes);
     let header = index.header_copy()?;
     for i in 0..header.record_count as usize {

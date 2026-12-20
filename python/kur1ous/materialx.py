@@ -271,12 +271,7 @@ def _format_value(value: Any, type_name: str) -> str:
     if type_name == "boolean":
         return "true" if bool(value) else "false"
     if type_name.startswith("color") or type_name.startswith("vector") or type_name == "matrix":
-        if isinstance(value, (tuple, list)):
-            numbers = list(value)
-        else:
-            numbers = [value]
-        if type_name.startswith("color") and len(numbers) == 3:
-            numbers = numbers + [1.0] if type_name == "color4" else numbers
+        numbers = list(value) if isinstance(value, (tuple, list)) else [value]
         return ", ".join(_format_number(component) for component in numbers)
     if isinstance(value, str):
         return value
