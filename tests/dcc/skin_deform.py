@@ -312,7 +312,53 @@ def houdini_host():
     return "houdini", module, None, None, None, None
 
 
+def check_houdini_weights():
+    """Houdini's joints are node code, so check the weights round trip and skip the pose step."""
+    import hou  # noqa: F401
+
+    from kur1ous.dcc import houdini as module
+
+    plugin = module._PLUGIN
+    created = module.import_rig(FIXTURE)
+    container = created["hip"].parent()
+    skeleton = container.createNode("kinefx::skeleton", "skel")
+    skeleton.setInput(0, created["hip"])
+    box = container.createNode("box", "blob")
+
+    payload = {
+        "joints": list(WEIGHTS["joints"]),
+        "influences": WEIGHTS["influences"],
+        "indices": list(WEIGHTS["indices"]),
+        "weights": [1.0, 0.0, 0.0] * 4 + [0.1, 0.6, 0.3] * 4,
+    }
+    written = plugin.write_weights(box, payload, skeleton=skeleton)
+    read = plugin.read_weights(written, skeleton=skeleton)
+    check("the joints travelled by name", read.get("joints") == WEIGHTS["joints"],
+          f"{read.get('joints')}")
+    check("every vertex carries every influence",
+          read.get("influences") == WEIGHTS["influences"]
+          and len(read.get("weights", [])) == 8 * WEIGHTS["influences"],
+          f"influences={read.get('influences')} entries={len(read.get('weights', []))}")
+    values = read.get("weights", [])
+    per_vertex = [
+        [values[index * WEIGHTS["influences"] + slot] for slot in range(WEIGHTS["influences"])]
+        for index in range(8)
+    ]
+    rigid = sum(1 for row in per_vertex if (row[0], row[1], row[2]) == (1.0, 0.0, 0.0))
+    blended = sum(1 for row in per_vertex if all(abs(v) > TOLERANCE for v in row[:3]))
+    check("four corners ride the hip alone and four blend three joints",
+          rigid == 4 and blended == 4, f"rigid={rigid} blended={blended}")
+    print("  Houdini pose step skipped: joints are the node's own code; weights round-trip checked")
+
+
 def main():
+    try:
+        import hou  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        check_houdini_weights()
+
     for build in (maya_host, blender_host, max_host):
         try:
             name, module, make_mesh, bind, pose, positions, scale_of = build()

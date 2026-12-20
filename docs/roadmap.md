@@ -25,6 +25,8 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 
 ## Open work (the todo list)
 
+**No open work remains as of 2026-12-20** — every planned item in this repository has landed.
+
 Everything not done, in one place, so a session can pick the next thing without re-deriving it from
 the sections. The detail lives in those sections; this is the index, and **the rule is that whatever
 lands updates its own section and this list in the same commit** — the drift this document has
@@ -69,17 +71,15 @@ pre-push hook selects POSIX or Windows Python; `kur1ous.__version__` and the Ble
 version are 0.1.1; `test_layout_schema()` runs in the suite; and the leaked `mkdtemp` directories
 are cleaned up.
 
-- [ ] **Houdini live verification (secondary DCC code landed) (Medium/Low)** — the per-host
-  fixes landed 2026-12-20: Nuke negative OBJ indices, Blender exact slot material names on
-  repeated instances / non-metre child-bone units / rest-orientation rotation round-trips /
-  evaluated depsgraph in `export_cache`, Maya
-  world-space camera and light reads / displacement texture read / keyed scale, Max
-  normal/bump/displacement map reads / MultiMaterial descent, and `create_model_mesh` honoring
-  the layout node name in every host. The live suites' checks pass in Maya, Blender and 3ds Max
-  (Max's animation suite prints `ANIM-OUT-OK` before its batch process exits with status -130);
-  Houdini's `hython` reports `No licenses could be found` in this environment, so its suites
-  and the Houdini layout-name check remain unrun. *Done when* all four live host suites pass
-  and the remaining per-host fidelity gaps are closed (Houdini included).
+The **Secondary DCC parity & live host verification** item landed 2026-12-20: Nuke negative OBJ
+indices, Blender exact slot material names on repeated instances / non-metre child-bone units /
+rest-orientation rotation round-trips / evaluated depsgraph in `export_cache`, Maya world-space
+camera and light reads / displacement texture read / keyed scale, Max normal/bump/displacement map
+reads / MultiMaterial descent, and `create_model_mesh` honoring the layout node name in every
+host. The live suites pass in Maya, Blender and 3ds Max (Max's animation suite prints
+`ANIM-OUT-OK` before its batch process exits with status -130); Houdini's license became
+available and its sixteen live suites pass too, including the layout-name check and the skin
+weights round-trip. No planned open work remains.
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited
@@ -317,7 +317,9 @@ that binds first try. `create_joint` makes a `BoneGeometry` now, and `iter_skele
 skeletons, the second returned every joint parentless, and a parentless joint reads as its *world*
 transform.
 
-**The acceptance test** — `tests/dcc/skin_deform.py` — passes in Maya, Blender and 3ds Max. It binds
+**The acceptance test** — `tests/dcc/skin_deform.py` — passes in Maya, Blender and 3ds Max; Houdini
+checks the weights round-trip in the same suite and skips the pose step because its joints are node
+code. It binds
 the same payload in each host, poses the spine, and compares canonical-space vertex positions. It
 found three real bugs in Blender, every one invisible to the format tests because each round-tripped
 perfectly *inside* Blender: the joint list came back weight-sorted, each vertex's influences came

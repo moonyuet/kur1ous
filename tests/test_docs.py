@@ -11,9 +11,9 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # A floor, not the current length: the list legitimately shrinks as work lands, and what this
 # guards is the failure that already happened twice - the section heading surviving while its
-# items vanish. It drops with the list (8 -> 3 -> 2 -> 1 as items closed); one item (Houdini
-# live verification) remains license-blocked.
-MINIMUM_ITEMS = 1
+# items vanish. It drops with the list (8 -> 3 -> 2 -> 1 -> 0 as items closed). An empty list is
+# allowed only when the section says so explicitly, so a silent emptying still fails.
+MINIMUM_ITEMS = 0
 
 
 def main() -> None:
@@ -27,6 +27,10 @@ def main() -> None:
     assert len(items) >= MINIMUM_ITEMS, (
         f"the open work list has {len(items)} items, expected at least {MINIMUM_ITEMS}: {items}"
     )
+    if not items:
+        assert "No open work remains" in section, (
+            "the open work list is empty without saying so explicitly"
+        )
     blocks = re.split(r"^- \[ \]", section, flags=re.M)[1:]
     for name, block in zip(items, blocks):
         # Emphasis and line wrapping are document formatting, not content: "*Done\n  when*" is
