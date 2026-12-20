@@ -81,6 +81,16 @@ host. The live suites pass in Maya, Blender and 3ds Max (Max's animation suite p
 available and its sixteen live suites pass too, including the layout-name check and the skin
 weights round-trip. No planned open work remains.
 
+The **installable DCC plugins** landed 2026-12-20: `plugins/blender/kur1ous_blender.py`
+(Blender add-on entry point), `plugins/maya/kur1ous_maya.py` (Maya plug-in with a Kur1ous
+menu), `plugins/houdini/Kur1ous.shelf` (Houdini shelf), and `plugins/max/kur1ous_max.ms`
+(3ds Max MacroScripts). Each wraps the host's existing import/export model flow; both deploy
+scripts install the matching plugin file after the wheel, and a dry run reports the planned
+destination. The Blender add-on was installed and enabled in a temp profile and exported/imported
+a model through its operators; the Maya plug-in loaded and unloaded; the Houdini shelf loaded
+from the user toolbar; and the Max MacroScripts loaded through `fileIn`. `tests/test_plugins.py`
+guards the artifacts DCC-free.
+
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited
 template methods, checks a resolver-less look explains the format gap, and proves a broken plugin

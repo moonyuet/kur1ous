@@ -1,6 +1,6 @@
 # Build + deploy scripts
 
-Build the kur1ous wheel once and install it into every compatible DCC.
+Build the kur1ous wheel once and install it — plus the host UI plugin — into every compatible DCC.
 
 | Script | Platform |
 |---|---|
@@ -22,7 +22,14 @@ and has no Python package of ours to install.
    `requires-python` in `pyproject.toml`. The wheel is `cp311-abi3`, so Python >= 3.11.
 4. **install** — `<interpreter> -m pip install --force-reinstall --no-deps <wheel>`.
    Blender is the exception (see below).
-5. **verify** — import kur1ous inside each DCC and print **where it loaded from**, so a
+5. **plugin** — copy the host's installable UI entry point from `plugins/`: a Blender
+   add-on file, a Maya plug-in file, a Houdini shelf, or a 3ds Max MacroScript file.
+   Host plugin directories are discovered from the host itself (Maya's
+   `MAYA_PLUG_IN_PATH`, Houdini's `HOUDINI_USER_PREF_DIR`, 3ds Max's user
+   `usermacros`, Blender's user `addons`). A dry run shows the planned destination
+   where it can be known without launching the host; a failure to install the
+   plugin is a deploy failure.
+6. **verify** — import kur1ous inside each DCC and print **where it loaded from**, so a
    stale install cannot pass silently.
 
 Exit codes: `0` everything requested succeeded, `1` at least one DCC failed, `2`
@@ -73,7 +80,10 @@ usage/setup error (nothing was installed).
 ### What actually ships
 
 The wheel contains only `kur1ous/**` — the package modules plus the Houdini HDA
-asset. `tests/` and `scripts/` are never packaged.
+asset. `tests/`, `scripts/` and the installable UI entry points under `plugins/`
+are never packaged; `build_wheel` copies the relevant plugin file into each DCC
+after installing the wheel. See [`plugins/README.md`](../plugins/README.md) for
+the manual installation paths and what the plugin exposes.
 
 Local HDA history under `python/kur1ous/dcc/backup/` is excluded via
 `[tool.maturin] exclude` in `pyproject.toml` (and ignored by git), because
@@ -118,8 +128,10 @@ reports that flag as required rather than claiming success.
 
 * `build_wheel.ps1`: **full end-to-end run on this machine** — Maya 2027, Blender 5.2,
   Houdini 22.0.429 and 3ds Max 2027 all installed and verified with their load paths
-  reported; `-DryRun` and `-AllVersions` plans; Blender's modules strategy; marker
-  parsing against paths containing spaces.
+  reported; the four host UI plugins were copied to their user plugin directories after
+  the wheel (Maya 2027 plug-ins, Blender add-ons, Houdini toolbar, Max usermacros);
+  `-DryRun` and `-AllVersions` plans; Blender's modules strategy; marker parsing against
+  paths containing spaces.
 * `build_wheel.sh`: **`bash -n` clean, ShellCheck 0 findings (`-s bash -S info`), and
   its logic exercised through `--dry-run` plus the `KUR1OUS_*` interpreter overrides**
   — discovery, version labels, the Python floor gate, the plan output and the summary

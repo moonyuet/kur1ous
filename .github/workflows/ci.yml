@@ -47,4 +47,4 @@ jobs:
       - name: Lint (unused imports, variables, undefined names)
         run: |
           pip install ruff==0.17.6
-          ruff check python tests tools
+          ruff check python tests tools plugins

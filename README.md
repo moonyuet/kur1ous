@@ -94,6 +94,7 @@ maya.import_model("hero.krsm")
 |---|---|
 | `crates/` | the Rust core: one crate per member, plus the index, geometry codec, PyO3 binding and fixtures |
 | `python/kur1ous/` | the Python API, the look tools, and `dcc/` — one plugin per host |
+| `plugins/` | installable host entry points: Blender add-on, Maya plug-in, Houdini shelf, 3ds Max MacroScripts |
 | `docs/` | the specs (`krs_spec.md`, one per member), the roadmap, the architecture |
 | `tests/` | DCC-free suites, plus `tests/dcc/` hand-off suites that drive the real applications |
 | `icons/` | project branding (README banner, logo PNG, and Windows `.ico` for `.krs*` files) |

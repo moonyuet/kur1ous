@@ -15,7 +15,9 @@
       3. gate    - skip interpreters older than the wheel's `requires-python`
                    (the wheel is cp311-abi3, so Python >= 3.11)
       4. install - `<interpreter> -m pip install --force-reinstall --no-deps <wheel>`
-      5. verify  - import kur1ous from each DCC and report where it loaded from
+      5. plugin  - copy the host's installable UI entry point (see plugins/README.md):
+                   Blender add-on, Maya plug-in, Houdini shelf, 3ds Max MacroScripts
+      6. verify  - import kur1ous from each DCC and report where it loaded from
 
     Blender needs special handling: its bundled Python is isolated from the user
     site-packages and its own site-packages usually lives under Program Files
@@ -339,6 +341,90 @@ function Install-Target {
     return [pscustomobject]@{ Ok = $true; Detail = $(if ($already) { 'already satisfied' } else { 'installed' }); Command = "$($Target.Interp) $($installArgs -join ' ')" }
 }
 
+function Install-Plugin {
+    <# Copy the host's installable UI entry point after the wheel is installed. #>
+    param($Target, [string]$Repo)
+    $pluginRoot = Join-Path $Repo 'plugins'
+    $source = $null
+    $destination = $null
+
+    switch ($Target.Family) {
+        'blender' {
+            $source = Join-Path $pluginRoot 'blender\kur1ous_blender.py'
+            if ($Target.BundledPython) {
+                $versionDir = Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Target.BundledPython)))
+                $destination = Join-Path $env:APPDATA "Blender Foundation\Blender\$versionDir\scripts\addons\kur1ous_blender.py"
+            }
+        }
+        'maya' {
+            $source = Join-Path $pluginRoot 'maya\kur1ous_maya.py'
+            if (-not $DryRun) {
+                $probe = 'import maya.standalone; maya.standalone.initialize(name="python"); import os; print("KUR1OUSPLUGIN", os.environ.get("MAYA_PLUG_IN_PATH", "").split(os.pathsep)[0])'
+                $result = Invoke-Capture $Target.Interp @('-c', $probe)
+                foreach ($line in ($result.Output -split "`r?`n")) {
+                    $trimmed = $line.Trim()
+                    if ($trimmed.StartsWith('KUR1OUSPLUGIN ')) {
+                        $pluginDir = $trimmed.Substring(14).Trim()
+                        if ($pluginDir) { $destination = Join-Path $pluginDir 'kur1ous_maya.py' }
+                    }
+                }
+            }
+        }
+        'houdini' {
+            $source = Join-Path $pluginRoot 'houdini\Kur1ous.shelf'
+            if (-not $DryRun) {
+                $probe = 'import hou; print("KUR1OUSPREF", hou.getenv("HOUDINI_USER_PREF_DIR"))'
+                $result = Invoke-Capture $Target.Interp @('-c', $probe)
+                foreach ($line in ($result.Output -split "`r?`n")) {
+                    $trimmed = $line.Trim()
+                    if ($trimmed.StartsWith('KUR1OUSPREF ')) {
+                        $prefDir = $trimmed.Substring(12).Trim()
+                        if ($prefDir) { $destination = Join-Path $prefDir 'toolbar\Kur1ous.shelf' }
+                    }
+                }
+            }
+        }
+        'max' {
+            $source = Join-Path $pluginRoot 'max\kur1ous_max.ms'
+            $yearMatch = [regex]::Match($Target.Version, '(\d{4})')
+            if ($yearMatch.Success) {
+                $year = $yearMatch.Groups[1].Value
+                $macroRoot = Join-Path $env:LOCALAPPDATA 'Autodesk\3dsMax'
+                $macroDir = $null
+                if (Test-Path -LiteralPath $macroRoot) {
+                    $found = Get-ChildItem -LiteralPath $macroRoot -Directory -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Name -like "$year*" } |
+                        ForEach-Object {
+                            Get-ChildItem -LiteralPath $_.FullName -Recurse -Directory -ErrorAction SilentlyContinue |
+                                Where-Object { $_.Name -eq 'usermacros' } | Select-Object -First 1
+                        } | Select-Object -First 1
+                    if ($found) { $macroDir = $found.FullName }
+                }
+                if (-not $macroDir) {
+                    $macroDir = Join-Path $env:LOCALAPPDATA "Autodesk\3dsMax\$year - 64bit\ENU\usermacros"
+                }
+                $destination = Join-Path $macroDir 'kur1ous_max.ms'
+            }
+        }
+    }
+
+    if (-not $source -or -not (Test-Path -LiteralPath $source)) {
+        return [pscustomobject]@{ Ok = $false; Detail = "plugin source missing: $source" }
+    }
+    if ($DryRun) {
+        if ($destination) {
+            return [pscustomobject]@{ Ok = $true; Detail = "would install plugin into $destination" }
+        }
+        return [pscustomobject]@{ Ok = $true; Detail = "would install plugin $(Split-Path -Leaf $source)" }
+    }
+    if (-not $destination) {
+        return [pscustomobject]@{ Ok = $false; Detail = "could not discover the $($Target.Family) plugin directory" }
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $destination -Force
+    return [pscustomobject]@{ Ok = $true; Detail = "plugin installed at $destination" }
+}
+
 function Test-Target {
     <# Import kur1ous from the DCC and report where it came from. A marker line is
        used because Blender and 3ds Max print their own startup output, and
@@ -544,6 +630,14 @@ foreach ($target in $targets) {
     }
     $target.Install = if ($DryRun) { 'would install' } else { 'installed' }
     Write-Info $install.Detail
+
+    $plugin = Install-Plugin -Target $target -Repo $RepoRoot
+    if ($plugin.Ok) {
+        Write-Info "plugin: $($plugin.Detail)"
+    } else {
+        Write-Err "plugin: $($plugin.Detail)"
+        $script:Failures.Add("$($target.Family) $($target.Version): plugin install failed")
+    }
 
     if ($DryRun -or $NoVerify) {
         $target.Verify = 'skipped'

@@ -8,7 +8,9 @@
 # has no Python package of ours to install.
 #
 # Steps: build (maturin) -> discover interpreters -> gate on Python >= the wheel's
-# requires-python -> pip install -> verify the import inside the DCC.
+# requires-python -> pip install -> install the host UI plugin -> verify the import
+# inside the DCC. Plugins live in plugins/ (Blender add-on, Maya plug-in, Houdini
+# shelf); 3ds Max is Windows-only and handled by build_wheel.ps1.
 #
 # Exit codes: 0 everything requested succeeded, 1 at least one DCC failed,
 #             2 usage/setup error (nothing was installed).
@@ -457,11 +459,72 @@ blender_modules_dir() {
     esac
 }
 
+install_plugin() {
+    local family="$1" version="$2" interp="$3" modules="$4"
+    local source="" destination="" out="" directory=""
+    case "$family" in
+        blender)
+            source="$REPO_ROOT/plugins/blender/kur1ous_blender.py"
+            if [ -n "$modules" ]; then
+                destination="$(dirname "$modules")/kur1ous_blender.py"
+            fi
+            ;;
+        maya)
+            source="$REPO_ROOT/plugins/maya/kur1ous_maya.py"
+            ;;
+        houdini)
+            source="$REPO_ROOT/plugins/houdini/Kur1ous.shelf"
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+    if [ ! -f "$source" ]; then
+        err "plugin source missing: $source"
+        return 1
+    fi
+    if [ "$DRY_RUN" = 1 ]; then
+        if [ -n "$destination" ]; then
+            info "would install plugin into $destination"
+        else
+            info "would install plugin $(basename "$source")"
+        fi
+        return 0
+    fi
+    if [ "$family" = "blender" ]; then
+        if [ -z "$destination" ]; then
+            err "no Blender add-on directory"
+            return 1
+        fi
+    elif [ "$family" = "maya" ]; then
+        out=$("$interp" -c 'import maya.standalone; maya.standalone.initialize(name="python"); import os; print("KUR1OUSPLUGIN", os.environ.get("MAYA_PLUG_IN_PATH", "").split(os.pathsep)[0])' 2>&1 || true)
+        directory=$(printf '%s\n' "$out" | awk '/^KUR1OUSPLUGIN /{v=substr($0,15)} END{if(v!="")print v}')
+        if [ -z "$directory" ]; then
+            err "could not discover MAYA_PLUG_IN_PATH"
+            return 1
+        fi
+        destination="$directory/kur1ous_maya.py"
+    elif [ "$family" = "houdini" ]; then
+        out=$("$interp" -c 'import hou; print("KUR1OUSPREF", hou.getenv("HOUDINI_USER_PREF_DIR"))' 2>&1 || true)
+        directory=$(printf '%s\n' "$out" | awk '/^KUR1OUSPREF /{v=substr($0,13)} END{if(v!="")print v}')
+        if [ -z "$directory" ]; then
+            err "could not discover HOUDINI_USER_PREF_DIR"
+            return 1
+        fi
+        destination="$directory/toolbar/Kur1ous.shelf"
+    fi
+    mkdir -p "$(dirname "$destination")" || return 1
+    cp "$source" "$destination" || return 1
+    info "plugin installed at $destination"
+    return 0
+}
+
 for _t in ${SELECTED[@]+"${SELECTED[@]}"}; do
     IFS='|' read -r FAMILY VERSION INTERP _ BUNDLED <<EOF2
 $_t
 EOF2
     step "$FAMILY $VERSION"
+    MODULES=""
 
     QUERY_EXE="$INTERP"
     [ "$FAMILY" = "blender" ] && [ -n "$BUNDLED" ] && QUERY_EXE="$BUNDLED"
@@ -533,6 +596,11 @@ EOF2
             fi
             info "installed"
         fi
+    fi
+
+    if ! install_plugin "$FAMILY" "$VERSION" "$INTERP" "$MODULES"; then
+        FAILURES="$FAILURES
+  - $FAMILY $VERSION: plugin install failed"
     fi
 
     if [ "$DRY_RUN" = 1 ] || [ "$NO_VERIFY" = 1 ]; then

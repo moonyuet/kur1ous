@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <!-- Kur1ous Houdini shelf. Copy to $HOUDINI_USER_PREF_DIR/toolbar/ and restart
+       Houdini, or load it from the shelf menu. Requires the kur1ous wheel in
+       Houdini's Python environment. -->
+  <tool name="kur1ous_import_model" label="Import Model" icon="SOP/box">
+    <helpText><![CDATA[Import a Kur1ous .krsm model.]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import houdini as host
+
+path = hou.ui.selectFile(
+    title="Import Kur1ous Model",
+    pattern="*.krsm",
+    file_type=hou.fileType.Any,
+    chooser_mode=hou.fileChooserMode.Read,
+)
+if path:
+    try:
+        host.import_model(hou.expandString(path))
+    except Exception as exc:
+        hou.ui.displayMessage(str(exc), title="Kur1ous Import Model")
+]]></script>
+  </tool>
+  <tool name="kur1ous_export_model" label="Export Model" icon="SOP/file">
+    <helpText><![CDATA[Export the selected geometry as a Kur1ous .krsm model.]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import houdini as host
+
+path = hou.ui.selectFile(
+    title="Export Kur1ous Model",
+    pattern="*.krsm",
+    file_type=hou.fileType.Any,
+    chooser_mode=hou.fileChooserMode.Write,
+)
+if path:
+    path = hou.expandString(path)
+    if not path.lower().endswith(".krsm"):
+        path += ".krsm"
+    try:
+        host.export_model(path)
+    except Exception as exc:
+        hou.ui.displayMessage(str(exc), title="Kur1ous Export Model")
+]]></script>
+  </tool>
+  <toolshelf name="Kur1ous" label="Kur1ous">
+    <memberTool name="kur1ous_import_model"/>
+    <memberTool name="kur1ous_export_model"/>
+  </toolshelf>
+  <shelfSet name="Kur1ous" label="Kur1ous">
+    <memberToolshelf name="Kur1ous"/>
+  </shelfSet>
+</shelfDocument>
