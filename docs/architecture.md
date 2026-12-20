@@ -15,7 +15,7 @@ per-member specs in this directory carry the payload detail, and
 │  python/kur1ous/dcc/<host>.py — one DccPlugin subclass per host            │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  Python API                                                                │
-│  model look material camera layout rig animation blend cache combo library  │
+│  model look material camera layout rig animation blend cache combo library reference  │
 │  store · assigner · _member (MemberFile) · _json                           │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  PyO3 binding — crate `kur1ous-py`, module `kur1ous._native`               │
@@ -49,6 +49,7 @@ per-member specs in this directory carry the payload detail, and
 | `.krstx` | `0x12` | `kur1ous-texture` | KTX2 bytes, addressed by their SHA-256 |
 | `.krsmt` | `0x0D` | `kur1ous-material` | the material a look binding points at |
 | `.krsb` | `0x0E` | `kur1ous-blend` | shapes: per-vertex offsets over one vertex count |
+| `.krsref` | `0x13` | `kur1ous-reference` | external references: path, optional pin, nested namespaces, unloaded payloads |
 
 `kur1ous-fixtures` holds the canonical fixtures and the test that they are reproduced byte for byte.
 
@@ -99,7 +100,7 @@ and span; rotations are **quaternions**, not eulers, and a clip's rate retimes t
 
 ## The Python API
 
-One module per member (`kur1ous/model.py`, …), all built on `MemberFile` for `encode`/`decode`/
+One module per member (`kur1ous/model.py`, `kur1ous/reference.py`, …), all built on `MemberFile` for `encode`/`decode`/
 `save`/`load`, with `store.py` (materials and textures by address), `assigner.py` (look → slot
 policy) and `dcc/` for the hosts.
 

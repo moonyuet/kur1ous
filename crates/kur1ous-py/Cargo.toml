@@ -29,6 +29,7 @@ kur1ous-geometry = { workspace = true }
   kur1ous-pointcloud = { workspace = true }
   kur1ous-volume = { workspace = true }
   kur1ous-texture = { workspace = true }
+  kur1ous-reference = { workspace = true }
 bytemuck = { workspace = true }
 serde = { workspace = true }
   serde_json = { workspace = true }

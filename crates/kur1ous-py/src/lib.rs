@@ -27,6 +27,7 @@ use kur1ous_look::Look;
 use kur1ous_model::Model;
 use kur1ous_pointcloud::PointCloud;
 use kur1ous_volume::VolumeSet;
+use kur1ous_reference::ReferenceSet;
 
 /// Hash arbitrary bytes and return the lowercase hex SHA-256.
 #[pyfunction]
@@ -683,6 +684,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         Cache, encode_cache, decode_cache, ".krsf";
           PointCloud, encode_pointcloud, decode_pointcloud, ".krspt";
           VolumeSet, encode_volume, decode_volume, ".krsvol";
+          ReferenceSet, encode_reference, decode_reference, ".krsref";
     );
     m.add_function(wrap_pyfunction!(bundle_combo, m)?)?;
     m.add_function(wrap_pyfunction!(unpack_combo, m)?)?;

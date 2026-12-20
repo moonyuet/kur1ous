@@ -49,6 +49,8 @@ pub enum RecordKind {
     Volume = 0x11,
     /// `.krstx` — a KTX2 texture payload, addressed by the SHA-256 of its bytes.
     Texture = 0x12,
+    /// `.krsref` — a reference layer: external `.krs*` files, optionally pinned or unloaded.
+    Reference = 0x13,
     /// Anything else; kept for forward compatibility.
     ///
     /// The discriminant is explicit and high because it is never written: `as_byte` returns the
@@ -76,7 +78,8 @@ impl RecordKind {
               0x0F => Self::Geometry,
             0x0D => Self::Material,
               0x11 => Self::Volume,
-              0x12 => Self::Texture,
+               0x12 => Self::Texture,
+               0x13 => Self::Reference,
             other => Self::Unknown(other),
         }
     }
@@ -100,6 +103,7 @@ impl RecordKind {
             Self::Material => 0x0D,
               Self::Volume => 0x11,
               Self::Texture => 0x12,
+              Self::Reference => 0x13,
             Self::Unknown(b) => b,
         }
     }
@@ -128,6 +132,7 @@ impl RecordKind {
             Self::Material => ".krsmt",
               Self::Volume => ".krsvol",
               Self::Texture => ".krstx",
+              Self::Reference => ".krsref",
             Self::Unknown(_) => ".krs",
         }
     }

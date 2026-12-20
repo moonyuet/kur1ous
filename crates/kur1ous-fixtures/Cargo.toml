@@ -25,6 +25,7 @@ kur1ous-layout = { workspace = true }
 kur1ous-pointcloud = { workspace = true }
 kur1ous-volume = { workspace = true }
 kur1ous-texture = { workspace = true }
+kur1ous-reference = { workspace = true }
 
 [[bin]]
 name = "gen-fixtures"

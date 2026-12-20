@@ -46,6 +46,7 @@ between hosts.
 | FX cache | `.krsf` | capture in **3** (Maya, Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
 | Point clouds | `.krspt` | format + API |
 | Volume references | `.krsvol` | format + API — resolve by content, moves detected |
+| Reference layers | `.krsref` | format + API — external files, nested namespaces, optional pins, unloaded payloads |
 | KTX2 textures | `.krstx` | format + API — embeds in `.krsc` bundles beside `.krsmt` |
 | Blend shapes | `.krsb` | format + API |
 | Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |

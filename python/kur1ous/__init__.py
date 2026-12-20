@@ -2,7 +2,7 @@
 
 A family of content-addressed, mmap-friendly binary formats for models
 (``.krsm``), looks (``.krsz``), lights (``.krsx``), cameras (``.krscam``) and
-layouts (``.krsly``). The heavy lifting lives in the Rust core; this package
+layouts (``.krsly``) and reference layers (``.krsref``). The heavy lifting lives in the Rust core; this package
 provides the Python API and DCC integrations.
 """
 
@@ -27,6 +27,7 @@ __all__ = [
     "texture",
     "volume",
     "pointcloud",
+    "reference",
     "rig",
     "store",
     "__version__",
@@ -62,5 +63,6 @@ from . import (  # noqa: E402
     material,
     model,
     rig,
+    reference,
     store,
 )

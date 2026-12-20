@@ -25,6 +25,7 @@ python tests/test_openpbr.py               # OpenPBR profile: mapping, notes, do
 python tests/test_materialx.py             # .mtlx adapter: profiles, textures, notes, round trips
 python tests/test_pointcloud.py       # .krspt points, validation and the 0x0C kind
 python tests/test_volume.py           # .krsvol references and move detection
+python tests/test_reference.py        # .krsref references: pins, nested namespaces, payloads, cycles
 python tests/test_texture.py          # .krstx KTX2 payloads and bundle embedding
 python tests/test_layout_apply.py         # layout -> placements: ordering and transforms
 python tests/test_library.py              # .krsl presets: names, kinds and addresses

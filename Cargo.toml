@@ -22,6 +22,7 @@ members = [
     "crates/kur1ous-pointcloud",
     "crates/kur1ous-volume",
     "crates/kur1ous-texture",
+    "crates/kur1ous-reference",
     "cli/kur1ous",
 ]
 
@@ -53,6 +54,7 @@ kur1ous-geometry = { path = "crates/kur1ous-geometry" }
 kur1ous-pointcloud = { path = "crates/kur1ous-pointcloud" }
 kur1ous-volume = { path = "crates/kur1ous-volume" }
 kur1ous-texture = { path = "crates/kur1ous-texture" }
+kur1ous-reference = { path = "crates/kur1ous-reference" }
 
 # third-party
 bytemuck = { version = "1.16", features = ["derive"] }

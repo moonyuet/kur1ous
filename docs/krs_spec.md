@@ -21,6 +21,7 @@ and in each crate's documentation.
 | `.krspt` | Point cloud | positions without polygons | v0.1 |
 | `.krsvol` | Volume references | VDB files by path plus content hash, never embedded | v0.1 |
 | `.krstx` | Texture payload | a KTX2 file's bytes, addressed by its SHA-256 | v0.1 |
+| `.krsref` | Reference layer | external `.krs*` files by path, optional byte pin, nested namespaces | v0.1 |
 | `.krsb` | Blend shapes | per-vertex offsets over one vertex count | v0.1 |
 | `.krsc` | Combo | a bundle: model + optional geometry, look, light, materials | v0.1 |
 | `.krsl` | Library | named presets pointing at looks, lights and materials | v0.1 |
@@ -89,6 +90,7 @@ contiguous `KRSRecord` array directly over the mapped region.
 | `0x0F` | Geometry | `.krsgeo` — a geometry payload inside a bundle |
 | `0x11` | Volume | `.krsvol` — volume references, never embedded |
 | `0x12` | Texture | `.krstx` — a KTX2 texture payload |
+| `0x13` | Reference | `.krsref` — external references, optional content pin and unloaded payloads |
 
 `Unknown(u8)` exists for forward compatibility and is never written: `as_byte` returns the payload it
 carries. A reader that meets a kind it does not know can still hash and copy the payload.
@@ -118,6 +120,7 @@ carries. A reader that meets a kind it does not know can still hash and copy the
 | geometry, canonically | SHA-256 of the canonical **binary** form | `.krsm.geometry_hash` — one address for both encodings |
 | a payload inside a bundle | SHA-256 of the **encoded bytes carried** | `.krsc` records, `.krsf` frames |
 | a texture file | SHA-256 of the file bytes | `.krsz` texture references |
+| a reference pin | SHA-256 of the target file's bytes | `.krsref` `hash` (the path remains the identity) |
 | a material payload | SHA-256 of its canonical JSON | `.krsz.material_hash`, `.krsl` presets |
 
 Compression, when it is added, belongs to the **store**: the address covers the uncompressed form, so
@@ -221,6 +224,7 @@ kur1ous/
 - [`krspt_spec.md`](krspt_spec.md) — point clouds: positions without polygons
 - [`krsvol_spec.md`](krsvol_spec.md) — volume references: path plus content hash, resolved by hash
 - [`krstx_spec.md`](krstx_spec.md) — KTX2 texture payloads, embedded in combo bundles
+- [`krsref_spec.md`](krsref_spec.md) — reference layers: external files, nested namespaces, pins and unloaded payloads
 
 Every member now has a spec beside the older ones. The design arguments for each still live in
 [`roadmap.md`](roadmap.md), and the crate documentation carries the doc comments; the roadmap also

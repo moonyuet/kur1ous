@@ -15,6 +15,7 @@ use kur1ous_look::{Look, MaterialBinding, TextureRef};
 use kur1ous_material::Material;
 use kur1ous_model::{Model, PayloadRef};
 use kur1ous_rig::{Joint, Rig, IDENTITY};
+use kur1ous_reference::{Reference, ReferenceSet};
 use serde_json::json;
 
 /// The canonical `.krsm` model fixture: `hero`.
@@ -330,6 +331,27 @@ pub fn hero_pointcloud() -> kur1ous_pointcloud::PointCloud {
     )
 }
 
+/// The canonical `.krsref` reference fixture: the hero asset mounted from files beside it.
+///
+/// `model` and `look` pin the bytes of the files in this directory; `light` stays live; `rig` is
+/// an unloaded payload. A resolver therefore exercises pinned, live and unloaded references without
+/// copying any payload into the layer.
+pub fn hero_references() -> std::io::Result<ReferenceSet> {
+    let model = hero_model().encode().map_err(io_err)?;
+    let look = hero_day_look().encode().map_err(io_err)?;
+    Ok(ReferenceSet::new(
+        "hero_scene",
+        vec![
+            Reference::new("model", "hero.krsm")
+                .with_pin(kur1ous_hash::sha256(&model), model.len() as u64),
+            Reference::new("look", "hero_day.krsz")
+                .with_pin(kur1ous_hash::sha256(&look), look.len() as u64),
+            Reference::new("light", "studio_soft.krsx"),
+            Reference::new("rig", "hero_rig.krsr").with_load(false),
+        ],
+    ))
+}
+
 /// The canonical `.krsvol` volume fixture: two references to files that live beside the scene.
 pub fn hero_volumes() -> kur1ous_volume::VolumeSet {
     kur1ous_volume::VolumeSet::new(
@@ -379,6 +401,7 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
           ("hero_points.krspt", hero_pointcloud().encode().map_err(io_err)),
           ("hero_volumes.krsvol", hero_volumes().encode().map_err(io_err)),
           ("hero_texture.krstx", hero_texture()),
+          ("hero_scene.krsref", hero_references().and_then(|references| references.encode().map_err(io_err))),
     ]
 }
 

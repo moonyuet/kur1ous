@@ -22,6 +22,7 @@ what exists today, and what each remaining layer needs. `docs/architecture.md` c
 | Texture payload | `.krstx` | `0x12` | **done** — KTX2 bytes as a content-addressed member; embeds in `.krsc` beside `.krsmt` |
 | Combo bundle | `.krsc` | `0x05` | **started** — member, manifest, verified bundle, Python API and fixtures, `export_combo` (capture or compose) that embeds geometry and materials, and a host-level bundle test in Maya and Blender; twenty-eight member checks plus the host test |
 | Library | `.krsl` | `0x06` | **done** — member, kind, unique-name and known-kind checks, Python API, fixture, bundled form, and `export_library` verified in all four hosts |
+| Reference layer | `.krsref` | `0x13` | **done** — external references by relative path, optional SHA-256 pin, nested namespaces and unloaded payloads; resolve reports ok/unloaded/missing/changed/invalid/cycle |
 
 ## Open work (the todo list)
 
@@ -93,6 +94,16 @@ a model and exported MaterialX, and the original model operators still pass. The
 loaded and its model action exported/imported through the shared dispatcher; the Houdini shelf
 loaded 17 tools from the user toolbar; the Max file defined 17 MacroScripts via `fileIn`.
 `tests/test_plugins.py` guards the artifacts and the dispatcher DCC-free.
+
+The **USD-style reference layer** landed 2026-12-20: a new member, kind
+`0x13` / `.krsref`, mounts external `.krs*` files by path instead of embedding them.
+References resolve relative to the containing layer, can nest (another `.krsref`),
+carry an optional SHA-256 and size pin while staying live by default, and can be marked
+`load: false` as unloaded payloads; `kur1ous.reference.resolve` reports namespaces and
+`ok`/`unloaded`/`missing`/`changed`/`invalid`/`cycle` and refuses to follow cycles. The
+Rust crate, PyO3 pair, Python module, `hero_scene.krsref` fixture and `tests/test_reference.py`
+house the feature; `docs/krsref_spec.md` is its format spec. Overrides, variants and
+expression evaluation are deliberately left out of v1.
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited
@@ -711,8 +722,9 @@ the same materials, and the bundled form carries them all.
 | `0x0F` | `.krsgeo` | Geometry payload (inside bundles) | **taken** |
 | `0x11` | `.krsvol` | Volume references | **taken** |
 | `0x12` | `.krstx` | KTX2 texture payload | **taken** |
+| `0x13` | `.krsref` | Reference layer | **taken** |
 
-Every allocated kind is taken. `0x10` stays reserved for the sealed-envelope proposal in `kur1ous-optics`; `0x0C` (`.krspt`), `0x11` (`.krsvol`) and `0x12` (`.krstx`) landed 2026-12-16.
+Every allocated kind is taken. `0x10` stays reserved for the sealed-envelope proposal in `kur1ous-optics`; `0x0C` (`.krspt`), `0x11` (`.krsvol`) and `0x12` (`.krstx`) landed 2026-12-16. `0x13` (`.krsref`) is the reference layer added 2026-12-20.
 
 ## Recommended order
 
@@ -789,6 +801,10 @@ Ordered by dependency, not by size:
       landed for Blender, Maya, Houdini and 3ds Max; the deploy scripts install the matching
       plugin file after the wheel, and `tests/test_plugins.py` guards the catalogue,
       dispatcher and artifacts DCC-free.
+  14. **USD-style reference layer — done (2026-12-20).** `.krsref` (kind `0x13`)
+      references external `.krs*` files with namespaced nesting, optional byte pins,
+      unloaded payloads and cycle-aware resolution; implementation, fixture and format spec
+      are complete, with overrides/variants deferred beyond v1.
 
 ## Decisions that block work
 
