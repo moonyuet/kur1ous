@@ -2,7 +2,8 @@
 
 Importing this module does not require ``bpy`` — the DCC package is only
 imported inside the functions that need it. Loaded as a Blender add-on it
-registers "Import/Export .krsm" operators and a small sidebar panel.
+registers operators and a sidebar panel for models, looks, lights, cameras,
+rigs, animation, layouts and MaterialX.
 
 Export walks the selection recursively: picking a collection empty, a parent
 empty, a collection itself, or the whole selection exports every mesh under it,
@@ -26,7 +27,8 @@ from kur1ous.dcc._look import (  # noqa: E402
     as_scalar,
 )
 from kur1ous.look import Look  # noqa: E402
-from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
+from kur1ous.dcc._plugin import DccPlugin, register as register_plugin  # noqa: E402
+from kur1ous.dcc import plugin_actions as _actions  # noqa: E402
 
 bl_info = {
     "name": "Kur1ous",
@@ -35,7 +37,7 @@ bl_info = {
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar > Kur1ous",
     "category": "Import-Export",
-    "description": "Import/export .krsm models; look application lands in v0.2",
+    "description": "Import/export models, looks, lights, cameras, rigs, animation and MaterialX",
 }
 
 _registered_classes = []
@@ -649,6 +651,56 @@ def register():
             self.report({"INFO"}, f"Imported {obj.name!r}")
             return {"FINISHED"}
 
+    class KUR1OUS_OT_action(bpy.types.Operator):
+        bl_idname = "kur1ous.action"
+        bl_label = "Kur1ous Action"
+        bl_description = "Run a Kur1ous import or export operation"
+        bl_options = {"REGISTER"}
+
+        action: bpy.props.EnumProperty(
+            name="Action",
+            description="The catalogue operation to run",
+            items=[
+                (spec.key, spec.label, spec.description)
+                for spec in _actions.ACTIONS
+            ],
+            default=_actions.ACTIONS[0].key,
+        )
+
+        filepath: bpy.props.StringProperty(
+            name="File Path",
+            subtype="FILE_PATH",
+            default="",
+        )
+
+        directory: bpy.props.StringProperty(
+            name="Directory",
+            subtype="DIR_PATH",
+            default="",
+        )
+
+        def invoke(self, context, event):
+            spec = _actions.action_by_key(self.action)
+            if spec.kind == "directory":
+                context.window_manager.invoke_props_dialog(self)
+            else:
+                context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+
+        def execute(self, context):
+            spec = _actions.action_by_key(self.action)
+            path = self.directory if spec.kind == "directory" else self.filepath
+            if not path:
+                self.report({"ERROR"}, "Set a path first")
+                return {"CANCELLED"}
+            try:
+                _actions.run_action("blender", self.action, path)
+            except Exception as exc:  # noqa: BLE001 - report host failures in Blender's UI
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
+            self.report({"INFO"}, f"{spec.label.rstrip('.')}: done")
+            return {"FINISHED"}
+
     class KUR1OUS_PT_panel(bpy.types.Panel):
         bl_idname = "KUR1OUS_PT_panel"
         bl_label = "Kur1ous"
@@ -664,10 +716,18 @@ def register():
             layout.label(text=f"Selected: {len(selected)} object(s)")
             layout.operator("kur1ous.import_model")
             layout.operator("kur1ous.export_model")
+            layout.separator()
+            layout.label(text="More operations")
+            for spec in _actions.ACTIONS:
+                if spec.key in ("import_model", "export_model"):
+                    continue
+                operator = layout.operator("kur1ous.action", text=spec.label)
+                operator.action = spec.key
 
     _registered_classes = [
         KUR1OUS_OT_export_model,
         KUR1OUS_OT_import_model,
+        KUR1OUS_OT_action,
         KUR1OUS_PT_panel,
     ]
     for cls in _registered_classes:

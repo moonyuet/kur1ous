@@ -1,51 +1,166 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <shelfDocument>
-  <!-- Kur1ous Houdini shelf. Copy to $HOUDINI_USER_PREF_DIR/toolbar/ and restart
-       Houdini, or load it from the shelf menu. Requires the kur1ous wheel in
-       Houdini's Python environment. -->
+  <!-- This file contains definitions of shelves, toolbars, and tools.
+ It should not be hand-edited when it is being used by the application.
+ Note, that two definitions of the same element are not allowed in
+ a single file. -->
+
   <tool name="kur1ous_import_model" label="Import Model" icon="SOP/box">
-    <helpText><![CDATA[Import a Kur1ous .krsm model.]]></helpText>
+    <helpText><![CDATA[Import a content-addressed .krsm model and its geometry]]></helpText>
     <script scriptType="python"><![CDATA[import hou
-from kur1ous.dcc import houdini as host
-
-path = hou.ui.selectFile(
-    title="Import Kur1ous Model",
-    pattern="*.krsm",
-    file_type=hou.fileType.Any,
-    chooser_mode=hou.fileChooserMode.Read,
-)
-if path:
-    try:
-        host.import_model(hou.expandString(path))
-    except Exception as exc:
-        hou.ui.displayMessage(str(exc), title="Kur1ous Import Model")
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_model')
 ]]></script>
   </tool>
-  <tool name="kur1ous_export_model" label="Export Model" icon="SOP/file">
-    <helpText><![CDATA[Export the selected geometry as a Kur1ous .krsm model.]]></helpText>
-    <script scriptType="python"><![CDATA[import hou
-from kur1ous.dcc import houdini as host
 
-path = hou.ui.selectFile(
-    title="Export Kur1ous Model",
-    pattern="*.krsm",
-    file_type=hou.fileType.Any,
-    chooser_mode=hou.fileChooserMode.Write,
-)
-if path:
-    path = hou.expandString(path)
-    if not path.lower().endswith(".krsm"):
-        path += ".krsm"
-    try:
-        host.export_model(path)
-    except Exception as exc:
-        hou.ui.displayMessage(str(exc), title="Kur1ous Export Model")
+  <tool name="kur1ous_import_layout" label="Import Layout" icon="SOP/box">
+    <helpText><![CDATA[Apply a captured layout to the scenes/models it names]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_layout')
 ]]></script>
   </tool>
+
+  <tool name="kur1ous_import_look" label="Import Look" icon="SOP/box">
+    <helpText><![CDATA[Apply a .krsz look using the material store beside it]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_look')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_import_light" label="Import Light Rig" icon="SOP/box">
+    <helpText><![CDATA[Import a light rig]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_light')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_import_camera" label="Import Camera" icon="SOP/box">
+    <helpText><![CDATA[Import a camera]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_camera')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_import_rig" label="Import Rig" icon="SOP/box">
+    <helpText><![CDATA[Import a skeleton]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_rig')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_import_animation" label="Import Animation" icon="SOP/box">
+    <helpText><![CDATA[Bake a canonical animation clip onto the matching joints]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_animation')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_import_mtlx" label="Import MaterialX" icon="SOP/box">
+    <helpText><![CDATA[Import a MaterialX document as host materials]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_mtlx')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_model" label="Export Model" icon="SOP/box">
+    <helpText><![CDATA[Export the selection to content-addressed .krsm models]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_model')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_look" label="Export Look" icon="SOP/box">
+    <helpText><![CDATA[Capture scene materials as a .krsz look and its material store]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_look')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_light" label="Export Light Rig" icon="SOP/box">
+    <helpText><![CDATA[Capture the selected light rig]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_light')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_camera" label="Export Camera" icon="SOP/box">
+    <helpText><![CDATA[Capture the selected camera]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_camera')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_rig" label="Export Rig" icon="SOP/box">
+    <helpText><![CDATA[Capture the selected skeleton]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_rig')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_animation" label="Export Animation" icon="SOP/box">
+    <helpText><![CDATA[Capture the scene's joint animation]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_animation')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_mtlx" label="Export MaterialX" icon="SOP/box">
+    <helpText><![CDATA[Write the selected materials as MaterialX documents in a directory]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_mtlx')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_combo" label="Export Combo" icon="SOP/box">
+    <helpText><![CDATA[Bundle a model, look and light as one .krsc combo]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_combo')
+]]></script>
+  </tool>
+
+  <tool name="kur1ous_export_library" label="Export Library" icon="SOP/box">
+    <helpText><![CDATA[Write the scene's materials as a .krsl palette and store]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'export_library')
+]]></script>
+  </tool>
+
   <toolshelf name="Kur1ous" label="Kur1ous">
     <memberTool name="kur1ous_import_model"/>
+    <memberTool name="kur1ous_import_layout"/>
+    <memberTool name="kur1ous_import_look"/>
+    <memberTool name="kur1ous_import_light"/>
+    <memberTool name="kur1ous_import_camera"/>
+    <memberTool name="kur1ous_import_rig"/>
+    <memberTool name="kur1ous_import_animation"/>
+    <memberTool name="kur1ous_import_mtlx"/>
     <memberTool name="kur1ous_export_model"/>
+    <memberTool name="kur1ous_export_look"/>
+    <memberTool name="kur1ous_export_light"/>
+    <memberTool name="kur1ous_export_camera"/>
+    <memberTool name="kur1ous_export_rig"/>
+    <memberTool name="kur1ous_export_animation"/>
+    <memberTool name="kur1ous_export_mtlx"/>
+    <memberTool name="kur1ous_export_combo"/>
+    <memberTool name="kur1ous_export_library"/>
   </toolshelf>
+
   <shelfSet name="Kur1ous" label="Kur1ous">
     <memberToolshelf name="Kur1ous"/>
   </shelfSet>
