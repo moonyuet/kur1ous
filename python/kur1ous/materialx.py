@@ -39,6 +39,7 @@ __all__ = [
     "MaterialXLookExport",
     "export_look_mtlx",
     "export_mtlx",
+    "file_name",
     "import_mtlx",
     "write_look_mtlx",
 ]
@@ -135,6 +136,7 @@ class MaterialXMaterial:
     material: Material
     inputs: Dict[str, Any] = field(default_factory=dict)
     textures: Dict[str, str] = field(default_factory=dict)
+    references: Dict[str, str] = field(default_factory=dict)
     unmapped: List[str] = field(default_factory=list)
     unknown: List[str] = field(default_factory=list)
     unsupported_nodes: List[str] = field(default_factory=list)
@@ -148,6 +150,7 @@ class MaterialXMaterial:
             "material": self.material.to_dict(),
             "inputs": dict(self.inputs),
             "textures": dict(self.textures),
+            "references": dict(self.references),
             "unmapped": list(self.unmapped),
             "unknown": list(self.unknown),
             "unsupported_nodes": list(self.unsupported_nodes),
@@ -246,7 +249,7 @@ def _xml_name(text: str, fallback: str) -> str:
     return cleaned or fallback
 
 
-def _file_name(text: str) -> str:
+def file_name(text: str) -> str:
     """A deterministic filesystem name for an emitted look material."""
     cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", str(text or ""))
     return cleaned or "material"
@@ -636,6 +639,7 @@ def import_mtlx(
                 material=capture.material,
                 inputs=dict(inputs),
                 textures=resolved_textures,
+                references=dict(textures),
                 unmapped=list(capture.unmapped),
                 unknown=list(capture.unknown),
                 unsupported_nodes=_dedupe(unsupported),
@@ -817,6 +821,6 @@ def write_look_mtlx(
     )
     os.makedirs(directory, exist_ok=True)
     for export in result.exports:
-        filename = _file_name(export.name) + ".mtlx"
+        filename = file_name(export.name) + ".mtlx"
         export.save(os.path.join(directory, filename))
     return result

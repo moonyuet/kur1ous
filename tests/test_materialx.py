@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from kur1ous import materialx  # noqa: E402
+from kur1ous.dcc._plugin import DccPlugin  # noqa: E402
 from kur1ous.look import Look, MaterialBinding  # noqa: E402
 from kur1ous.material import Material  # noqa: E402
 from kur1ous.store import MaterialStore, TextureStore  # noqa: E402
@@ -110,6 +111,9 @@ def test_open_pbr_surface_imports_with_content_addressed_textures():
         assert item.unmapped == []
         assert item.unknown == []
         assert item.unsupported_nodes == []
+        assert item.references["base_color"] == assets["color.png"][0]
+        assert item.references["specular_roughness"] == assets["spec.png"][0]
+        assert item.references["geometry_normal"] == assets["normal.png"][0]
         assert item.unresolved == []
         assert item.notes == [], item.notes
         # Canonical .krsmt bytes round-trip with a stable address.
@@ -283,6 +287,121 @@ def test_multiple_shaders_and_name_override():
         raise AssertionError("name override was accepted for a multi-shader document")
 
 
+
+
+class FakeHost(DccPlugin):
+    """A DCC-free host for the plugin-level .mtlx import/export flows."""
+
+    name = "fake"
+    up_axis = "Y"
+
+    def __init__(self, materials=None):
+        self._materials = list(materials or [])
+        self.definitions = {}
+
+    def metres_per_unit(self):
+        return 1.0
+
+    def selection(self):
+        return []
+
+    def iter_meshes(self, selection=None):
+        return []
+
+    def mesh_name(self, mesh):
+        return "hero"
+
+    def node_name(self, mesh):
+        return "hero"
+
+    def parent_name(self, mesh):
+        return None
+
+    def extract_geometry(self, mesh):
+        raise NotImplementedError
+
+    def world_matrix(self, mesh):
+        raise NotImplementedError
+
+    def material_slots(self, mesh):
+        return [], None
+
+    def create_model_mesh(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def create_empty(self, name):
+        return name
+
+    def set_parent(self, child, parent):
+        return child
+
+    def set_local_transform(self, node, matrix, parent=None):
+        pass
+
+    def look_material(self, slot, definition, **options):
+        self.definitions[slot] = definition
+        return (slot, definition), []
+
+    def read_materials(self, selection=None, notes=None):
+        return list(self._materials)
+
+
+def test_plugin_import_mtlx_resolves_host_texture_paths_and_reports_notes():
+    with tempfile.TemporaryDirectory() as root:
+        assets = write_assets(root)
+        source = os.path.join(root, "skin.mtlx")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write(
+                open_pbr_document(
+                    assets, '<input name="coat_weight" type="float" value="0.4"/>'
+                )
+            )
+        host = FakeHost()
+        notes = []
+        textures = os.path.join(root, "textures")
+        created = host.import_mtlx(source, texture_directory=textures, notes=notes)
+        assert list(created) == ["skin_mtl"], created
+        definition = host.definitions["skin_mtl"]
+        assert definition.shader == "openpbr"
+        assert definition.values["metallic"] == 0.2
+        assert definition.values["opacity"] == 0.9
+        host_texture = definition.textures["color"]
+        assert os.path.isfile(definition.textures["roughness"]), definition.textures["roughness"]
+        assert os.path.isfile(host_texture), host_texture
+        assert os.path.dirname(os.path.abspath(host_texture)) == os.path.abspath(textures)
+        assert hashlib.sha256(open(host_texture, "rb").read()).hexdigest() == assets["color.png"][1]
+        assert any("coat_weight" in note for _slot, note in notes), notes
+        # Without a texture store the original reference is resolved beside the .mtlx file.
+        plain = FakeHost()
+        created_plain = plain.import_mtlx(source)
+        assert list(created_plain) == ["skin_mtl"]
+        assert plain.definitions["skin_mtl"].textures["color"] == assets["color.png"][0]
+
+
+def test_plugin_export_mtlx_writes_documents_and_forwards_notes():
+    with tempfile.TemporaryDirectory() as root:
+        assets = write_assets(root)
+        material = Material(
+            name="skin",
+            shader="openpbr",
+            values={"roughness": 0.35, "bump": 0.5},
+            textures={"color": assets["color.png"][0]},
+        )
+        host = FakeHost([("skin", material)])
+        notes = []
+        outdir = os.path.join(root, "mtlx")
+        exports = host.export_mtlx(outdir, notes=notes)
+        assert len(exports) == 1
+        export = exports[0]
+        assert export.name == "skin"
+        assert export.path is not None and os.path.isfile(export.path)
+        assert os.path.basename(export.path) == "skin.mtlx"
+        assert "open_pbr_surface" in export.text
+        assert any("bump" in note for _slot, note in notes), notes
+        with open(export.path, encoding="utf-8") as handle:
+            assert handle.read() == export.text
+
+
 def test_look_emission_writes_one_document_per_slot():
     with tempfile.TemporaryDirectory() as root:
         assets = write_assets(root)
@@ -341,5 +460,7 @@ if __name__ == "__main__":
     test_export_reports_unresolved_texture_and_unmapped_channels()
     test_in_memory_graph_and_missing_shader()
     test_multiple_shaders_and_name_override()
+    test_plugin_import_mtlx_resolves_host_texture_paths_and_reports_notes()
+    test_plugin_export_mtlx_writes_documents_and_forwards_notes()
     test_look_emission_writes_one_document_per_slot()
     print("materialx adapter tests: ok")

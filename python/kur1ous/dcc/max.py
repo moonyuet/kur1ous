@@ -1604,6 +1604,18 @@ class MaxPlugin(DccPlugin):
         ]
 
 
+def import_mtlx(path, texture_directory=None, notes=None):
+    """Build this host's materials from a MaterialX .mtlx — see `DccPlugin.import_mtlx`."""
+    return _PLUGIN.import_mtlx(path, texture_directory, notes=notes)
+
+
+def export_mtlx(
+    directory, selection=None, texture_directory=None, notes=None, surface="open_pbr_surface"
+):
+    """Write the scene's materials as MaterialX .mtlx files — see `DccPlugin.export_mtlx`."""
+    return _PLUGIN.export_mtlx(directory, selection, texture_directory, notes=notes, surface=surface)
+
+
 def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
     """Capture the scene's materials as a `.krsz` plus payloads — see `DccPlugin.export_look`."""
     return _PLUGIN.export_look(path, selection, name, texture_directory, notes=notes)

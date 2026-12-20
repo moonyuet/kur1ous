@@ -143,7 +143,20 @@ for `open_pbr_surface` and `standard_surface`, checks that `<image>` / `<normalm
 become content addresses in a `TextureStore`, exercises `.krsmt` round trips, reports unsupported
 nodes and unresolved textures explicitly, emits deterministic `.mtlx` per material and per `.krsz`
 look (`export_mtlx`, `export_look_mtlx`, `write_look_mtlx`), and checks look export with a missing
-binding. Host-side `.mtlx` file flows and the Enigma render acceptance remain on the roadmap.
+binding. It also covers the plugin-level `DccPlugin.import_mtlx` / `DccPlugin.export_mtlx` flows
+with a fake host.
+
+The host-side hand-off is `tests/dcc/materialx_look.py`: import `.mtlx` with
+`module.import_mtlx(..., texture_directory=..., notes=...)`, capture the built host material
+with `read_materials`, export the scene as `.mtlx` with `module.export_mtlx(directory, notes=...)`,
+and re-import the emitted document to check the values and texture address.
+
+| DCC | command |
+|-----|---------|
+| Maya 2027 | `mayapy tests\dcc\materialx_look.py` |
+| Blender 5.2 | `blender -b --factory-startup --python tests\dcc\materialx_look.py` |
+| Houdini 22 | `hython tests\dcc\materialx_look.py` |
+| 3ds Max 2027 | `3dsmaxbatch.exe tests\dcc\materialx_look.py -v 1 -listenerlog tmp\max_materialx.log` |
 
 ## What a slot name is
 

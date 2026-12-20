@@ -975,6 +975,103 @@ class DccPlugin(ABC):
         store.write_look(path, captured, name=name, textures=store.textures)
         return store
 
+    def export_mtlx(
+        self,
+        directory,
+        selection=None,
+        texture_directory=None,
+        notes=None,
+        surface="open_pbr_surface",
+    ):
+        """Write each captured material as a MaterialX `.mtlx` document inside ``directory``.
+
+        The capture is the same `read_materials` used by `export_look`, so the `.mtlx` documents
+        describe the scene's actual host materials through the OpenPBR profile. Returns one
+        `MaterialXExport` per material (with ``path`` set); ``notes`` receives ``(slot, note)``
+        pairs for unmapped channels and unresolved textures.
+        """
+        from kur1ous import materialx
+
+        captured = (
+            self.read_materials(selection)
+            if notes is None
+            else self.read_materials(selection, notes=notes)
+        )
+        os.makedirs(directory, exist_ok=True)
+        exports = []
+        for slot, material in captured:
+            export = materialx.export_mtlx(
+                material,
+                name=slot,
+                surface=surface,
+                texture_store=texture_directory,
+            )
+            export.save(os.path.join(directory, materialx.file_name(slot) + ".mtlx"))
+            exports.append(export)
+            if notes is not None:
+                notes.extend((slot, note) for note in export.notes)
+        return exports
+
+    def import_mtlx(self, path, texture_directory=None, notes=None):
+        """Build host materials from a MaterialX `.mtlx` document; returns ``{name: material}``.
+
+        The document is read by `kur1ous.materialx` (`open_pbr_surface` and `standard_surface`
+        through the OpenPBR profile). Each material is built with this host's `look_material`
+        primitive; image references resolve back to host paths (through the texture store when
+        one is given). ``notes`` receives ``(name, note)`` pairs for unmapped OpenPBR inputs,
+        unsupported nodes, unresolved textures and any channel this host could not build.
+        """
+        from kur1ous import materialx
+        from kur1ous.dcc._look import MaterialDef
+        from kur1ous.store import TextureStore
+
+        if texture_directory is not None and not isinstance(texture_directory, TextureStore):
+            store = TextureStore(os.fspath(texture_directory))
+        else:
+            store = texture_directory
+        imported = materialx.import_mtlx(path, texture_store=store)
+        document_directory = os.path.dirname(os.path.abspath(path))
+
+        def _is_address(reference):
+            return len(reference) == 64 and all(character in "0123456789abcdefABCDEF" for character in reference)
+
+        def _host_path(resolved, reference):
+            if isinstance(resolved, str) and _is_address(resolved):
+                if store is not None:
+                    located = store.resolve(resolved)
+                    if located:
+                        return located
+            candidate = reference
+            if not os.path.isabs(candidate):
+                candidate = os.path.join(document_directory, candidate)
+            return candidate if os.path.exists(candidate) else reference
+
+        created = {}
+        for item in imported.materials:
+            host_textures = {}
+            for input_name, resolved in item.material.textures.items():
+                # item.material.textures is keyed by canonical channel; item.references by
+                # OpenPBR input name.
+                openpbr_input = materialx.openpbr.CANONICAL_TO_OPENPBR.get(input_name, input_name)
+                reference = item.references.get(openpbr_input, resolved)
+                host_textures[input_name] = _host_path(resolved, reference)
+            definition = MaterialDef(
+                shader=item.material.shader,
+                values=dict(item.material.values),
+                textures=host_textures,
+                name=item.name,
+                colorspaces=dict(item.material.colorspaces),
+            )
+            built, channel_notes = self.look_material(item.name, definition)
+            if built is not None:
+                created[item.name] = built
+            if notes is not None:
+                notes.extend((item.name, note) for note in item.notes)
+                notes.extend((item.name, note) for note in channel_notes)
+                if built is None:
+                    notes.append((item.name, "material could not be built"))
+        return created
+
     def export_combo(
         self,
         path,

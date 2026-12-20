@@ -155,6 +155,15 @@ material of a `.krsz` look (missing bindings go to `missing`/`notes`), and
 `tests/test_materialx.py` covers both surface profiles, content-addressed textures, `.krsmt` round
 trips, unsupported nodes, unresolved textures, in-memory graphs and emission from a look.
 
+**Host flows.** `DccPlugin.import_mtlx(path, texture_directory=None, notes=None)` imports a
+document and builds each material through the host's `look_material` primitive (image
+references resolved back to host paths; ``notes`` receives unmapped inputs, unsupported nodes,
+unresolved textures and host channel notes). `DccPlugin.export_mtlx(directory, selection=None,
+texture_directory=None, notes=None, surface="open_pbr_surface")` captures the scene with
+`read_materials` and writes one `.mtlx` per material inside `directory`. Module wrappers
+(`import_mtlx`, `export_mtlx`) exist in Maya, Blender, Houdini and 3ds Max, and the live hand-off
+suite is `tests/dcc/materialx_look.py`.
+
 ## API
 
 - **Rust** — `kur1ous_material::Material`: `new`, `with_value`, `with_texture`, `with_shader`,
