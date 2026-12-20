@@ -371,8 +371,8 @@ the joint list.
 
 All three node hosts pass the same round-trip suite: a clip keyed from a `.krsa` is applied, exported and
 read back, with rate, span, values and per-frame baking checked. Houdini's capture is its cache and its
-apply is out of scope by decision. (Its suite could not run on the last pass - the environment had no
-Houdini license - and its code is unchanged from when the bake probe last passed.)
+apply is out of scope by decision; its live suite ran on 2026-12-20 once the license was available and
+reports that apply as a documented skip.
 
 The vocabulary is settled and tested end to end: `translations.x|y|z`, `rotations.qw|qx|qy|qz`,
 `scales.x|y|z`, targets as names so a joint and a shape key share one format, **quaternions** rather
@@ -643,7 +643,7 @@ model's canonical address only when the payload is binary, which the format docu
 than blurs. The flow embeds the geometry it captured and the look's materials when every binding
 resolves — a partial set would misalign the slots, so it embeds none instead.
 
-### Library (`.krsl`) — started
+### Library (`.krsl`) — done
 
 A library is a **named collection of presets** — looks, lights and materials — and like a
 combo's manifest-only form it is a **table of contents**: each preset is a name, the kind of member
@@ -687,6 +687,7 @@ the same materials, and the bundled form carries them all.
 | OpenPBR look profile | **done** | `kur1ous.openpbr` maps the canonical channels to OpenPBR inputs, reports unmapped inputs in notes, and has a JSON document form; adapters in all four hosts (`tests/dcc/openpbr_look.py`) |
 | MaterialX adapter | **done** | `kur1ous.materialx` reads `.mtlx` (`open_pbr_surface`/`standard_surface`) through the OpenPBR profile with content-addressed textures and explicit unsupported/unresolved reports, and emits deterministic `.mtlx` per material or look (`tests/test_materialx.py`); host `.mtlx` import/export flows in all four DCCs (`tests/dcc/materialx_look.py`); Enigma render acceptance deferred to the satellite |
 | Payload compression | **done** | belongs to the store, not the payload: `kur1ous-index` supports transparent zlib per-record compression keeping the uncompressed SHA-256 address, used by `MaterialStore` and `verify` |
+| Installable DCC plugins | **done** | `plugins/` holds a Blender add-on, Maya plug-in, Houdini shelf and 3ds Max MacroScripts; all four expose the 17-action catalogue in `kur1ous.dcc.plugin_actions` (models, layouts, looks, lights, cameras, rigs, animation, MaterialX, combos, libraries), and both deploy scripts install the matching file after the wheel |
 | Canonical time | **done** | `.krsa` and `.krsf` carry canonical seconds; hosts convert frames at their own rate (`set_frame_rate`), so a clip or cache means the same thing in every host |
 | Nuke parity | **excluded by decision** | reaffirmed 2026-12-16 in writing; the stub stays out of the build |
 | Plugin architecture | **done** | `DccPlugin` + registry; camera and joint primitives are shared, and `member_impl!` does the same for the Rust members |
@@ -783,6 +784,11 @@ Ordered by dependency, not by size:
       `.mtlx` per material or look; host `.mtlx` import/export flows in Maya, Blender, Houdini and
       3ds Max (`DccPlugin.{import,export}_mtlx`, live suite `tests/dcc/materialx_look.py`). Enigma
       render acceptance waits on the deferred satellite.
+  13. **Installable DCC plugins — done (2026-12-20).** The host entry points under
+      `plugins/` and the shared 17-action UI catalogue in `kur1ous.dcc.plugin_actions`
+      landed for Blender, Maya, Houdini and 3ds Max; the deploy scripts install the matching
+      plugin file after the wheel, and `tests/test_plugins.py` guards the catalogue,
+      dispatcher and artifacts DCC-free.
 
 ## Decisions that block work
 
