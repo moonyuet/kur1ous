@@ -160,9 +160,14 @@ pub fn build_container_compressed(
 fn rewrite_container(bytes: &[u8], compress: bool) -> Option<Vec<u8>> {
     let index = Index::from_bytes(bytes);
     let header = index.header_copy()?;
-    let count = header.record_count as usize;
+    let count = usize::try_from(header.record_count).ok()?;
+    let table_len = count.checked_mul(RECORD_SIZE)?;
+    let records_start = header.header_size as usize;
+    if records_start.checked_add(table_len)? > bytes.len() {
+        return None;
+    }
     let mut records_out: Vec<(KRSRecord, Vec<u8>)> = Vec::with_capacity(count);
-    let mut offset = (HEADER_SIZE + count.checked_mul(RECORD_SIZE)?) as u64;
+    let mut offset = (HEADER_SIZE.checked_add(table_len)?) as u64;
 
     for i in 0..count {
         let mut record = index.record(i)?;
@@ -185,7 +190,7 @@ fn rewrite_container(bytes: &[u8], compress: bool) -> Option<Vec<u8>> {
         records_out.push((record, stored));
     }
 
-    let mut out = Vec::with_capacity(offset as usize);
+    let mut out = Vec::with_capacity(usize::try_from(offset).ok()?);
     out.extend_from_slice(bytes_of(&Header::new(header.version, header.record_count)));
     for (record, _) in &records_out {
         out.extend_from_slice(&record.to_bytes());
@@ -361,6 +366,14 @@ mod tests {
         assert_eq!(first_payload(&bytes, RecordKind::Combo), Some(&b"{}"[..]));
         assert_eq!(first_payload(&bytes, RecordKind::Model), None, "it is not first");
         assert_eq!(payload_of_kind(&bytes, RecordKind::Model), Some(&b"{\"a\":1}"[..]));
+    }
+
+    #[test]
+    fn a_malformed_record_count_is_refused_before_allocating() {
+        let bytes = bytes_of(&Header::new(1, u32::MAX)).to_vec();
+        assert_eq!(bytes.len(), HEADER_SIZE);
+        assert!(compress_container(&bytes).is_none());
+        assert!(decompress_container(&bytes).is_none());
     }
 
     #[test]

@@ -51,15 +51,15 @@ quaternion/scale extraction, `posed_transform`, `export_library` name, Houdini l
 look-reuse, Maya child joints/fps/weights/opacity/dome, Max skeleton/weights/camera, Blender
 EditBone/data-textures/pose-bones). The remaining medium/low items are scheduled for next week:
 
-- [ ] **Core robustness, validation & spec alignment (Medium)** — iterative `kur1ous-diff`
-  backtrack and OOM guard, `kur1ous-index` `rewrite_container` bounds check before allocating,
-  checked `u64` sums in `kur1ous-cache`, checked `Shape::at` and negative-index guard in Python
-  `blend`, crate-level non-finite validation in `blend`/`animation`/`rig`/`layout` (the Python JSON boundary
-  already refuses NaN there) plus `Track::sample(NaN)` and unsorted key rejection (unsorted keys
-  are still accepted), `encode_geometry` empty `attributes=[]`/`uv_sets=[]` normalization,
-  `krsly` identity-transform omission, `krsb` empty-set validation, `krsa` fixture, and `Cargo.toml`
-  cleanup. *Done when* every crate validates non-finite inputs, avoids OOM/stack-overflow on large
-  or malformed inputs, and matches its spec.
+The **Core robustness, validation & spec alignment** item landed 2026-12-20: `kur1ous-diff`
+backtracks iteratively and refuses a table over 4M cells (the CLI reports the error), `rewrite_container`
+bounds-checks the record table before allocating, cache byte totals saturate instead of overflowing,
+`Shape::at` is overflow-safe with a Python negative-index guard, `blend`/`animation`/`rig`/`layout`
+refuse non-finite values on encode, `Track::sample(NaN)` returns nothing and unsorted or duplicate
+key times are refused, empty `attributes=[]`/`uv_sets=[]` normalize to absent, `krsly` omits the
+identity transform, `krsb` refuses empty sets/unnamed shapes, a `hero_walk.krsa` fixture exists,
+and workspace/fixture `Cargo.toml` indentation is clean. The specs and tests were updated with it;
+the remaining medium/low items are scheduled for next week:
 - [ ] **Store, scripts & packaging polish (Medium/Low)** — `TextureStore` underscore UDIM regex and
   Windows `normcase` (the stat cache already exists: `.kur1ous_textures.json`, keyed by size and `mtime_ns`); `scripts/build_wheel.sh` macOS Blender path,
   space-safe quoting, and clean dry-run; `scripts/build_wheel.ps1` dry-run, `KUR1OUS_PYTHON`, and

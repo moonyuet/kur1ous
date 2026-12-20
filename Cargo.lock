@@ -209,6 +209,7 @@ version = "0.1.1"
 name = "kur1ous-fixtures"
 version = "0.1.1"
 dependencies = [
+ "kur1ous-animation",
  "kur1ous-blend",
  "kur1ous-cache",
  "kur1ous-camera",

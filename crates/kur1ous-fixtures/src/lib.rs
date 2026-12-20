@@ -7,6 +7,7 @@ use kur1ous_layout::{identity, Layout, LayoutNode};
 use kur1ous_camera::{Camera, CameraRig};
 use kur1ous_material::Material;
 use kur1ous_blend::{BlendSet, Shape};
+use kur1ous_animation::{Clip, Key, Track};
 use kur1ous_cache::{Cache, Frame};
 use kur1ous_combo::Combo;
 use kur1ous_library::{Library, Preset};
@@ -192,6 +193,22 @@ pub fn hero_rig() -> Rig {
     )
 }
 
+/// The canonical `.krsa` animation fixture: `hero_walk`, one keyed hip and jaw track.
+pub fn hero_walk() -> Clip {
+    Clip::new(
+        "hero_walk",
+        vec![
+            Track::new(
+                "hip",
+                "tx",
+                vec![Key::new(0.0, 0.0), Key::new(1.0, 0.4), Key::new(2.0, 0.0)],
+            ),
+            Track::new("hip", "ty", vec![Key::new(0.0, 0.95).constant()]),
+            Track::new("jaw_open", "weight", vec![Key::new(0.0, 0.0), Key::new(1.0, 1.0)]),
+        ],
+    )
+}
+
 /// The canonical `.krsb` blend shape fixture: `hero_blend`, two shapes over three vertices.
 ///
 /// The offsets belong to a mesh with three vertices, in that mesh's order, which is the whole
@@ -354,6 +371,7 @@ pub fn canonical_fixtures() -> Vec<(&'static str, std::io::Result<Vec<u8>>)> {
         ("hero_set.krsly", hero_set_layout().encode().map_err(io_err)),
         ("hero_cams.krscam", hero_cams_rig().encode().map_err(io_err)),
         ("hero_rig.krsr", hero_rig().encode().map_err(io_err)),
+        ("hero_walk.krsa", hero_walk().encode().map_err(io_err)),
         ("hero_blend.krsb", hero_blend().encode().map_err(io_err)),
         ("hero_combo.krsc", hero_combo().encode().map_err(io_err)),
         ("hero_bundle.krsc", hero_bundle()),

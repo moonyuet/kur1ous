@@ -32,9 +32,10 @@ SHA-256 of that canonical payload, which is what a binding or a manifest stores 
 - **`offsets` must cover exactly `vertex_count` vertices** (`3 * vertex_count` floats). A mismatch
   is refused on encode with both numbers in the error, so a shape cannot silently deform a mesh it
   was not authored for.
-- **Names identify shapes**; a set with no shapes or a shape with no name is refused.
+- **Names identify shapes**; a set with no shapes or no vertices, or a shape with a blank name, is
+  refused. Non-finite offsets are refused on encode as well.
 - Offsets are **deltas**, not absolute positions, and are applied to a mesh's vertices in order.
 
 ## Tests
 
-The crate's own tests (round trip, vertex-count refusal, offsets) plus the Python suite `tests/test_blend.py`; no host apply yet — the format and Python API are verified; a host flow is open work runs in the hosts.
+The crate's own tests (round trip, vertex-count refusal, empty/unnamed refusal, non-finite offsets) plus the Python suite `tests/test_blend.py`; no host apply yet — the format and Python API are verified.

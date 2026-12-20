@@ -8,10 +8,10 @@ members = [
     "crates/kur1ous-camera",
     "crates/kur1ous-rig",
     "crates/kur1ous-animation",
-        "crates/kur1ous-cache",
+    "crates/kur1ous-cache",
     "crates/kur1ous-blend",
-        "crates/kur1ous-combo",
-        "crates/kur1ous-library",
+    "crates/kur1ous-combo",
+    "crates/kur1ous-library",
     "crates/kur1ous-material",
     "crates/kur1ous-layout",
     "crates/kur1ous-diff",
@@ -19,9 +19,9 @@ members = [
     "crates/kur1ous-py",
     "crates/kur1ous-fixtures",
     "crates/kur1ous-geometry",
-      "crates/kur1ous-pointcloud",
-      "crates/kur1ous-volume",
-      "crates/kur1ous-texture",
+    "crates/kur1ous-pointcloud",
+    "crates/kur1ous-volume",
+    "crates/kur1ous-texture",
     "cli/kur1ous",
 ]
 
@@ -41,18 +41,18 @@ kur1ous-light = { path = "crates/kur1ous-light" }
 kur1ous-camera = { path = "crates/kur1ous-camera" }
 kur1ous-rig = { path = "crates/kur1ous-rig" }
 kur1ous-animation = { path = "crates/kur1ous-animation" }
-  kur1ous-cache = { path = "crates/kur1ous-cache" }
+kur1ous-cache = { path = "crates/kur1ous-cache" }
 kur1ous-blend = { path = "crates/kur1ous-blend" }
-  kur1ous-combo = { path = "crates/kur1ous-combo" }
-  kur1ous-library = { path = "crates/kur1ous-library" }
+kur1ous-combo = { path = "crates/kur1ous-combo" }
+kur1ous-library = { path = "crates/kur1ous-library" }
 kur1ous-material = { path = "crates/kur1ous-material" }
 kur1ous-layout = { path = "crates/kur1ous-layout" }
 kur1ous-diff = { path = "crates/kur1ous-diff" }
 kur1ous-hash = { path = "crates/kur1ous-hash" }
 kur1ous-geometry = { path = "crates/kur1ous-geometry" }
-  kur1ous-pointcloud = { path = "crates/kur1ous-pointcloud" }
-  kur1ous-volume = { path = "crates/kur1ous-volume" }
-  kur1ous-texture = { path = "crates/kur1ous-texture" }
+kur1ous-pointcloud = { path = "crates/kur1ous-pointcloud" }
+kur1ous-volume = { path = "crates/kur1ous-volume" }
+kur1ous-texture = { path = "crates/kur1ous-texture" }
 
 # third-party
 bytemuck = { version = "1.16", features = ["derive"] }

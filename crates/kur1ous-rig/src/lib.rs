@@ -99,9 +99,17 @@ impl Rig {
         seen
     }
 
-    /// Build a complete `.krsr` container.
-    pub fn encode(&self) -> Result<Vec<u8>, DecodeError> {
-        encode_member(self)
+    /// Build a complete `.krsr` container, refusing non-finite joint transforms first.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        for joint in &self.joints {
+            if let Some(index) = joint.transform.iter().position(|value| !value.is_finite()) {
+                return Err(EncodeError::NonFinite {
+                    joint: joint.name.clone(),
+                    index,
+                });
+            }
+        }
+        encode_member(self).map_err(EncodeError::Member)
     }
 
     /// Decode a `.krsr` container.
@@ -118,6 +126,35 @@ impl Rig {
 impl Member for Rig {
     const KIND: RecordKind = RecordKind::Rig;
     const VERSION: u16 = VERSION;
+}
+
+/// Why a rig cannot be written.
+#[derive(Debug)]
+pub enum EncodeError {
+    /// The shared container error.
+    Member(DecodeError),
+    /// A joint transform carries a NaN or infinite value.
+    NonFinite { joint: String, index: usize },
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Member(error) => write!(f, "{error}"),
+            Self::NonFinite { joint, index } => write!(
+                f,
+                "rig joint {joint:?} transform element {index} is not finite"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+impl From<DecodeError> for EncodeError {
+    fn from(error: DecodeError) -> Self {
+        Self::Member(error)
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +174,18 @@ mod tests {
                 Joint::new("arm_l").under("spine"),
             ],
         )
+    }
+
+    #[test]
+    fn a_non_finite_joint_transform_is_refused() {
+        let mut transform = IDENTITY;
+        transform[12] = f32::NAN;
+        let rig = Rig::new("bad", vec![Joint::new("root").at(transform)]);
+        let error = rig.encode().expect_err("NaN cannot be written");
+        assert!(
+            matches!(error, EncodeError::NonFinite { ref joint, index: 12 } if joint == "root"),
+            "{error}"
+        );
     }
 
     #[test]

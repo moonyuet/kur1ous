@@ -59,16 +59,16 @@ v0.1 serializes the logical model as JSON inside the shared container payload.
 {
   "name": "hero_set",
   "nodes": [
-    { "name": "hero", "model": "hero", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    { "name": "hero", "model": "hero" },
     { "name": "hero_prop", "model": "crate", "parent": "hero",
       "transform": [1,0,0,1, 0,1,0,0, 0,0,1,0.5, 0,0,0,1] }
   ]
 }
 ```
 
-`model`, `parent`, and `transform` are omitted from the JSON when they hold
+`model`, `parent`, `transform`, and `camera` are omitted from the JSON when they hold
 their defaults (absent / identity), so minimal group nodes serialize as just
-`{ "name": "…" }`.
+`{ "name": "…" }`. Encoding refuses a non-finite transform element.
 
 ## Rust API
 

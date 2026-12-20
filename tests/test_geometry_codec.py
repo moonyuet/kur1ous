@@ -416,6 +416,19 @@ def test_corner_normals_round_trip_and_matrix_transform():
         raise AssertionError("accepted mismatched corner_normals count")
 
 
+def test_an_empty_uv_set_list_is_the_same_as_none():
+    for codec in CODECS:
+        plain_blob, plain_address = encode(
+            QUAD_VERTS, QUAD_OFFSETS, QUAD_INDICES, QUAD_UVS, codec
+        )
+        empty_blob, empty_address = encode(
+            QUAD_VERTS, QUAD_OFFSETS, QUAD_INDICES, QUAD_UVS, codec, uv_sets=[]
+        )
+        assert bytes(plain_blob) == bytes(empty_blob), codec
+        assert plain_address == empty_address, codec
+        assert _ensure_native().decode_geometry_uv_sets(empty_blob) == []
+
+
 def test_named_uv_sets_round_trip_and_validate():
     native = _ensure_native()
     map2 = [0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9]
@@ -514,5 +527,6 @@ if __name__ == "__main__":
     test_decode_rejects_junk()
     test_decode_geometry_buffers_returns_typed_memoryviews()
     test_corner_normals_round_trip_and_matrix_transform()
+    test_an_empty_uv_set_list_is_the_same_as_none()
     test_named_uv_sets_round_trip_and_validate()
     print("geometry codec tests: ok")

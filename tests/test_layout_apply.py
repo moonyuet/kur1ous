@@ -73,6 +73,15 @@ def test_rotation_part_is_untouched_by_units():
     assert (converted[3], converted[11]) == (100.0, 200.0)
 
 
+def test_identity_transform_is_omitted_and_round_trips():
+    node = LayoutNode(name="hero", model="hero")
+    assert "transform" not in node.to_dict()
+    moved = LayoutNode(name="hero", model="hero", transform=translate(1.0, 2.0, 3.0))
+    assert "transform" in moved.to_dict()
+    layout = Layout(name="set", nodes=[node, moved])
+    assert Layout.decode(layout.encode()) == layout
+
+
 def test_ordering_is_parents_first():
     child = LayoutNode(name="prop", model="crate", parent="hero", transform=IDENTITY)
     parent = LayoutNode(name="hero", model="hero", transform=IDENTITY)
@@ -327,6 +336,7 @@ if __name__ == "__main__":
     test_z_up_scene_and_units()
     test_rotation_part_is_untouched_by_units()
     test_z_up_rotation_is_conjugated()
+    test_identity_transform_is_omitted_and_round_trips()
     test_ordering_is_parents_first()
     test_ordering_survives_a_cycle()
     test_model_resolution()

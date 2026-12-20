@@ -36,6 +36,7 @@ SHA-256 of that canonical payload, which is what a binding or a manifest stores 
 - **Parent by name.** A parent the rig does not contain is still that joint's parent, so a partial
   skeleton is a valid rig and readers still reach every joint exactly once; the same rule layouts use.
 - **A bind pose is a transform like any other**, so nothing assumes a rest array exists.
+  Encoding refuses a non-finite transform element.
 - **Names identify joints**; readers walk parents before children.
 
 ## Tests

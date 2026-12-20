@@ -39,6 +39,10 @@ def test_attributes_round_trip_and_are_absent_by_default():
     assert native.decode_geometry_attributes(encode()) == []
 
 
+def test_an_empty_attribute_list_is_the_same_as_none():
+    assert encode([]) == encode(None)
+
+
 def test_a_buffer_that_does_not_divide_evenly_is_refused():
     try:
         encode([("velocity", [0.0] * 7)])
@@ -60,6 +64,7 @@ def test_the_attribute_section_changes_the_address():
 
 if __name__ == "__main__":
     test_attributes_round_trip_and_are_absent_by_default()
+    test_an_empty_attribute_list_is_the_same_as_none()
     test_a_buffer_that_does_not_divide_evenly_is_refused()
     test_the_attribute_section_changes_the_address()
     print("geometry attributes tests: ok")

@@ -47,8 +47,9 @@ impl Shape {
 
     /// The offset of one vertex, if the shape has it.
     pub fn at(&self, vertex: usize) -> Option<[f32; 3]> {
-        let start = vertex * COMPONENTS_PER_VERTEX;
-        let slice = self.offsets.get(start..start + COMPONENTS_PER_VERTEX)?;
+        let start = vertex.checked_mul(COMPONENTS_PER_VERTEX)?;
+        let end = start.checked_add(COMPONENTS_PER_VERTEX)?;
+        let slice = self.offsets.get(start..end)?;
         Some([slice[0], slice[1], slice[2]])
     }
 }
@@ -96,6 +97,12 @@ impl BlendSet {
     /// The set is checked first, so one that cannot be applied is refused before any bytes are
     /// written.
     pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        if self.shapes.is_empty() || self.vertex_count == 0 {
+            return Err(EncodeError::Empty);
+        }
+        if let Some(index) = self.shapes.iter().position(|shape| shape.name.trim().is_empty()) {
+            return Err(EncodeError::EmptyName { index });
+        }
         if !self.is_consistent() {
             let offender = self
                 .shapes
@@ -109,6 +116,14 @@ impl BlendSet {
                 found: offender.1,
             });
         }
+        for shape in &self.shapes {
+            if let Some(index) = shape.offsets.iter().position(|offset| !offset.is_finite()) {
+                return Err(EncodeError::NonFinite {
+                    shape: shape.name.clone(),
+                    index,
+                });
+            }
+        }
         kur1ous_index::encode_member(self).map_err(EncodeError::Member)
     }
 }
@@ -118,11 +133,20 @@ impl BlendSet {
 pub enum EncodeError {
     /// The shared container error.
     Member(MemberError),
+    /// The set has no shapes or no vertices, so it cannot drive anything.
+    Empty,
+    /// A shape has no name, so nothing can select it.
+    EmptyName { index: usize },
     /// A shape's offsets do not describe `vertex_count` vertices.
     VertexCount {
         shape: String,
         expected: usize,
         found: usize,
+    },
+    /// A shape carries a NaN or infinite offset.
+    NonFinite {
+        shape: String,
+        index: usize,
     },
 }
 
@@ -130,6 +154,12 @@ impl std::fmt::Display for EncodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Member(error) => write!(f, "{error}"),
+            Self::Empty => write!(f, "blend shape set is empty (needs at least one shape and one vertex)"),
+            Self::EmptyName { index } => write!(f, "blend shape {index} has no name"),
+            Self::NonFinite { shape, index } => write!(
+                f,
+                "blend shape {shape:?} offset {index} is not finite"
+            ),
             Self::VertexCount { shape, expected, found } => write!(
                 f,
                 "blend shape {shape:?} covers {found} vertices, but the set declares {expected}"
@@ -185,7 +215,44 @@ mod tests {
         assert_eq!(smile.at(1), Some([0.0, 0.0, 0.0]));
         assert_eq!(smile.at(0), Some([0.0, 0.02, 0.0]));
         assert_eq!(smile.at(3), None, "a vertex the shape does not have");
+        assert_eq!(smile.at(usize::MAX), None, "a huge vertex index cannot overflow");
         assert!(set.shape("frown").is_none());
+    }
+
+    #[test]
+    fn an_empty_set_is_refused() {
+        assert!(matches!(
+            BlendSet::new("empty", 3, Vec::new()).encode(),
+            Err(EncodeError::Empty)
+        ));
+        assert!(matches!(
+            BlendSet::new("no_vertices", 0, Vec::new()).encode(),
+            Err(EncodeError::Empty)
+        ));
+    }
+
+    #[test]
+    fn a_shape_with_no_name_is_refused() {
+        let unnamed = BlendSet::new("bad", 1, vec![Shape::new("  ", vec![0.0, 0.0, 0.0])]);
+        assert!(matches!(
+            unnamed.encode(),
+            Err(EncodeError::EmptyName { index: 0 })
+        ));
+    }
+
+    #[test]
+    fn non_finite_offsets_are_refused() {
+        let bad = BlendSet::new(
+            "bad",
+            1,
+            vec![Shape::new("smile", vec![0.0, f32::NAN, 0.0])],
+        );
+        assert!(bad.is_consistent());
+        let error = bad.encode().expect_err("NaN cannot be written");
+        assert!(
+            matches!(error, EncodeError::NonFinite { ref shape, index: 1 } if shape == "smile"),
+            "{error}"
+        );
     }
 
     #[test]

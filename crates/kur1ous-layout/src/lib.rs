@@ -52,13 +52,17 @@ pub struct LayoutNode {
     /// Row-major 4x4 transform in column-vector convention (translation in
     /// the 4th column), relative to the parent — or to canonical space for a
     /// root node.
-    #[serde(default = "identity")]
+    #[serde(default = "identity", skip_serializing_if = "is_identity")]
     pub transform: [f32; 16],
     /// Optional camera this placement refers to: a `.krscam` member's name, for a node that
     /// places a camera rather than a model. The layout carries the reference; placing it is
     /// the host's camera integration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+}
+
+fn is_identity(transform: &[f32; 16]) -> bool {
+    *transform == identity()
 }
 
 impl Default for LayoutNode {
@@ -78,6 +82,35 @@ impl Member for Layout {
     const VERSION: u16 = VERSION;
 }
 
+/// Why a layout cannot be written.
+#[derive(Debug)]
+pub enum EncodeError {
+    /// The shared container error.
+    Member(DecodeError),
+    /// A node transform carries a NaN or infinite value.
+    NonFinite { node: String, index: usize },
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Member(error) => write!(f, "{error}"),
+            Self::NonFinite { node, index } => write!(
+                f,
+                "layout node {node:?} transform element {index} is not finite"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+impl From<DecodeError> for EncodeError {
+    fn from(error: DecodeError) -> Self {
+        Self::Member(error)
+    }
+}
+
 impl Layout {
     pub fn new(name: impl Into<String>, nodes: Vec<LayoutNode>) -> Self {
         Self {
@@ -86,9 +119,17 @@ impl Layout {
         }
     }
 
-    /// Build a complete `.krsly` container.
-    pub fn encode(&self) -> Result<Vec<u8>, DecodeError> {
-        encode_member(self)
+    /// Build a complete `.krsly` container, refusing non-finite transforms first.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        for node in &self.nodes {
+            if let Some(index) = node.transform.iter().position(|value| !value.is_finite()) {
+                return Err(EncodeError::NonFinite {
+                    node: node.name.clone(),
+                    index,
+                });
+            }
+        }
+        encode_member(self).map_err(EncodeError::Member)
     }
 
     /// Decode a `.krsly` container.
@@ -149,7 +190,28 @@ mod tests {
         let json = serde_json::to_string(&node).expect("json");
         assert!(!json.contains("model"));
         assert!(!json.contains("parent"));
+        assert!(!json.contains("transform"), "identity must be omitted: {json}");
+        assert!(!json.contains("camera"));
         assert_eq!(serde_json::from_str::<LayoutNode>(&json).expect("back"), node);
+    }
+
+    #[test]
+    fn a_non_finite_transform_is_refused() {
+        let mut transform = identity();
+        transform[13] = f32::INFINITY;
+        let layout = Layout::new(
+            "bad",
+            vec![LayoutNode {
+                name: "hero".into(),
+                transform,
+                ..LayoutNode::default()
+            }],
+        );
+        let error = layout.encode().expect_err("infinity cannot be written");
+        assert!(
+            matches!(error, EncodeError::NonFinite { ref node, index: 13 } if node == "hero"),
+            "{error}"
+        );
     }
 
     #[test]

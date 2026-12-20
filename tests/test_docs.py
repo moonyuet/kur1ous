@@ -11,8 +11,8 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # A floor, not the current length: the list legitimately shrinks as work lands, and what this
 # guards is the failure that already happened twice - the section heading surviving while its
-# items vanish. Three is below any honest list and above an empty one.
-MINIMUM_ITEMS = 3
+# items vanish. It drops with the list (8 -> 3 -> 2 as items closed), never to zero.
+MINIMUM_ITEMS = 2
 
 
 def main() -> None:

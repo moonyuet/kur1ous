@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 from kur1ous import _ensure_native  # noqa: E402
 from kur1ous.animation import Clip, Key, Track  # noqa: E402
 
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
 
 def walk() -> Clip:
     return Clip(
@@ -55,10 +57,36 @@ def test_a_constant_key_does_not_drift():
     assert track.sample(1.0) == 0.0
 
 
+def test_non_finite_times_sample_nothing():
+    track = walk().track("hip", "tx")
+    assert track is not None
+    assert track.sample(float("nan")) is None
+    assert track.sample(float("inf")) is None
+    assert walk().pose(float("nan")) == {}
+
+
+def test_unsorted_or_duplicate_keys_are_refused_by_the_core():
+    for keys in (
+        [Key(1.0, 0.0), Key(0.0, 1.0)],
+        [Key(0.5, 0.0), Key(0.5, 1.0)],
+    ):
+        clip = Clip("bad", [Track("hip", "tx", keys)])
+        try:
+            clip.encode()
+        except Exception as exc:
+            assert "sorted" in str(exc), str(exc)
+        else:
+            raise AssertionError("the core wrote unsorted key times")
+
+
 def test_a_pose_is_every_channel_at_a_time():
     pose = walk().pose(1.0)
     assert pose[("hip", "tx")] == 0.4
     assert pose[("jaw_open", "weight")] == 1.0
+
+
+def test_the_canonical_fixture_loads():
+    assert Clip.load(os.path.join(FIXTURES, "hero_walk.krsa")) == walk()
 
 
 def test_the_address_is_the_payload_hash():
@@ -82,7 +110,10 @@ if __name__ == "__main__":
     test_one_format_carries_joints_and_shape_keys()
     test_sampling_interpolates_holds_and_clamps()
     test_a_constant_key_does_not_drift()
+    test_non_finite_times_sample_nothing()
+    test_unsorted_or_duplicate_keys_are_refused_by_the_core()
     test_a_pose_is_every_channel_at_a_time()
     test_the_address_is_the_payload_hash()
+    test_the_canonical_fixture_loads()
     test_a_clip_file_can_be_written_and_read_back()
     print("animation tests: ok")

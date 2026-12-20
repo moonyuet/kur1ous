@@ -31,6 +31,8 @@ class Shape:
 
     def at(self, vertex: int) -> Optional[List[float]]:
         """The offset of one vertex, or None when the shape does not have it."""
+        if vertex < 0:
+            return None
         start = vertex * COMPONENTS_PER_VERTEX
         chunk = self.offsets[start : start + COMPONENTS_PER_VERTEX]
         return list(chunk) if len(chunk) == COMPONENTS_PER_VERTEX else None

@@ -330,6 +330,14 @@ impl Geometry {
         if self.weights.as_ref().is_some_and(Weights::is_all_zero) {
             self.weights = None;
         }
+        // An empty section list says the same as no section at all; a caller passing `[]`
+        // should bake the same geometry (and address) as one passing nothing.
+        if self.attributes.as_ref().is_some_and(|attributes| attributes.is_empty()) {
+            self.attributes = None;
+        }
+        if self.uv_sets.as_ref().is_some_and(|uv_sets| uv_sets.is_empty()) {
+            self.uv_sets = None;
+        }
         self
     }
 

@@ -118,8 +118,13 @@ impl Cache {
     }
 
     /// What the frames cost if every one is stored: the naive total.
+    ///
+    /// Frame sizes are arbitrary `u64`s from a manifest, so the total saturates at `u64::MAX`
+    /// rather than wrapping (or panicking in debug builds) on a malformed or hostile manifest.
     pub fn authored_bytes(&self) -> u64 {
-        self.frames.iter().map(|frame| frame.size).sum()
+        self.frames.iter().fold(0u64, |total, frame| {
+            total.checked_add(frame.size).unwrap_or(u64::MAX)
+        })
     }
 
     /// What the frames cost once identical payloads are stored once.
@@ -128,8 +133,9 @@ impl Cache {
         self.frames
             .iter()
             .filter(|frame| seen.insert(frame.geometry))
-            .map(|frame| frame.size)
-            .sum()
+            .fold(0u64, |total, frame| {
+                total.checked_add(frame.size).unwrap_or(u64::MAX)
+            })
     }
 
     /// The bytes dedupe saves.
@@ -671,5 +677,20 @@ mod bundle_tests {
             bad_second.bundle(&[(still_address, &still)]),
             Err(BundleError::SizeMismatch { declared: 999, .. })
         ));
+
+    #[test]
+    fn byte_totals_saturate_instead_of_overflowing() {
+        let cache = Cache::new(
+            "huge",
+            vec![
+                Frame::new(0.0, [1u8; 32], u64::MAX),
+                Frame::new(1.0, [2u8; 32], 1),
+            ],
+        );
+        assert_eq!(cache.authored_bytes(), u64::MAX);
+        assert_eq!(cache.stored_bytes(), u64::MAX);
+        assert_eq!(cache.saved_bytes(), 0);
+    }
+
     }
 }

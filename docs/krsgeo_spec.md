@@ -50,6 +50,8 @@ adds the face slots as a fifth. `decode_geometry_attributes` returns
 transformed into normal space by `matrix` and normalized) and `uv_sets`
 (`[(name, flat_uvs)]`); `decode_geometry_normals(data, scene_up)` returns flat scene-space
 corner normals or `None`, and `decode_geometry_uv_sets(data)` returns `[(name, flat_uvs)]`.
+Passing an empty `attributes=[]` or `uv_sets=[]` list normalizes to no section, so it bakes
+the same geometry and address as passing nothing.
 
 ## Content address
 

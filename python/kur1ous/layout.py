@@ -34,7 +34,9 @@ class LayoutNode:
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the JSON interchange form expected by the Rust core."""
-        out: Dict[str, Any] = {"name": self.name, "transform": list(self.transform)}
+        out: Dict[str, Any] = {"name": self.name}
+        if list(self.transform) != IDENTITY:
+            out["transform"] = list(self.transform)
         if self.model is not None:
             out["model"] = self.model
         if self.parent is not None:

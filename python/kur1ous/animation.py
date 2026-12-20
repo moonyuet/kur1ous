@@ -12,6 +12,7 @@ tangents it would need are not stored.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,14 +60,20 @@ class Track:
         return float(self.keys[-1].time) if self.keys else 0.0
 
     def sample(self, time: float) -> Optional[float]:
-        """The value at ``time``, or None for a track with no keys."""
+        """The value at ``time``, or None for a track with no keys or a non-finite time."""
+        if not math.isfinite(float(time)):
+            return None
         if not self.keys:
             return None
         first = self.keys[0]
+        if not math.isfinite(float(first.time)) or not math.isfinite(float(first.value)):
+            return None
         if time <= first.time:
             return float(first.value)
         previous = first
         for key in self.keys[1:]:
+            if not math.isfinite(float(key.time)) or not math.isfinite(float(key.value)):
+                return None
             if time < key.time:
                 if previous.interpolation == "held":
                     return float(previous.value)

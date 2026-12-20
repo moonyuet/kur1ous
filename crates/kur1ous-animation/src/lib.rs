@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use kur1ous_index::{RecordKind};
+use kur1ous_index::{encode_member, RecordKind};
 
 pub use kur1ous_index::MemberError as DecodeError;
 
@@ -84,14 +84,24 @@ impl Track {
     /// Before the first key it holds the first value and after the last it holds the last, which
     /// is what every host does with a clip that does not span the frame range. A `held` key
     /// holds until the next one; a `bezier` key is sampled linearly, since the tangents it would
-    /// need are not stored.
+    /// need are not stored. A non-finite time, or a track carrying a non-finite key, samples
+    /// nothing rather than producing NaN or silently reading the last value.
     pub fn sample(&self, time: f32) -> Option<f32> {
+        if !time.is_finite() {
+            return None;
+        }
         let first = self.keys.first()?;
+        if !first.time.is_finite() || !first.value.is_finite() {
+            return None;
+        }
         if time <= first.time {
             return Some(first.value);
         }
         let mut previous = first;
         for key in self.keys.iter().skip(1) {
+            if !key.time.is_finite() || !key.value.is_finite() {
+                return None;
+            }
             if time < key.time {
                 if previous.interpolation == "held" {
                     return Some(previous.value);
@@ -176,9 +186,90 @@ impl Clip {
         }
         pose
     }
+
+    /// Build a complete `.krsa` container, refusing non-finite metadata or keys and unsorted key
+    /// times before anything is written.
+    pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
+        if let Some(fps) = self.fps {
+            if !fps.is_finite() || fps <= 0.0 {
+                return Err(EncodeError::InvalidFps);
+            }
+        }
+        for (field, value) in [("start", self.start), ("end", self.end)] {
+            if let Some(value) = value {
+                if !value.is_finite() {
+                    return Err(EncodeError::NonFinite {
+                        field: field.to_string(),
+                    });
+                }
+            }
+        }
+        for track in &self.tracks {
+            for (index, key) in track.keys.iter().enumerate() {
+                if !key.time.is_finite() {
+                    return Err(EncodeError::NonFinite {
+                        field: format!("track '{}'.{} key {} time", track.target, track.channel, index),
+                    });
+                }
+                if !key.value.is_finite() {
+                    return Err(EncodeError::NonFinite {
+                        field: format!("track '{}'.{} key {} value", track.target, track.channel, index),
+                    });
+                }
+                if index > 0 && key.time <= track.keys[index - 1].time {
+                    return Err(EncodeError::UnsortedKeys {
+                        target: track.target.clone(),
+                        channel: track.channel.clone(),
+                        index,
+                    });
+                }
+            }
+        }
+        encode_member(self).map_err(EncodeError::Member)
+    }
 }
 
-// `encode`, `decode`, `address` and the `Member` impl, from the one macro every member shares.
+/// Why a clip cannot be written.
+#[derive(Debug)]
+pub enum EncodeError {
+    /// The shared container error.
+    Member(DecodeError),
+    /// `fps` is present but not a positive finite number.
+    InvalidFps,
+    /// A metadata field, key time or key value is NaN or infinite.
+    NonFinite { field: String },
+    /// A key's time does not strictly increase after the previous key.
+    UnsortedKeys {
+        target: String,
+        channel: String,
+        index: usize,
+    },
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Member(error) => write!(f, "{error}"),
+            Self::InvalidFps => write!(f, "animation fps must be a positive finite number"),
+            Self::NonFinite { field } => write!(f, "animation {field} is not finite"),
+            Self::UnsortedKeys { target, channel, index } => write!(
+                f,
+                "animation track {target:?}.{channel} key {index} is not sorted after the previous key"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+impl From<DecodeError> for EncodeError {
+    fn from(error: DecodeError) -> Self {
+        Self::Member(error)
+    }
+}
+
+// `decode`, `address` and the `Member` impl from the shared macro; `encode` stays here so the
+// clip validates metadata, key finiteness and sorted key times before writing.
 impl Default for Clip {
     /// Everything empty, so a literal can say `..Default::default()` and keep compiling as the
     /// format grows. `Clip` had no constructor: every test built it field by field.
@@ -193,7 +284,7 @@ impl Default for Clip {
     }
 }
 
-kur1ous_index::member_impl!(Clip, RecordKind::Animation, VERSION);
+kur1ous_index::member_impl!(Clip, RecordKind::Animation, VERSION, no_encode);
 
 #[cfg(test)]
 mod tests {
@@ -213,6 +304,59 @@ mod tests {
                 Track::new("jaw_open", "weight", vec![Key::new(0.0, 0.0), Key::new(1.0, 1.0)]),
             ],
         )
+    }
+
+    #[test]
+    fn sampling_non_finite_time_returns_nothing() {
+        let hip = Track::new(
+            "hip",
+            "tx",
+            vec![Key::new(0.0, 0.0), Key::new(1.0, 1.0)],
+        );
+        assert_eq!(hip.sample(f32::NAN), None);
+        assert_eq!(hip.sample(f32::INFINITY), None);
+        assert!(walk().pose(f32::NAN).is_empty());
+    }
+
+    #[test]
+    fn unsorted_or_duplicate_key_times_are_refused() {
+        for keys in [
+            vec![Key::new(1.0, 0.0), Key::new(0.0, 1.0)],
+            vec![Key::new(0.5, 0.0), Key::new(0.5, 1.0)],
+        ] {
+            let clip = Clip::new("bad", vec![Track::new("hip", "tx", keys)]);
+            let error = clip.encode().expect_err("key times must strictly increase");
+            assert!(matches!(error, EncodeError::UnsortedKeys { index: 1, .. }), "{error}");
+        }
+    }
+
+    #[test]
+    fn non_finite_keys_and_metadata_are_refused() {
+        let bad_key = Clip::new(
+            "bad",
+            vec![Track::new("hip", "tx", vec![Key::new(0.0, f32::NAN)])],
+        );
+        assert!(matches!(
+            bad_key.encode(),
+            Err(EncodeError::NonFinite { .. })
+        ));
+        let bad_time = Clip::new(
+            "bad",
+            vec![Track::new("hip", "tx", vec![Key::new(f32::INFINITY, 0.0)])],
+        );
+        assert!(matches!(
+            bad_time.encode(),
+            Err(EncodeError::NonFinite { .. })
+        ));
+        let mut bad_fps = walk();
+        bad_fps.fps = Some(f32::NAN);
+        assert!(matches!(bad_fps.encode(), Err(EncodeError::InvalidFps)));
+        let mut bad_range = walk();
+        bad_range.start = Some(f32::INFINITY);
+        assert!(matches!(
+            bad_range.encode(),
+            Err(EncodeError::NonFinite { .. })
+        ));
     }
 
     #[test]

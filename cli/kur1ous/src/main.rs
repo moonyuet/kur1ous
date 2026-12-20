@@ -106,7 +106,14 @@ fn cmd_diff(args: &[String]) -> ExitCode {
         }
     };
 
-    for edit in kur1ous_diff::diff_lines(&a, &b) {
+    let edits = match kur1ous_diff::try_diff_lines(&a, &b) {
+        Ok(edits) => edits,
+        Err(error) => {
+            eprintln!("diff: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    for edit in edits {
         match edit {
             kur1ous_diff::Edit::Equal(line) => println!("  {line}"),
             kur1ous_diff::Edit::Insert(line) => println!("+ {line}"),
