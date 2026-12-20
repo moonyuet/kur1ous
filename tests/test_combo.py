@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -120,6 +122,7 @@ def test_a_bundle_holds_the_manifest_first_then_each_part():
         "hero_combo", hero_model(), model_look(), studio_soft(), geometry=geometry(), materials=[skin()]
     )
     directory = tempfile.mkdtemp(prefix="kur1ous_combo_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_bundle.krsc")
     with open(path, "wb") as handle:
         handle.write(data)
@@ -204,6 +207,7 @@ def test_a_manifest_only_file_is_not_a_bundle():
 
 def test_a_combo_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_combo_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_combo.krsc")
     combo = hero_combo()
     combo.save(path)

@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -115,6 +117,7 @@ def test_a_placeholder_address_is_refused():
 
 def test_a_library_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_library_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_library.krsl")
     library = hero_library()
     library.save(path)
@@ -163,6 +166,7 @@ def test_a_bundle_can_be_written_and_read_back():
     address = hashlib.sha256(look).digest()
     library = Library(name="bundle", presets=[Preset("day", ".krsz", address)])
     directory = tempfile.mkdtemp(prefix="kur1ous_library_bundle_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_library.krsl")
     library.save_bundle(path, {address.hex(): look})
     read, payloads = Library.load_bundle(path)

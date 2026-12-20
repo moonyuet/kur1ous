@@ -102,6 +102,16 @@ def main():
             f"{[round(v * metres, 4) for v in child_world]} m under {parent_of}",
         )
 
+        check(
+
+            "the layout node name is used for the transform",
+
+            created["prop"].rsplit("|", 1)[-1] == "prop",
+
+            f"{created['prop']}",
+
+        )
+
         ghost = probe.build_layout(os.path.join(root, "ghost.krsly"), models=("hero", "ghost"))
         try:
             import_layout(ghost)

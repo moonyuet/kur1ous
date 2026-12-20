@@ -91,12 +91,14 @@ def _parse_obj(obj_path, with_uv=False):
                     parts = token.split("/")
                     vi = int(parts[0])
                     if vi < 0:
-                        vi += len(verts) // 3
+                        # OBJ negative indices are relative to the current end and still
+                        # 1-based: -1 is the last vertex.
+                        vi += len(verts) // 3 + 1
                     indices.append(vi - 1)
                     if with_uv and len(parts) > 1 and parts[1]:
                         ti = int(parts[1])
                         if ti < 0:
-                            ti += len(texcoords)
+                            ti += len(texcoords) + 1
                         u, v = texcoords[ti - 1]
                         corner_uvs.extend((u, v))
                 total += len(line.split()) - 1

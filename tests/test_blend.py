@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -105,6 +107,7 @@ def test_the_address_is_the_payload_hash():
 
 def test_a_blend_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_blend_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_blend.krsb")
     blend = hero_blend()
     blend.save(path)

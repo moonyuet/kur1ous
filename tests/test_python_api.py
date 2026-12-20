@@ -193,6 +193,18 @@ def test_nuke_helpers(tmp_path=None):
         assert list(indices) == [0, 1, 2, 3, 0, 1, 4]
 
         # OBJ writing round-trips vertex count and face topology.
+        # OBJ negative indices are relative to the end (and 1-based): -1 is the last one.
+        negative_path = os.path.join(tmp, "negative.obj")
+        with open(negative_path, "w") as fh:
+            fh.write("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n")
+            fh.write("vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n")
+            fh.write("f -4/-4 -3/-3 -2/-2 -1/-1\n")
+        nv, no, ni, nuv = nuke._parse_obj(negative_path, with_uv=True)
+        assert list(nv) == [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+        assert list(no) == [0, 4]
+        assert list(ni) == [0, 1, 2, 3], list(ni)
+        assert list(nuv) == [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], list(nuv)
+
         out_obj = nuke._write_obj(obj_path, verts, offsets, indices)
         with open(out_obj) as fh:
             text = fh.read()
@@ -214,6 +226,7 @@ if __name__ == "__main__":
     test_model_schema()
     test_look_schema()
     test_light_schema()
+    test_layout_schema()
     test_assigner()
     test_maya_transform_matrix()
     test_houdini_helpers()

@@ -167,7 +167,9 @@ class TextureStore:
         for name in sorted(os.listdir(directory)):
             if os.path.splitext(name)[1].lower() not in self.EXTENSIONS:
                 continue
-            udim_match = re.match(r"^(.+\.)(1\d{3})(\.[^.]+)$", name)
+            # UDIM tiles are written either dot-separated (armor.1001.png) or
+            # underscore-separated (armor_1001.png); both group under the same pattern.
+            udim_match = re.match(r"^(.+[._])(1\d{3})(\.[^.]+)$", name)
             if udim_match:
                 pattern_name = f"{udim_match.group(1)}{_UDIM_TOKEN}{udim_match.group(3)}"
                 udim_groups.setdefault(pattern_name, []).append(
@@ -252,7 +254,9 @@ class TextureStore:
         """Whether ``path`` already lives in this store's directory."""
         if not self.directory:
             return False
-        return os.path.dirname(os.path.abspath(path)) == os.path.abspath(self.directory)
+        return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(
+            os.path.abspath(self.directory)
+        )
 
 
 class MaterialStore:

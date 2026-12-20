@@ -107,6 +107,57 @@ def main():
             f" under {empty['crate_01'].parent.name if empty['crate_01'].parent else None}",
         )
 
+        check(
+
+            "the layout node name is used for the object",
+
+            created["prop"].name == "prop",
+
+            f"{created['prop'].name}",
+
+        )
+
+
+        # Two imports of a model with material slots must keep the exact slot material names.
+
+        from kur1ous.dcc import blender as blender_module
+
+        hero_model = os.path.join(_ROOT, "tests", "fixtures", "hero.krsm")
+
+        first = blender_module._PLUGIN.import_model(hero_model, name="hero_a")
+
+        second = blender_module._PLUGIN.import_model(hero_model, name="hero_b")
+
+        first_materials = [material.name for material in first.data.materials]
+
+        second_materials = [material.name for material in second.data.materials]
+
+        check(
+
+            "model import honors the supplied name",
+
+            first.name == "hero_a" and second.name == "hero_b",
+
+            f"{first.name}, {second.name}",
+
+        )
+
+        check(
+
+            "two instances share exact slot material names",
+
+            first_materials == second_materials
+
+            and bool(first_materials)
+
+            and all("." not in name for name in first_materials)
+
+            and first.data.materials[0] is second.data.materials[0],
+
+            f"{first_materials} vs {second_materials}",
+
+        )
+
         ghost = probe.build_layout(os.path.join(root, "ghost.krsly"), models=("hero", "ghost"))
         try:
             import_layout(ghost)

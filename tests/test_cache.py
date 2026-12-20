@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -127,6 +129,7 @@ def test_the_address_is_the_manifest_hash_and_follows_the_frames():
 
 def test_a_cache_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_cache_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_cache.krsf")
     cache = hero_cache()
     cache.save(path)
@@ -175,6 +178,7 @@ def test_a_bundle_can_be_written_and_read_back():
     still_address = hashlib.sha256(still).digest()
     cache = Cache(name="bundle", frames=[Frame(0.0, still_address, len(still))])
     directory = tempfile.mkdtemp(prefix="kur1ous_bundle_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_cache.krsf")
     cache.save_bundle(path, {still_address.hex(): still})
     read, payloads = Cache.load_bundle(path)

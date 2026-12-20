@@ -597,6 +597,33 @@ def _set_maya_colorspace(cmds, file_node, colorspace):
             continue
 
 
+def _maya_displacement_texture(cmds, engine):
+    """The file texture wired into a shading group's displacement shader, if any."""
+    try:
+        if not cmds.attributeQuery("displacementShader", node=engine, exists=True):
+            return None
+        for node in (
+            cmds.listConnections(f"{engine}.displacementShader", source=True, destination=False)
+            or []
+        ):
+            if cmds.nodeType(node) == "file":
+                path = cmds.getAttr(node + ".fileTextureName")
+                if path:
+                    return str(path)
+            if cmds.nodeType(node) == "displacementShader":
+                for source in (
+                    cmds.listConnections(f"{node}.displacement", source=True, destination=False)
+                    or []
+                ):
+                    if cmds.nodeType(source) == "file":
+                        path = cmds.getAttr(source + ".fileTextureName")
+                        if path:
+                            return str(path)
+    except Exception:
+        return None
+    return None
+
+
 def _read_openpbr_shader(cmds, shader, notes=None):
     """Read a Maya ``openPBRSurface`` into a canonical Material through the OpenPBR profile.
 
@@ -877,7 +904,7 @@ class MayaPlugin(DccPlugin):
 
         shape_path = fn_mesh.name()
         transform = cmds.listRelatives(shape_path, parent=True, fullPath=True)[0]
-        transform = cmds.rename(transform, model.name)
+        transform = cmds.rename(transform, name or model.name)
 
         engines = [_ensure_material(cmds, slot)[0] for slot in model.material_slots]
         shapes = cmds.listRelatives(transform, shapes=True, fullPath=True) or []
@@ -953,7 +980,7 @@ class MayaPlugin(DccPlugin):
             far_clip=self.clip_from_scene(cmds.getAttr(node + ".farClipPlane")),
         )
         camera.transform = self.camera_canonical_transform(
-            cmds.xform(transform, query=True, matrix=True)
+            cmds.xform(transform, query=True, matrix=True, worldSpace=True)
         )
         return camera
 
@@ -1091,7 +1118,7 @@ class MayaPlugin(DccPlugin):
             width=width,
             height=height,
             transform=self.light_canonical_transform(
-                cmds.xform(transform, query=True, matrix=True)
+                cmds.xform(transform, query=True, matrix=True, worldSpace=True)
             ),
         )
 
@@ -1184,11 +1211,11 @@ class MayaPlugin(DccPlugin):
         `matrix` and `parent` are ignored: Maya keys the pose `set_local_transform` already wrote.
 
         Maya animates in frames, and `set_frame_rate` has put its timeline on the clip's rate, so
-        a canonical time lands on the frame it was sampled from. `translate` and `rotate` are the
-        two channel groups `set_local_transform` writes.
+        a canonical time lands on the frame it was sampled from. `translate`, `rotate` and `scale`
+        are the channel groups `set_local_transform` writes.
         """
         cmds = _require_cmds()
-        for channel in ("translate", "rotate"):
+        for channel in ("translate", "rotate", "scale"):
             cmds.setKeyframe(node, attribute=channel, time=time * self._scene_fps())
 
     def create_joint(self, joint, parent=None, skeleton=None):
@@ -1339,7 +1366,12 @@ class MayaPlugin(DccPlugin):
 
             if cmds.nodeType(shader) == "openPBRSurface":
                 name = _layout_name(shader)
-                captured.append((name, _read_openpbr_shader(cmds, shader, notes)))
+                material = _read_openpbr_shader(cmds, shader, notes)
+                displacement = _maya_displacement_texture(cmds, engine)
+                if displacement:
+                    material.textures["displacement"] = displacement
+                    material.colorspaces["displacement"] = "raw"
+                captured.append((name, material))
                 continue
 
             values = {}
@@ -1390,6 +1422,11 @@ class MayaPlugin(DccPlugin):
                                 textures[ch] = str(path)
                                 colorspaces[ch] = "raw"
                             break
+
+            displacement = _maya_displacement_texture(cmds, engine)
+            if displacement:
+                textures["displacement"] = displacement
+                colorspaces["displacement"] = "raw"
 
             name = _layout_name(shader)
             captured.append(

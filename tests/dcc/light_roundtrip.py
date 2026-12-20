@@ -223,6 +223,46 @@ def main():
         check(f"{name} dome intensity", abs(got_dome.intensity - 0.5) <= 1e-3, f"{got_dome.intensity}")
         check(f"{name} dome color", close(got_dome.color, (0.3, 0.4, 0.6), 1e-2), f"{got_dome.color}")
 
+        if name == "maya":
+
+            from maya import cmds
+
+
+            # A parented light must read its world transform, not its local one.
+
+            parent = cmds.group(empty=True, name="light_parent")
+
+            cmds.setAttr(parent + ".translate", 500.0, 0.0, 0.0)
+
+            cmds.parent(created["key_spot"], parent)
+
+            cmds.xform(created["key_spot"], translation=(200.0, 0.0, -350.0), worldSpace=True)
+
+            cmds.select(created["key_spot"], replace=True)
+
+            parented = module.export_light(os.path.join(root, "parented.krsx"))
+
+            got = next(light for light in parented.lights if "key_spot" in light.name)
+
+            check(
+
+                f"{name} a parented light reads its world transform",
+
+                close(
+
+                    (got.transform[3], got.transform[7], got.transform[11]),
+
+                    (2.0, 0.0, -3.5),
+
+                    1e-3,
+
+                ),
+
+                f"{(got.transform[3], got.transform[7], got.transform[11])}",
+
+            )
+
+
         print("LIGHT-ROUNDTRIP-OK")
     finally:
         shutil.rmtree(root, ignore_errors=True)

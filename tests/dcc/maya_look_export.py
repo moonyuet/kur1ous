@@ -65,12 +65,17 @@ def main():
             "skin",
             MaterialDef(
                 values={"color": [0.8, 0.55, 0.4], "roughness": 0.35, "metallic": 0.1},
-                textures={"color": image},
+                textures={"color": image, "normal": image, "displacement": image},
             ),
         )
         # A colour with no texture over it, so the value itself is what comes back.
         _apply_material_def(
-            cmds, "cloth", MaterialDef(values={"color": [0.2, 0.4, 0.6], "metallic": 0.0})
+            cmds,
+            "cloth",
+            MaterialDef(
+                values={"color": [0.2, 0.4, 0.6], "metallic": 0.0},
+                textures={"bump": image},
+            ),
         )
 
         captured = os.path.join(root, "captured.krsz")
@@ -108,6 +113,39 @@ def main():
             payload is not None and payload.shader == "standardSurface",
             f"{payload.shader if payload else None}",
         )
+
+        check(
+
+            "the normal map comes back",
+
+            payload is not None and payload.textures.get("normal", "").endswith("skin_albedo.png"),
+
+            f"{payload.textures if payload else None}",
+
+        )
+
+        check(
+
+            "the displacement map comes back",
+
+            payload is not None
+
+            and payload.textures.get("displacement", "").endswith("skin_albedo.png"),
+
+            f"{payload.textures if payload else None}",
+
+        )
+
+        check(
+
+            "the bump map comes back",
+
+            cloth is not None and cloth.textures.get("bump", "").endswith("skin_albedo.png"),
+
+            f"{cloth.textures if cloth else None}",
+
+        )
+
 
         look = Look.load(captured)
         bound = [binding.material_hash.hex() for binding in look.bindings]

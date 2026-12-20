@@ -31,7 +31,7 @@ from kur1ous.dcc._plugin import DccPlugin, register as register_plugin
 bl_info = {
     "name": "Kur1ous",
     "author": "Kayla Man",
-    "version": (0, 1, 0),
+    "version": (0, 1, 1),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar > Kur1ous",
     "category": "Import-Export",
@@ -76,6 +76,20 @@ def _require_bpy():
 # Canonical space for `.krs*` geometry: right-handed, Y-up, meters.
 UP_AXIS = "Y"
 UNITS = "meters"
+
+
+def _scene_basis():
+    """Blender's Z-up, column-vector change of basis from canonical axes."""
+    from mathutils import Matrix
+
+    return Matrix(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
 
 
 def _scene_unit_scale(bpy) -> float:
@@ -190,29 +204,32 @@ def _gather_meshes(bpy, target):
 
 
 def _extract_geometry(obj):
-    """Pull positions, polygon topology and active UVs via foreach_get."""
+    """Pull positions, polygon topology and active UVs from the evaluated mesh."""
     np = _numpy()
-    mesh = obj.data
-    # this is something we need to study to make sure the
-    # export is correct in Maya and Houdini
-    verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", verts)
+    bpy = _require_bpy()
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", verts)
 
-    loop_start = np.empty(len(mesh.polygons), dtype=np.int32)
-    mesh.polygons.foreach_get("loop_start", loop_start)
-    loop_total = np.empty(len(mesh.polygons), dtype=np.int32)
-    mesh.polygons.foreach_get("loop_total", loop_total)
-    loop_verts = np.empty(len(mesh.loops), dtype=np.int32)
-    mesh.loops.foreach_get("vertex_index", loop_verts)
+        loop_start = np.empty(len(mesh.polygons), dtype=np.int32)
+        mesh.polygons.foreach_get("loop_start", loop_start)
+        loop_total = np.empty(len(mesh.polygons), dtype=np.int32)
+        mesh.polygons.foreach_get("loop_total", loop_total)
+        loop_verts = np.empty(len(mesh.loops), dtype=np.int32)
+        mesh.loops.foreach_get("vertex_index", loop_verts)
 
-    offsets = np.empty(len(mesh.polygons) + 1, dtype=np.int32)
-    offsets[:-1] = loop_start
-    offsets[-1] = len(mesh.loops)
-    corner_uvs = None
-    if mesh.uv_layers.active is not None:
-        corner_uvs = np.empty(len(mesh.loops) * 2, dtype=np.float32)
-        mesh.uv_layers.active.data.foreach_get("uv", corner_uvs)
-    return verts, offsets, loop_verts, corner_uvs
+        offsets = np.empty(len(mesh.polygons) + 1, dtype=np.int32)
+        offsets[:-1] = loop_start
+        offsets[-1] = len(mesh.loops)
+        corner_uvs = None
+        if mesh.uv_layers.active is not None:
+            corner_uvs = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+            mesh.uv_layers.active.data.foreach_get("uv", corner_uvs)
+        return verts, offsets, loop_verts, corner_uvs
+    finally:
+        evaluated.to_mesh_clear()
 
 
 def export_model(obj, path: str, encoding: str = "ascii", layout=None, bake=None):
@@ -697,6 +714,18 @@ class BlenderPlugin(DccPlugin):
     def extract_geometry(self, mesh):
         return _extract_geometry(mesh)
 
+    def mesh_geometry(self, mesh):
+        # The evaluated mesh is only current after the depsgraph has run; export_cache calls
+        # this once per frame, so update the view layer before reading geometry or transforms.
+        bpy = _require_bpy()
+        view_layer = getattr(bpy.context, "view_layer", None)
+        if view_layer is not None:
+            try:
+                view_layer.update()
+            except Exception:
+                pass
+        return super().mesh_geometry(mesh)
+
     def world_matrix(self, mesh):
         # Row-major and already column-vector: Blender's own convention.
         return [float(mesh.matrix_world[i][j]) for i in range(4) for j in range(4)]
@@ -727,8 +756,9 @@ class BlenderPlugin(DccPlugin):
 
         verts = np.asarray(verts_flat, dtype=np.float32).reshape(-1, 3)
         polys = [indices[offsets[i]:offsets[i + 1]] for i in range(len(offsets) - 1)]
+        label = name or model.name
 
-        mesh = bpy.data.meshes.new(model.name)
+        mesh = bpy.data.meshes.new(label)
         mesh.from_pydata(verts, [], polys)
         mesh.update()
         if corner_uvs is not None:
@@ -736,7 +766,10 @@ class BlenderPlugin(DccPlugin):
             uv_layer.data.foreach_set("uv", np.asarray(corner_uvs, dtype=np.float32))
 
         for slot_name in model.material_slots:
-            material = bpy.data.materials.new(slot_name or model.name + ".slot")
+            material_name = slot_name or f"{label}.slot"
+            # Reuse a slot's material by name: a second instance of the same model must not
+            # create skin.001 / skin.002, or the slot no longer matches the look's material.
+            material = bpy.data.materials.get(material_name) or bpy.data.materials.new(material_name)
             mesh.materials.append(material)
 
         # Per-face materials, when the sidecar recorded them. With no mapping every polygon keeps
@@ -746,7 +779,7 @@ class BlenderPlugin(DccPlugin):
                 if 0 <= int(slot) < len(model.material_slots):
                     polygon.material_index = int(slot)
 
-        obj = bpy.data.objects.new(model.name, mesh)
+        obj = bpy.data.objects.new(label, mesh)
         collection = getattr(bpy.context, "collection", None) or bpy.context.scene.collection
         collection.objects.link(obj)
 
@@ -1099,9 +1132,19 @@ class BlenderPlugin(DccPlugin):
             bone.parent = parent
             bone.use_connect = False
         flat = self.rig_scene_transform(joint)
-        bone.matrix = parent_matrix @ Matrix(
-            [flat[0:4], flat[4:8], flat[8:12], flat[12:16]]
-        )
+        target = Matrix([flat[0:4], flat[4:8], flat[8:12], flat[12:16]])
+        if parent is not None:
+            # A child bone's matrix is composed in the parent's bone frame; strip the constant
+            # Z-up basis from the local transform so the resulting rest matrix is canonical.
+            basis = _scene_basis()
+            target = basis.inverted() @ target @ basis
+        bone.matrix = parent_matrix @ target
+        if bone.length == 0.0:
+            # A new EditBone has no length; with one, Blender can derive a usable bone matrix.
+            # A zero-length bone's matrix becomes singular in a non-metre scene and cannot be
+            # inverted when reading a child's parent-relative transform. Give it 10 cm.
+            scale = self.metres_per_unit() or 1.0
+            bone.length = 0.1 / scale
         return bone
 
     def read_skeleton(self, nodes, name=None):
@@ -1122,17 +1165,20 @@ class BlenderPlugin(DccPlugin):
                 local = bone.matrix_local
                 if parent is not None:
                     local = parent.matrix_local.inverted() @ local
+                else:
+                    # A root rest matrix carries Blender's constant Z-up basis; removing it
+                    # leaves the canonical transform. A child's parent-relative product has
+                    # already cancelled that basis.
+                    local = _scene_basis().inverted() @ local
                 flat = [local[i][j] for i in range(4) for j in range(4)]
-                # Blender bone axes run along their own Y, so every `matrix_local` carries the
-                # Z-up to Y-up rotation. A child's parent-relative product cancels it and is
-                # canonical already; a root has nothing to cancel it, so its armature-space
-                # matrix still has to be converted. Getting this wrong is invisible for joints
-                # that differ only along an axis the conversion leaves alone.
+                scale = self.metres_per_unit()
+                for index in (3, 7, 11):
+                    flat[index] *= scale
                 joints.append(
                     Joint(
                         name=bone.name,
                         parent=parent.name if parent is not None else None,
-                        transform=flat if parent is not None else self.rig_canonical_transform(flat),
+                        transform=flat,
                     )
                 )
         return Rig(name or "rig", joints)

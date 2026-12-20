@@ -41,8 +41,8 @@ $PROG - build the kur1ous wheel and install it into Maya, Blender and Houdini
 
 Usage: $PROG [options]
 
-  --dcc <list>        comma-separated: maya,blender,hou (aliases: houdini)
-                      default: all of them
+  --dcc <list>        comma-separated: maya,blender,hou,max (aliases: houdini, 3ds)
+                      default: all of them (max reports not applicable on macOS/Linux)
   --all-versions      install into every installed version, not just the newest
   --skip-build        reuse the newest existing wheel in the dist directory
   --wheel <path>      explicit wheel to install (implies --skip-build)
@@ -163,12 +163,13 @@ else
 $DCC_ARG
 EOF2
     for _f in "${_families[@]}"; do
+        _f=$(printf '%s' "$_f" | tr -d '[:space:]')
         case "$(printf '%s' "$_f" | tr '[:upper:]' '[:lower:]')" in
             maya)              WANT_MAYA=1 ;;
             blender)           WANT_BLENDER=1 ;;
             hou|houdini)       WANT_HOU=1 ;;
             max|3dsmax|3ds)    WANT_MAX=1 ;;
-            *)                 usage >&2; die "unknown --dcc '$_f' (expected: maya, blender, hou)" ;;
+            *)                 usage >&2; die "unknown --dcc '$_f' (expected: maya, blender, hou, max)" ;;
         esac
     done
 fi
@@ -192,7 +193,8 @@ info "min python: $MIN_PYTHON (wheel is cp311-abi3 unless pyproject says otherwi
 
 resolve_build_python() {
     local candidates="$1" exe
-    for exe in $candidates; do
+    # Candidates are newline-separated (a path may contain spaces); read one per line.
+    while IFS= read -r exe; do
         [ -n "$exe" ] || continue
         if printf '%s' "$exe" | grep -q '/'; then
             [ -x "$exe" ] || continue
@@ -204,7 +206,9 @@ resolve_build_python() {
             printf '%s' "$exe"
             return 0
         fi
-    done
+    done <<EOF2
+$candidates
+EOF2
     return 1
 }
 
@@ -257,12 +261,22 @@ else
         [ -f "$_w" ] || continue
         if [ -z "$WHEEL_PATH" ] || [ "$_w" -nt "$WHEEL_PATH" ]; then WHEEL_PATH="$_w"; fi
     done
-    [ -n "$WHEEL_PATH" ] || die "no kur1ous-*.whl found in $DIST_DIR"
+    if [ -z "$WHEEL_PATH" ]; then
+        if [ "$DRY_RUN" = 1 ] && [ "$SKIP_BUILD" = 0 ]; then
+            WHEEL_PATH="$DIST_DIR/kur1ous-*.whl (would be built)"
+        else
+            die "no kur1ous-*.whl found in $DIST_DIR"
+        fi
+    fi
 fi
 
 step "Wheel"
 info "$WHEEL_PATH"
-info "$(wc -c <"$WHEEL_PATH" | tr -d ' ') bytes"
+if [ -f "$WHEEL_PATH" ]; then
+    info "$(wc -c <"$WHEEL_PATH" | tr -d ' ') bytes"
+else
+    info "would be produced by the build above"
+fi
 
 if [ "$BUILD_ONLY" = 1 ]; then
     printf '\n%sbuild-only: no DCC was touched%s\n' "$C_OK" "$C_RESET"
@@ -278,10 +292,12 @@ emit() { TARGETS[${#TARGETS[@]}]="$1|$2|$3|$4|$5"; }
 
 blender_bundled_python() {
     # $1 = blender executable; look for <dir>/<ver>/python/bin/python3* or, on
-    # macOS, <app>/Contents/Resources/<ver>/python/bin/python3*
+    # macOS, <app>/Contents/Resources/<ver>/python/bin/python3* (one level up from MacOS/).
     local exe="$1" base found
     base=$(dirname "$exe")
-    for found in "$base"/*/python/bin/python3* "$base"/Contents/Resources/*/python/bin/python3*; do
+    for found in "$base"/*/python/bin/python3* \
+                 "$base/../Resources"/*/python/bin/python3* \
+                 "$base"/Contents/Resources/*/python/bin/python3*; do
         [ -x "$found" ] && { printf '%s' "$found"; return 0; }
     done
     return 1

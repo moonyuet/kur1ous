@@ -295,6 +295,24 @@ def test_colorspaces_and_udim_stores():
     shutil.rmtree(udim_src)
     reopened = TextureStore(udim_store_dir)
     assert reopened.resolve(address) == resolved
+    # Underscore-separated tile names (armor_1001.png) group under the same pattern.
+    underscore_dir = os.path.join(ROOT, "udim_underscore")
+    os.makedirs(underscore_dir, exist_ok=True)
+    for tile in ("1001", "1002"):
+        with open(os.path.join(underscore_dir, f"armor_{tile}.png"), "wb") as handle:
+            handle.write(TINY_PNG + tile.encode("ascii"))
+    underscore_pattern = os.path.join(underscore_dir, "armor_<UDIM>.png")
+    expected_underscore = TextureStore().add(underscore_pattern, save=False)
+    loaded = TextureStore(underscore_dir)
+    resolved_underscore = loaded.resolve(expected_underscore)
+    assert resolved_underscore is not None
+    assert resolved_underscore.endswith("armor_<UDIM>.png"), resolved_underscore
+
+    if os.name == "nt":
+        case_dir = os.path.join(ROOT, "normcase_store")
+        os.makedirs(case_dir, exist_ok=True)
+        case_store = TextureStore(case_dir)
+        assert case_store._inside_directory(os.path.join(case_dir.upper(), "tile.png"))
 
 
 def test_store_sanitization_keyerror_and_write_look_defaults():

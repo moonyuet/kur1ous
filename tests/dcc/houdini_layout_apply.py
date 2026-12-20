@@ -100,6 +100,16 @@ def main():
             f"{[round(v, 4) for v in probe.scene_delta_to_canonical(child_world, metres, 'Y')]} m",
         )
 
+        check(
+
+            "the layout node name is used for the object",
+
+            created["prop"].name() == "prop",
+
+            f"{created['prop'].name()}",
+
+        )
+
         ghost = probe.build_layout(os.path.join(root, "ghost.krsly"), models=("hero", "ghost"))
         try:
             import_layout(ghost)

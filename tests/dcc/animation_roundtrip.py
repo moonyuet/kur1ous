@@ -19,6 +19,7 @@ with its own rate rather than the clip's fails here rather than in someone's sho
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 
@@ -193,6 +194,7 @@ def main():
         for filename in (source, written):
             if os.path.exists(filename):
                 os.remove(filename)
+        shutil.rmtree(directory, ignore_errors=True)
 
     print()
     if _RAN[0] == 0:

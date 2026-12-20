@@ -1004,7 +1004,7 @@ class MaxPlugin(DccPlugin):
         # (see _apply_corner_uvs).
         rt.update(mesh)
         obj = rt.convertTo(mesh, rt.Editable_mesh)
-        obj.name = model.name
+        obj.name = name or model.name
         rt.resetTransform(obj)
         rt.resetScale(obj)
         rt.update(obj)
@@ -1310,16 +1310,20 @@ class MaxPlugin(DccPlugin):
             return []
 
         captured = []
-        for material in sorted(library, key=lambda item: str(item.name)):
+        for material in _readable_materials(rt, library):
             name = str(material.name)
             if _is_openpbr_material(rt, material):
                 captured.append((name, _read_openpbr_material(rt, material, notes)))
                 continue
             values = {}
             textures = {}
-            for channel, properties in _MAX_CHANNELS.items():
+            channels = list(_MAX_CHANNELS) + [
+                channel for channel in _MAX_TEXTURE_PROPS if channel not in _MAX_CHANNELS
+            ]
+            for channel in channels:
                 # A map wins, as it does on the other hosts: the map property is the stronger
-                # statement about what drives the channel.
+                # statement about what drives the channel. Normal, bump and displacement are
+                # map-only channels, so they are read here alongside the valued ones.
                 for prop in _MAX_TEXTURE_PROPS.get(channel, ()):
                     try:
                         mapping = getattr(material, prop)
@@ -1333,7 +1337,7 @@ class MaxPlugin(DccPlugin):
                         break
                 if channel in textures:
                     continue
-                for prop in properties:
+                for prop in _MAX_CHANNELS.get(channel, ()):
                     try:
                         stored = getattr(material, prop)
                     except Exception:
@@ -1674,6 +1678,44 @@ def _render_aperture_mm(rt):
     except Exception:
         return 36.0
     return value if value > 0.0 else 36.0
+
+
+def _readable_materials(rt, library):
+    """Yield each real material reachable from a scene library, descending MultiMaterials.
+
+    A MultiMaterial is a container whose sub-materials drive the faces; it is not itself a
+    surface. Library entries can also repeat a sub-material or nest containers, so names are
+    visited once and in a stable order.
+    """
+    seen = set()
+
+    def visit(material):
+        if material is None:
+            return
+        try:
+            is_multi = rt.classOf(material) == rt.MultiMaterial
+        except Exception:
+            is_multi = False
+        if is_multi:
+            try:
+                count = int(material.numsubs)
+            except Exception:
+                return
+            for index in range(1, count + 1):
+                try:
+                    sub = material.materialList[index]
+                except Exception:
+                    break
+                yield from visit(sub)
+            return
+        name = str(material.name)
+        if name in seen:
+            return
+        seen.add(name)
+        yield material
+
+    for material in sorted(library, key=lambda item: str(item.name)):
+        yield from visit(material)
 
 
 def _map_filename(mapping):

@@ -11,8 +11,9 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # A floor, not the current length: the list legitimately shrinks as work lands, and what this
 # guards is the failure that already happened twice - the section heading surviving while its
-# items vanish. It drops with the list (8 -> 3 -> 2 as items closed), never to zero.
-MINIMUM_ITEMS = 2
+# items vanish. It drops with the list (8 -> 3 -> 2 -> 1 as items closed); one item (Houdini
+# live verification) remains license-blocked.
+MINIMUM_ITEMS = 1
 
 
 def main() -> None:

@@ -10,6 +10,8 @@ check pins.
 
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -19,6 +21,8 @@ from kur1ous.layout import IDENTITY, LayoutNode  # noqa: E402
 from kur1ous.light import Light, LightRig  # noqa: E402
 
 OUT = tempfile.mkdtemp(prefix="kur1ous_camera_")
+
+atexit.register(shutil.rmtree, OUT, ignore_errors=True)
 
 
 def sample_rig():

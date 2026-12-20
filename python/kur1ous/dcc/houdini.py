@@ -1144,8 +1144,10 @@ class HoudiniPlugin(DccPlugin):
                     fh.read(), "Y", _scene_unit_scale(hou)
                 )
 
+        label = name or model.name
+
         if node is None:
-            container = hou.node("/obj").createNode("geo", model.name)
+            container = hou.node("/obj").createNode("geo", label)
             container.setDisplayFlag(True)
             container.setCurrent(True, clear_all_selected=True)
         else:

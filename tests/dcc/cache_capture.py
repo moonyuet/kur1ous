@@ -190,6 +190,60 @@ def main():
         )
         check("the moving cache starts where the still one sits", first_positions == positions)
 
+        if name == "blender":
+
+            import bpy
+
+
+            for obj in bpy.context.selected_objects:
+
+                obj.select_set(False)
+
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+
+            deform = bpy.context.object
+
+            deform.name = "deform_mesh"
+
+            deform.select_set(True)
+
+            bpy.context.view_layer.objects.active = deform
+
+            deform.shape_key_add(name="Basis")
+
+            key = deform.shape_key_add(name="Tall")
+
+            for point in key.data:
+
+                point.co.z += 0.25
+
+            key.value = 0.0
+
+            key.keyframe_insert(data_path="value", frame=0)
+
+            key.value = 1.0
+
+            key.keyframe_insert(data_path="value", frame=12)
+
+            deform_path = os.path.join(root, "deform.krsf")
+
+            deform_cache = module.export_cache(
+
+                deform_path, selection=[deform], start=0.0, end=0.5, rate=24.0
+
+            )[0]
+
+            check(
+
+                "a shape-key deformation is evaluated per frame",
+
+                deform_cache.unique_geometry() > 1,
+
+                f"{deform_cache.unique_geometry()} unique of {len(deform_cache.frames)}",
+
+            )
+
+
         # A summary for the cross-host gate: the same cube must come out of every host.
         summary = {
             "host": name,

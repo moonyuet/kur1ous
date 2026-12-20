@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import os
 import sys
+import shutil
+import atexit
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -103,6 +105,7 @@ def test_the_committed_fixture_loads():
 
 def test_a_rig_file_can_be_written_and_read_back():
     directory = tempfile.mkdtemp(prefix="kur1ous_rig_")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
     path = os.path.join(directory, "hero_rig.krsr")
     rig = Rig("hero_rig", [Joint("hip"), Joint("spine", parent="hip")])
     rig.save(path)

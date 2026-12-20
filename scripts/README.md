@@ -59,6 +59,7 @@ usage/setup error (nothing was installed).
 | `-NoVerify` | `--no-verify` | install but skip the import check |
 | `-RepoRoot`, `-DistDir` | `--repo-root`, `--dist-dir` | override locations |
 | `-PythonExe` | `--python` | interpreter used to run maturin |
+| `$env:KUR1OUS_PYTHON` | `$KUR1OUS_PYTHON` | interpreter used to run maturin when the flag is not passed |
 
 ## Where the wheel ends up in each DCC
 

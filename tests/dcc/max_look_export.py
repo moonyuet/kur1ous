@@ -69,7 +69,7 @@ def main():
             "skin",
             MaterialDef(
                 values={"color": [0.8, 0.55, 0.4], "roughness": 0.35, "metallic": 0.1},
-                textures={"color": image},
+                textures={"color": image, "normal": image, "bump": image, "displacement": image},
             ),
         )
         cloth, cloth_notes = _apply_material_def(
@@ -83,6 +83,25 @@ def main():
         box.material = skin
         sphere = rt.Sphere()
         sphere.material = cloth
+
+        # A MultiMaterial's sub-materials are the real materials; the container itself is not one.
+
+        sub_a, _ = _apply_material_def(rt, "sub_a", MaterialDef(values={"color": [1.0, 0.0, 0.0]}))
+
+        sub_b, _ = _apply_material_def(rt, "sub_b", MaterialDef(values={"color": [0.0, 1.0, 0.0]}))
+
+        multi = rt.multiMaterial(numsubs=2)
+
+        multi.name = "multi"
+
+        multi.materialList[1] = sub_a
+
+        multi.materialList[2] = sub_b
+
+        multi_box = rt.Box()
+
+        multi_box.material = multi
+
 
         captured = os.path.join(root, "captured.krsz")
         store = export_look(captured)
@@ -127,6 +146,39 @@ def main():
             payload is not None and "Material" in payload.shader,
             f"{payload.shader if payload else None}",
         )
+
+        check(
+
+            "normal, bump and displacement maps come back",
+
+            payload is not None
+
+            and {"normal", "bump", "displacement"}.issubset(payload.textures),
+
+            f"{sorted(payload.textures) if payload else None}",
+
+        )
+
+        check(
+
+            "MultiMaterial sub-materials are captured",
+
+            {"sub_a", "sub_b"}.issubset(set(store.names())),
+
+            f"{store.names()}",
+
+        )
+
+        check(
+
+            "the MultiMaterial container is not captured as a material",
+
+            "multi" not in set(store.names()),
+
+            f"{store.names()}",
+
+        )
+
 
         look = Look.load(captured)
         bound = [binding.material_hash.hex() for binding in look.bindings]

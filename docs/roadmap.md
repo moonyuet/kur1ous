@@ -49,7 +49,7 @@ PyO3 `bytes` returns (`container_payload`, cache/library bundles) and light vali
 `write_look`/`__getitem__`, `Rig.order` orphan subtrees, and shared/host DCC fixes (`_bake.py`
 quaternion/scale extraction, `posed_transform`, `export_library` name, Houdini layout/cache/MaterialX/
 look-reuse, Maya child joints/fps/weights/opacity/dome, Max skeleton/weights/camera, Blender
-EditBone/data-textures/pose-bones). The remaining medium/low items are scheduled for next week:
+EditBone/data-textures/pose-bones).
 
 The **Core robustness, validation & spec alignment** item landed 2026-12-20: `kur1ous-diff`
 backtracks iteratively and refuses a table over 4M cells (the CLI reports the error), `rewrite_container`
@@ -58,22 +58,28 @@ bounds-checks the record table before allocating, cache byte totals saturate ins
 refuse non-finite values on encode, `Track::sample(NaN)` returns nothing and unsorted or duplicate
 key times are refused, empty `attributes=[]`/`uv_sets=[]` normalize to absent, `krsly` omits the
 identity transform, `krsb` refuses empty sets/unnamed shapes, a `hero_walk.krsa` fixture exists,
-and workspace/fixture `Cargo.toml` indentation is clean. The specs and tests were updated with it;
-the remaining medium/low items are scheduled for next week:
-- [ ] **Store, scripts & packaging polish (Medium/Low)** — `TextureStore` underscore UDIM regex and
-  Windows `normcase` (the stat cache already exists: `.kur1ous_textures.json`, keyed by size and `mtime_ns`); `scripts/build_wheel.sh` macOS Blender path,
-  space-safe quoting, and clean dry-run; `scripts/build_wheel.ps1` dry-run, `KUR1OUS_PYTHON`, and
-  comma `-Dcc`; cross-platform `.githooks/pre-push`; bump `kur1ous.__version__` to `0.1.1`; wire
-  `test_layout_schema()` in `tests/test_python_api.py` and clean up `mkdtemp` leaks. *Done when*
-  both deploy scripts dry-run on a clean checkout, `test_layout_schema` runs in CI, and version
-  constants match `pyproject.toml`.
-- [ ] **Secondary DCC parity & live host verification (Medium/Low)** — run live DCC suites
-  (`tests/dcc/*.py`) to verify the urgent Maya/Blender/Houdini/Max fixes; fix Nuke `_parse_obj`
-  negative indices, Blender multi-instance material naming / non-metre child-bone unit scale /
-  evaluated depsgraph in `export_cache`, Maya `worldSpace=True` on camera/light / `displacement`
-  read / `key_transform` scale, Max `read_materials` normal/bump/displacement / `MultiMaterial`
-  descent, and `create_model_mesh` honoring layout node `name` across hosts.
-  *Done when* all four live host suites pass and the remaining per-host fidelity gaps are closed.
+and workspace/fixture `Cargo.toml` indentation is clean. The specs and tests were updated with it.
+
+The **Store, scripts & packaging polish** item landed 2026-12-20: `TextureStore` groups both
+dot-named and underscore-named UDIM tiles and compares Windows paths with `normcase`; both deploy
+scripts dry-run cleanly with no wheel present (the PowerShell script accepts comma-separated
+`-Dcc`, honours `KUR1OUS_PYTHON`, and leaves no dry-run side effects; the shell script finds
+macOS Blender's bundled Python and lists candidates newline-safely for paths with spaces); the
+pre-push hook selects POSIX or Windows Python; `kur1ous.__version__` and the Blender add-on
+version are 0.1.1; `test_layout_schema()` runs in the suite; and the leaked `mkdtemp` directories
+are cleaned up.
+
+- [ ] **Houdini live verification (secondary DCC code landed) (Medium/Low)** — the per-host
+  fixes landed 2026-12-20: Nuke negative OBJ indices, Blender exact slot material names on
+  repeated instances / non-metre child-bone units / rest-orientation rotation round-trips /
+  evaluated depsgraph in `export_cache`, Maya
+  world-space camera and light reads / displacement texture read / keyed scale, Max
+  normal/bump/displacement map reads / MultiMaterial descent, and `create_model_mesh` honoring
+  the layout node name in every host. The live suites' checks pass in Maya, Blender and 3ds Max
+  (Max's animation suite prints `ANIM-OUT-OK` before its batch process exits with status -130);
+  Houdini's `hython` reports `No licenses could be found` in this environment, so its suites
+  and the Houdini layout-name check remain unrun. *Done when* all four live host suites pass
+  and the remaining per-host fidelity gaps are closed (Houdini included).
 
 **The plugin contract has a suite (2026-12-06).** `tests/test_plugin_conformance.py` is DCC-free: it
 imports every host module, asserts the plugin instantiation, the primitives and the inherited

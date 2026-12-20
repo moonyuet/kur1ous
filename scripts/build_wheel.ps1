@@ -56,7 +56,8 @@
     Where maturin writes the wheel. Defaults to <RepoRoot>\dist.
 
 .PARAMETER PythonExe
-    Interpreter used to run maturin. Defaults to the first candidate that has it.
+    Interpreter used to run maturin. Defaults to KUR1OUS_PYTHON, then the first candidate
+    that has it.
 
 .EXAMPLE
     .\scripts\build_wheel.ps1
@@ -400,15 +401,21 @@ $validFamilies = @('maya', 'blender', 'houdini', 'max')
 if (-not $Dcc -or $Dcc.Count -eq 0) { $Dcc = $validFamilies }
 $families = @()
 foreach ($entry in $Dcc) {
-    switch ($entry.ToLower()) {
-        'maya'    { $families += 'maya' }
-        'blender' { $families += 'blender' }
-        'houdini' { $families += 'houdini' }
-        'hou'     { $families += 'houdini' }
-        'max'     { $families += 'max' }
-        '3dsmax'  { $families += 'max' }
-        '3ds'     { $families += 'max' }
-        default   { Write-Host "unknown -Dcc '$entry' (expected: $($validFamilies -join ', '))" -ForegroundColor Red; exit 2 }
+    # Both `-Dcc maya,hou` (PowerShell passes an array) and a quoted `"maya,hou"` (one string)
+    # are accepted, as are spaces around the commas.
+    foreach ($name in ($entry -split ',')) {
+        $trimmed = $name.Trim()
+        if (-not $trimmed) { continue }
+        switch ($trimmed.ToLower()) {
+            'maya'    { $families += 'maya' }
+            'blender' { $families += 'blender' }
+            'houdini' { $families += 'houdini' }
+            'hou'     { $families += 'houdini' }
+            'max'     { $families += 'max' }
+            '3dsmax'  { $families += 'max' }
+            '3ds'     { $families += 'max' }
+            default   { Write-Host "unknown -Dcc '$trimmed' (expected: $($validFamilies -join ', '))" -ForegroundColor Red; exit 2 }
+        }
     }
 }
 $families = $families | Select-Object -Unique
@@ -433,6 +440,9 @@ if ($DryRun) { Write-Warn 'DRY RUN - nothing will be built, installed or changed
 
 # ---- 1. build -------------------------------------------------------------
 if ($Wheel) { $SkipBuild = $true }
+
+if (-not $PythonExe -and $env:KUR1OUS_PYTHON) { $PythonExe = $env:KUR1OUS_PYTHON }
+
 
 if (-not $SkipBuild) {
     Write-Step 'Building the wheel'
@@ -463,14 +473,25 @@ if (-not $SkipBuild) {
 }
 
 # ---- 2. locate the wheel --------------------------------------------------
-$wheelPath = if ($Wheel) { (Resolve-Path -LiteralPath $Wheel -ErrorAction SilentlyContinue).Path } else { (Get-WheelPath $DistDir).FullName }
+$wheelFile = if ($Wheel) { Get-Item -LiteralPath $Wheel -ErrorAction SilentlyContinue } else { Get-WheelPath $DistDir }
+$wheelPath = if ($wheelFile) { $wheelFile.FullName } else { $null }
+$wheelWouldBuild = $false
 if (-not $wheelPath) {
-    Write-Err "no kur1ous-*.whl found in $DistDir"
-    exit 2
+    if ($DryRun -and -not $SkipBuild) {
+        $wheelPath = Join-Path $DistDir 'kur1ous-*.whl (would be built)'
+        $wheelWouldBuild = $true
+    } else {
+        Write-Err "no kur1ous-*.whl found in $DistDir"
+        exit 2
+    }
 }
 Write-Step 'Wheel'
 Write-Info "$wheelPath"
-Write-Info ("{0:N0} bytes, built {1}" -f (Get-Item -LiteralPath $wheelPath).Length, (Get-Item -LiteralPath $wheelPath).LastWriteTime)
+if ($wheelWouldBuild) {
+    Write-Info 'would be produced by the build above'
+} else {
+    Write-Info ("{0:N0} bytes, built {1}" -f $wheelFile.Length, $wheelFile.LastWriteTime)
+}
 
 if ($BuildOnly) {
     Write-Host "`nbuild-only: no DCC was touched" -ForegroundColor Green

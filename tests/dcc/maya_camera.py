@@ -144,6 +144,24 @@ def main():
             CameraRig.load(target).cameras[0].focal_length == hero_back.focal_length,
             "a .krscam written by Maya loads again",
         )
+        # A parented camera must read its world transform, not its local one.
+        parent = cmds.group(empty=True, name="camera_parent")
+        cmds.setAttr(parent + ".translate", 500.0, 0.0, 0.0)
+        cmds.parent(created["hero_shot"], parent)
+        cmds.xform(created["hero_shot"], translation=(200.0, 0.0, -350.0), worldSpace=True)
+        cmds.select(created["hero_shot"], replace=True)
+        parented = export_camera(os.path.join(root, "parented.krscam"))
+        parented_hero = next(camera for camera in parented.cameras if "hero_shot" in camera.name)
+        check(
+            "a parented camera reads its world transform",
+            close(
+                [parented_hero.transform[3], parented_hero.transform[11]],
+                [2.0, -3.5],
+                1e-4,
+            ),
+            f"x={round(parented_hero.transform[3], 4)} z={round(parented_hero.transform[11], 4)}",
+        )
+
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

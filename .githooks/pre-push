@@ -10,17 +10,33 @@ set -e
 echo "pre-push: cargo test --workspace"
 cargo test --workspace --quiet || { echo "pre-push: cargo tests failed, not pushing"; exit 1; }
 
+# Use the checkout's virtualenv when it has one, otherwise whatever Python is on PATH. The venv
+# layout differs between Windows (Scripts/python.exe) and POSIX (bin/python).
+PY=""
+for candidate in ./.venv/bin/python ./.venv/Scripts/python.exe; do
+    if [ -x "$candidate" ]; then PY="$candidate"; break; fi
+done
+if [ -z "$PY" ]; then
+    if command -v python3 >/dev/null 2>&1; then PY=python3
+    elif command -v python >/dev/null 2>&1; then PY=python
+    fi
+fi
+if [ -z "$PY" ]; then
+    echo "pre-push: no python interpreter found (set up .venv or PATH), not pushing"
+    exit 1
+fi
+
 # Every DCC-free suite, by glob rather than by list: the list went stale when the newer members
 # landed (animation, blend, cache, combo, library, docs) and a green hook then meant less than it said.
 for suite in tests/test_*.py; do
-    ./.venv/Scripts/python.exe "$suite" >/dev/null \
+    "$PY" "$suite" >/dev/null \
         || { echo "pre-push: $suite failed, not pushing"; exit 1; }
 done
 
 # The same lint CI runs, when ruff is installed locally. It caught 13 imports a refactor orphaned
 # in a commit this hook had already called green, so the hook now runs it too.
-if ./.venv/Scripts/python.exe -m ruff --version >/dev/null 2>&1; then
-    ./.venv/Scripts/python.exe -m ruff check python tests tools >/dev/null \
+if "$PY" -m ruff --version >/dev/null 2>&1; then
+    "$PY" -m ruff check python tests tools >/dev/null \
         || { echo "pre-push: ruff failed, not pushing"; exit 1; }
 fi
 

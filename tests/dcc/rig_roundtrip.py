@@ -66,6 +66,9 @@ def host():
 
         from kur1ous.dcc import blender as module
 
+        # Exercise the non-metre path: child bone translations must come back in canonical metres.
+        bpy.context.scene.unit_settings.scale_length = 0.01
+
         def select_blender(nodes):
             for obj in bpy.context.selected_objects:
                 obj.select_set(False)
