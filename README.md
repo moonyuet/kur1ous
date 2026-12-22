@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  MIT · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
+  [MITNC-1.0](LICENSE) · Rust core + PyO3 Python API · Python 3.11+ · pre-1.0
 </p>
 
 ## Why it exists

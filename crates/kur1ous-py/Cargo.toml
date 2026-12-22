@@ -2,7 +2,7 @@
 name = "kur1ous-py"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 authors.workspace = true
 
 [lib]
