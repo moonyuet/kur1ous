@@ -298,9 +298,9 @@ def load_member(path: str):
     """Load one typed member by reading its first index record's kind.
 
     Supports the single-record member types that have a Python class (models, looks, lights,
-    cameras, rigs, animation, caches, point clouds, blend sets, volumes, materials, libraries,
-    layouts, combos and reference layers). A kind without a typed loader is refused with its
-    code rather than guessed at.
+    cameras, rigs, animation, caches, point clouds, blend sets, volumes, textures, materials,
+    libraries, layouts, combos and reference layers). A kind without a typed loader is refused with
+    its code rather than guessed at.
     """
     records = _ensure_native().read_records(path)
     if not records:
@@ -320,6 +320,7 @@ def load_member(path: str):
         model,
         pointcloud,
         rig,
+        texture,
         volume,
     )
 
@@ -338,6 +339,7 @@ def load_member(path: str):
         0x0D: material.Material,
         0x0E: blend.BlendSet,
         0x11: volume.VolumeSet,
+        0x12: texture.Texture,
         0x13: ReferenceSet,
     }
     cls = classes.get(kind)

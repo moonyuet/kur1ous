@@ -101,3 +101,35 @@ def require_polygons(name: str, offsets, indices) -> None:
     """
     if len(offsets) <= 1 or len(indices) == 0:
         raise ValueError(f"no polygons found in {name!r} (nothing to export)")
+
+
+def weld_uv_corners(indices, corner_uvs, tolerance: float = 1e-6):
+    """Collapse per-corner UVs into shared UV indices keyed by ``(vertex, u, v)``.
+
+    Corners that share a mesh vertex *and* the same UV value (within
+    ``tolerance``) share one UV index so imported meshes keep sewn UV shells,
+    while genuine UV seams — same vertex, different UV — stay split.
+
+    Returns ``(u_values, v_values, uv_indices)``, or ``(None, None, None)``
+    when ``corner_uvs`` is ``None``.
+    """
+    if corner_uvs is None:
+        return None, None, None
+
+    scale = 1.0 / tolerance
+    lookup = {}
+    u_values = []
+    v_values = []
+    uv_indices = []
+    for corner, vertex in enumerate(indices):
+        u = corner_uvs[2 * corner]
+        v = corner_uvs[2 * corner + 1]
+        key = (int(vertex), round(u * scale), round(v * scale))
+        uv_id = lookup.get(key)
+        if uv_id is None:
+            uv_id = len(u_values)
+            lookup[key] = uv_id
+            u_values.append(u)
+            v_values.append(v)
+        uv_indices.append(uv_id)
+    return u_values, v_values, uv_indices

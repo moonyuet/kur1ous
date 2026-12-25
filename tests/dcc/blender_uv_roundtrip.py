@@ -20,10 +20,12 @@ import bpy  # noqa: E402
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(os.path.dirname(_HERE))
 _PYTHON = os.path.join(_ROOT, "python")
-if _PYTHON not in sys.path:
-    sys.path.insert(0, _PYTHON)
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
+if _PYTHON in sys.path:
+    sys.path.remove(_PYTHON)
+sys.path.insert(0, _PYTHON)
+if _HERE in sys.path:
+    sys.path.remove(_HERE)
+sys.path.insert(0, _HERE)
 
 import kur1ous  # noqa: E402
 

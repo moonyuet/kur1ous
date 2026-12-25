@@ -18,8 +18,9 @@ import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _PYTHON = os.path.join(_ROOT, "python")
-if _PYTHON not in sys.path:
-    sys.path.insert(0, _PYTHON)
+if _PYTHON in sys.path:
+    sys.path.remove(_PYTHON)
+sys.path.insert(0, _PYTHON)
 
 import kur1ous  # noqa: E402
 

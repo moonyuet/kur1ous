@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import _ensure_native
+from ._json import payload
 from ._member import MemberFile
 
 #: An unset reference. The core refuses one, because an all-zero address names nothing.
@@ -94,12 +95,12 @@ class Combo(MemberFile):
         return bytes(
             native.bundle_combo(
                 name,
-                json.dumps(model.to_dict()),
-                json.dumps(look.to_dict()) if look is not None else None,
-                json.dumps(light.to_dict()) if light is not None else None,
+                payload(model.to_dict()),
+                payload(look.to_dict()) if look is not None else None,
+                payload(light.to_dict()) if light is not None else None,
                 bytes(geometry) if geometry is not None else None,
-                [json.dumps(material.to_dict()) for material in (materials or [])],
-                  [bytes(payload) for payload in (textures or [])],
+                [payload(material.to_dict()) for material in (materials or [])],
+                [bytes(item) for item in (textures or [])],
             )
         )
 
@@ -128,7 +129,7 @@ class Combo(MemberFile):
             LightRig.from_dict(json.loads(light_json)) if light_json is not None else None,
             bytes(geometry) if geometry is not None else None,
             [Material.from_dict(json.loads(text)) for text in material_json],
-              [bytes(payload) for payload in texture_payloads],
+            [bytes(item) for item in texture_payloads],
         )
 
     def to_dict(self) -> Dict[str, Any]:

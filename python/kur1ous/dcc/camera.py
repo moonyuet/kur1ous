@@ -9,7 +9,7 @@ arithmetic and the table, and each integration only reads and writes its own par
 | Maya    | `focalLength` (mm)        | `horizontalFilmAperture` (inches) | `near/farClipPlane` (linear units)  |
 | Blender | `lens` (mm)               | `sensor_width` (mm)               | `clip_start/end` (scene units)      |
 | 3ds Max | `fov` (degrees, no focal) | a 36 mm back unless set           | `nearrange/farrange` (system units) |
-| Houdini | `focal` (mm)              | `aperture` (inches)               | `near/far` (scene units)            |
+| Houdini | `focal` (mm)              | `aperture` (mm)                   | `near/far` (scene units)            |
 
 Max is the odd one out: it drives field of view rather than focal length, which is why that pair
 lives here rather than in that integration.
@@ -34,7 +34,7 @@ __all__ = [
     "mm_to_inches",
 ]
 
-#: Millimetres in an inch — Maya and Houdini state a film back in inches.
+#: Millimetres in an inch — Maya states a film back in inches.
 MM_PER_INCH = 25.4
 
 #: The 36 mm back a "full frame" camera uses, and 3ds Max's default.
@@ -56,12 +56,12 @@ def focal_from_fov(fov_degrees: float, film_back_mm: float = FULL_FRAME_MM) -> f
 
 
 def inches_to_mm(inches: float) -> float:
-    """Millimetres from inches — the film-back unit in Maya and Houdini."""
+    """Millimetres from inches — the film-back unit in Maya."""
     return inches * MM_PER_INCH
 
 
 def mm_to_inches(millimetres: float) -> float:
-    """Inches from millimetres, for the hosts that state a film back in inches."""
+    """Inches from millimetres, for hosts that state a film back in inches (Maya)."""
     return millimetres / MM_PER_INCH
 
 

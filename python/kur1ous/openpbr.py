@@ -330,8 +330,11 @@ def from_openpbr(
     colorspaces = dict(colorspaces or {})
 
     emission_luminance = inputs.get("emission_luminance")
+    emission_luminance_tex = textures.get("emission_luminance")
     emission_on = True
-    if emission_luminance is not None:
+    if emission_luminance_tex:
+        emission_on = True
+    elif emission_luminance is not None:
         try:
             emission_on = float(emission_luminance) > 0.0
         except (TypeError, ValueError):
@@ -371,6 +374,12 @@ def from_openpbr(
         if input_name in OPENPBR_TO_CANONICAL:
             continue
         if input_name == "emission_luminance":
+            if input_name in textures and textures[input_name]:
+                unmapped.append(input_name)
+                notes.append(
+                    f"OpenPBR texture input '{input_name}' is not carried by .krsmt canonical channels"
+                )
+                continue
             if emitted_luminance is not None and abs(emitted_luminance - 1.0) > 1e-6 and emitted_luminance > 0.0:
                 unmapped.append(input_name)
                 notes.append(

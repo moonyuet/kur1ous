@@ -12,7 +12,10 @@ per-member specs in this directory carry the payload detail, and
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Hosts                                                                     │
 │  Maya  │  Blender  │  3ds Max  │  Houdini  │  Nuke (stub, excluded)         │
-│  python/kur1ous/dcc/<host>.py — one DccPlugin subclass per host            │
+│  python/kur1ous/dcc/<host>/ — dataclass, geometry, materials, controller   │
+│  (plus blender/ui.py); inherits from python/kur1ous/host/ base layer       │
+│  (HostConfig, ShaderProfile, SkinWeights, BaseGeometryAdapter,             │
+│  BaseMaterialAdapter, BaseHostController, bind_host_api)                   │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  Python API                                                                │
 │  model look material camera layout rig animation blend cache combo library reference  │

@@ -31,7 +31,13 @@ __all__ = [
     "resolve_layout_models",
     "sole_rig",
     "scene_matrix_to_canonical",
+    "transpose_4x4",
 ]
+
+
+def transpose_4x4(matrix: Sequence[float]) -> List[float]:
+    """Transpose a flat row-major 4x4 matrix between row- and column-vector forms."""
+    return [matrix[column * 4 + row] for row in range(4) for column in range(4)]
 
 
 def resolve_layout_cameras(
@@ -215,7 +221,7 @@ def canonical_matrix_to_scene(
     flat = [value for row in rows for value in row]
     if not row_vector:
         return flat
-    return [flat[column * 4 + row] for row in range(4) for column in range(4)]
+    return transpose_4x4(flat)
 
 
 def scene_matrix_to_canonical(
@@ -234,7 +240,7 @@ def scene_matrix_to_canonical(
     from, not where it is going.
     """
     if row_vector:
-        matrix = [matrix[column * 4 + row] for row in range(4) for column in range(4)]
+        matrix = transpose_4x4(matrix)
 
     c0, c1, c2 = _axis_basis(scene_up)
 

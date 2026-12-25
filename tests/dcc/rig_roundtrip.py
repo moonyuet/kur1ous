@@ -27,8 +27,9 @@ _ROOT = os.path.dirname(os.path.dirname(_HERE))
 _PYTHON = os.path.join(_ROOT, "python")
 _FIXTURES = os.path.join(_ROOT, "tests", "fixtures")
 for path in (_PYTHON, _HERE):
-    if path not in sys.path:
-        sys.path.insert(0, path)
+    if path in sys.path:
+        sys.path.remove(path)
+    sys.path.insert(0, path)
 
 import kur1ous  # noqa: E402
 

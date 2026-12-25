@@ -12,7 +12,7 @@ bl_info = {
     "version": (0, 1, 1),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar > Kur1ous",
-    "description": "Import and export content-addressed .krsm models",
+    "description": "Import/export models, looks, lights, cameras, rigs, animation and MaterialX",
     "category": "Import-Export",
 }
 

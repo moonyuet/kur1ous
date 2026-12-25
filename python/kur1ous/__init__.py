@@ -51,8 +51,8 @@ def _ensure_native():
 # Import submodules last: they import `_ensure_native` from this package.
 from . import (  # noqa: E402
     animation,
-    blend,
     assigner,
+    blend,
     cache,
     camera,
     combo,
@@ -61,8 +61,13 @@ from . import (  # noqa: E402
     light,
     look,
     material,
+    materialx,
     model,
-    rig,
+    openpbr,
+    pointcloud,
     reference,
+    rig,
     store,
+    texture,
+    volume,
 )

@@ -2,7 +2,7 @@
 
 Each member's module knows two things the others do not: how its fields become a dict and come
 back, and which native functions read and write its container. Everything else — `encode`, `save`,
-`decode`, `load` — is the same four methods nine times over, so it lives here once.
+`decode`, `load` — is the same four methods across every member, so it lives here once.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from ._json import payload
 class MemberFile(ABC):
     """A member that lives in its own container, with the file plumbing shared.
 
-    A subclass provides :meth:`to_dict`, :meth:`from_dict` and :meth:`_native_functions`; this
+    A subclass provides :meth:`to_dict`, :meth:`from_dict` and :meth:`native_functions`; this
     class provides the four methods that turn those into a file. The native pair is looked up
     through a function rather than named as a class attribute so a subclass states it in one
     place, next to the dict shape it belongs with.

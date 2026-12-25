@@ -9,10 +9,6 @@ euler plus an order.
 These live in their own module rather than beside `quaternion_matrix` in `_plugin.py`, which is a
 class body: an edit that anchors on a function name there matches the *indented* method, and that is
 how a helper move put two hosts out of action in one step.
-
-Houdini still carries private copies of `column_length` and `quaternion_from_matrix` from before
-this module existed. Folding them in is a one-line import once the anchors can be verified, and it
-is written down here rather than left for someone to discover as a duplication.
 """
 
 from __future__ import annotations
