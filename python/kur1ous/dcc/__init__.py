@@ -1,3 +1,3 @@
-"""DCC integrations (Blender, Maya, Houdini, Nuke, 3ds Max)."""
+"""DCC integrations (Blender, Houdini)."""
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ per-member specs in this directory carry the payload detail, and
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Hosts                                                                     │
-│  Maya  │  Blender  │  3ds Max  │  Houdini  │  Nuke (stub, excluded)         │
+│  Blender  │  Houdini                                                       │
 │  python/kur1ous/dcc/<host>/ — dataclass, geometry, materials, controller   │
 │  (plus blender/ui.py); inherits from python/kur1ous/host/ base layer       │
 │  (HostConfig, ShaderProfile, SkinWeights, BaseGeometryAdapter,             │
@@ -58,7 +58,7 @@ per-member specs in this directory carry the payload detail, and
 
 `kur1ous.openpbr` is the **OpenPBR look profile**: it maps the canonical channels to OpenPBR
 surface inputs, reports unmapped OpenPBR inputs in notes, and has an explicit JSON document
-form. The four host plugins use it for OpenPBR apply and capture.
+form. Both host plugins use it for OpenPBR apply and capture.
 
 `kur1ous.materialx` reads MaterialX `.mtlx` documents (`open_pbr_surface` and
 `standard_surface`) through that profile into `.krsmt`, resolves images to content
@@ -129,19 +129,16 @@ there and the files are the interface.
 Material application is a template method too: `import_look` plans with the host's `iter_targets`,
 resolves each binding's address through the caller's resolver, and calls two primitives —
 `look_material` (build one material) and `assign_look_materials` (attach the built ones) — with
-`look_scope` for hosts that move the selection while they build (Maya restores it). The four hosts
-had four copies of that loop; the remaining per-host code is what only that host can answer.
+`look_scope` for hosts that move the selection while they build. Both hosts share that single loop;
+the remaining per-host code is what only that host can answer.
 
-Host-shaped differences are declared, not special-cased inside flows: 3ds Max is Z-up and extracts
-geometry in world space, so it overrides `bake_matrix`; its keying is atomic, so it sets
-`keys_transform` and the flow hands it the matrix instead of posing first; Houdini's animation is a
+Host-shaped differences are declared, not special-cased inside flows: Houdini's animation is a
 bake, so its `read_animation` steps frames and its `animation_targets` raises. The registry is
 `register`, `plugin_for(host)` and `load()`; each host module still exposes thin wrappers so callers
 and tests never need the singleton.
 
-A *mesh* is an opaque host descriptor — Maya a `(path, dag, fn_mesh)` triple, Houdini a
-`(sop, obj, geo)` triple, Blender an object, Max a node — so one walk serves geometry, transform and
-materials.
+A *mesh* is an opaque host descriptor — Houdini a `(sop, obj, geo)` triple, Blender an object — so
+one walk serves geometry, transform and materials.
 
 ## Data flow
 
@@ -156,8 +153,8 @@ materials.
 Two layers, documented in [`tests/README.md`](../tests/README.md):
 
 - **DCC-free suites** (`tests/test_*.py`, one per member or seam) run anywhere Python runs.
-- **Hand-off suites** (`tests/dcc/`) drive the real applications — `mayapy`, `blender`,
-  `3dsmaxbatch`, `hython` — and produce canonical numbers the gate compares across hosts.
+- **Hand-off suites** (`tests/dcc/`) drive the real applications — `blender` and `hython` — and
+  produce canonical numbers the gate compares across hosts.
 
 Fixtures are one table in `kur1ous_fixtures::canonical_fixtures`, used by both the writer and the
 byte-for-byte test, so the two cannot disagree. The committed pre-push hook (`.githooks/pre-push`)
@@ -174,4 +171,4 @@ python tests/test_animation.py   # any DCC-free suite, standalone
 ```
 
 The DCC suites need the hosts installed; run them as shown in their headers, e.g.
-`mayapy tests/dcc/rig_roundtrip.py`.
+`blender -b --factory-startup --python tests/dcc/rig_roundtrip.py`.

@@ -8,9 +8,9 @@
 </h1>
 
 <p align="center">
-  <strong>One asset format, four DCCs.</strong> A family of content-addressed binary files for look development —
-  models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by <strong>Maya,
-  Blender, 3ds Max and Houdini</strong> through one shared plugin contract.
+  <strong>One asset format, two DCCs.</strong> A family of content-addressed binary files for look development —
+  models, looks, lights, cameras, rigs, animation, FX caches and combos — read and written by <strong>Blender
+  and Houdini</strong> through one shared plugin contract.
 </p>
 
 <p align="center">
@@ -38,19 +38,19 @@ between hosts.
 
 | | format | state |
 |---|---|---|
-| Model + geometry | `.krsm` / `.krsgeo` | **4 DCCs** — canonical hash, corner UVs, per-face slots |
-| Look + materials | `.krsz` / `.krsmt` | **4 DCCs** — content-addressed textures, store-backed resolver, OpenPBR look profile, MaterialX `.mtlx` interchange |
-| Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **4 DCCs** |
-| Skin weights | in `.krsgeo` / `.krsm` | **4 DCCs**, cross-host acceptance test |
-| Animation | `.krsa` | capture in **4**, apply in **3** |
-| FX cache | `.krsf` | capture in **3** (Maya, Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
+| Model + geometry | `.krsm` / `.krsgeo` | **2 DCCs** — canonical hash, corner UVs, per-face slots |
+| Look + materials | `.krsz` / `.krsmt` | **2 DCCs** — content-addressed textures, store-backed resolver, OpenPBR look profile, MaterialX `.mtlx` interchange |
+| Layout / camera / rig | `.krsly` / `.krscam` / `.krsr` | **2 DCCs** |
+| Skin weights | in `.krsgeo` / `.krsm` | **2 DCCs**, cross-host acceptance test |
+| Animation | `.krsa` | capture in **2**, apply in **Blender** |
+| FX cache | `.krsf` | capture in **2** (Blender, Houdini), per-vertex attributes, dedupe verified (one blob for 13 still frames) |
 | Point clouds | `.krspt` | format + API |
 | Volume references | `.krsvol` | format + API — resolve by content, moves detected |
 | Reference layers | `.krsref` | format + API — external files, nested namespaces, optional pins, unloaded payloads |
 | KTX2 textures | `.krstx` | format + API — embeds in `.krsc` bundles beside `.krsmt` |
 | Blend shapes | `.krsb` | format + API |
 | Combo / library | `.krsc` / `.krsl` | format + API — verified bundles, embedded geometry and materials |
-| Light rig | `.krsx` | **4 DCCs** — v1 schema, fixture, create/read |
+| Light rig | `.krsx` | **2 DCCs** — v1 schema, fixture, create/read |
 
 The open work is a single list in [`docs/roadmap.md`](docs/roadmap.md#open-work-the-todo-list).
 
@@ -65,7 +65,7 @@ The open work is a single list in [`docs/roadmap.md`](docs/roadmap.md#open-work-
 - **Two geometry encodings, one address.** Human-readable ASCII for diffs, compact binary for
   shipping — both address the same geometry.
 - **A shared plugin contract.** Hosts implement primitives (what only their API can do); the format
-  order, conversion and orchestration live in shared flows, so four integrations share one reader.
+  order, conversion and orchestration live in shared flows, so both integrations share one reader.
 
 ## Quickstart
 
@@ -84,9 +84,9 @@ look = Look.load("hero_day.krsz")   # materials resolve from a store by address
 Inside a host, the same file goes through its plugin:
 
 ```python
-from kur1ous.dcc import maya
+from kur1ous.dcc import blender
 
-maya.import_model("hero.krsm")
+blender.import_model("hero.krsm")
 ```
 
 ## Repository layout
@@ -95,7 +95,7 @@ maya.import_model("hero.krsm")
 |---|---|
 | `crates/` | the Rust core: one crate per member, plus the index, geometry codec, PyO3 binding and fixtures |
 | `python/kur1ous/` | the Python API, the look tools, and `dcc/` — one plugin per host |
-| `plugins/` | installable host entry points: Blender add-on, Maya plug-in, Houdini shelf, 3ds Max MacroScripts |
+| `plugins/` | installable host entry points: Blender add-on and Houdini shelf |
 | `docs/` | the specs (`krs_spec.md`, one per member), the roadmap, the architecture |
 | `tests/` | DCC-free suites, plus `tests/dcc/` hand-off suites that drive the real applications |
 | `icons/` | project branding (README banner, logo PNG, and Windows `.ico` for `.krs*` files) |
@@ -108,7 +108,7 @@ cargo test --workspace           # the Rust side
 python tests/test_combo.py       # any DCC-free suite; each file runs standalone
 ```
 
-The DCC hand-off suites need the host binaries: `mayapy`, `blender`, `3dsmaxbatch`, `hython`. See
+The DCC hand-off suites need the host binaries: `blender` and `hython`. See
 [`tests/README.md`](tests/README.md) for what each one proves and the quirks they encode.
 
 ## Documentation
