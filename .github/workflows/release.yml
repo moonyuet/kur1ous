@@ -1,18 +1,116 @@
 name: Release
 
-# A tag is the release: the annotated tag carries the notes, the wheels are built for the three
-# desktop platforms, and the release is created with them attached. PyPI publishing is deliberately
-# not here - that needs a trusted-publisher setup and a decision, not a job in this file.
+# Triggered manually from GitHub Actions ("Actions -> Release -> Run workflow") or via
+# `gh workflow run release.yml`. Validates that pyproject.toml, Cargo.toml, and
+# python/kur1ous/__init__.py agree with the release tag, builds wheels for the three
+# desktop platforms, and publishes the GitHub release with them attached.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.1). Leave blank to use v<version> from pyproject.toml."
+        required: false
+        type: string
+        default: ""
+      notes:
+        description: "Release notes (leave blank to use annotated tag notes or GitHub auto-generated notes)."
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Create as a draft release"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark as a pre-release"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      title: ${{ steps.meta.outputs.title }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and validate version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          pyproject_ver = pyproject["project"]["version"]
+
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = cargo["workspace"]["package"]["version"]
+
+          init_text = pathlib.Path("python/kur1ous/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
+          if not match:
+              sys.exit("ERROR: could not find __version__ in python/kur1ous/__init__.py")
+          init_ver = match.group(1)
+
+          versions = {
+              "pyproject.toml": pyproject_ver,
+              "Cargo.toml": cargo_ver,
+              "python/kur1ous/__init__.py": init_ver,
+          }
+          if len(set(versions.values())) != 1:
+              details = ", ".join(f"{k}={v}" for k, v in versions.items())
+              sys.exit(f"ERROR: version mismatch across files ({details})")
+
+          raw_tag = os.environ.get("INPUT_TAG", "").strip()
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+
+          if raw_tag:
+              tag = raw_tag if raw_tag.startswith("v") else f"v{raw_tag}"
+          elif ref_type == "tag" and ref_name.startswith("v"):
+              tag = ref_name
+          else:
+              tag = f"v{pyproject_ver}"
+
+          if not tag.startswith("v") or tag[1:] != pyproject_ver:
+              sys.exit(
+                  f"ERROR: release tag '{tag}' does not match package version '{pyproject_ver}'"
+              )
+
+          title = f"kur1ous {pyproject_ver}"
+          print(f"Resolved tag={tag}, version={pyproject_ver}, title={title}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={pyproject_ver}\n")
+              out.write(f"title={title}\n")
+          PY
+      - name: Ensure release does not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::GitHub release ${TAG} already exists. Bump the version first or delete the existing release."
+            exit 1
+          fi
+
   wheels:
     name: Wheel (${{ matrix.target }})
+    needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -31,6 +129,12 @@ jobs:
         with:
           target: ${{ matrix.target }}
           args: --release --out dist
+      - name: Verify wheel version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ls dist/kur1ous-"${VERSION}"-*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.target }}
@@ -38,7 +142,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: wheels
+    needs: [prepare, wheels]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,11 +155,31 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TITLE: ${{ needs.prepare.outputs.title }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          IS_DRAFT: ${{ inputs.draft }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
-          TITLE="kur1ous ${GITHUB_REF_NAME#v}"
+          NOTES="$INPUT_NOTES"
           if [ -z "$NOTES" ]; then
-            gh release create "$GITHUB_REF_NAME" --title "$TITLE" --generate-notes dist/*
-          else
-            gh release create "$GITHUB_REF_NAME" --title "$TITLE" --notes "$NOTES" dist/*
+            git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null || true
+            if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ]; then
+              NOTES="$(git tag -l --format='%(contents)' "${TAG}")"
+            fi
           fi
+
+          args=("$TAG" --title "$TITLE" --target "$GITHUB_SHA")
+          if [ "$IS_DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          if [ -z "$NOTES" ]; then
+            args+=(--generate-notes)
+          else
+            args+=(--notes "$NOTES")
+          fi
+
+          gh release create "${args[@]}" dist/*
