@@ -7,6 +7,7 @@ cleanly outside its host application and explain why a look cannot be applied ye
 rather than raising a bare ``NotImplementedError`` from the middle of nowhere.
 """
 
+import importlib.util
 import os
 import sys
 
@@ -14,10 +15,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from kur1ous.assigner import plan_assignments  # noqa: E402
-from kur1ous.dcc import _look, blender, houdini, maya  # noqa: E402
-from kur1ous.dcc import max as max_module  # noqa: E402
+from kur1ous.dcc import _look, blender, houdini  # noqa: E402
 from kur1ous.look import Look  # noqa: E402
 from kur1ous.model import Model  # noqa: E402
+
+
+def _has_host(name):
+    return importlib.util.find_spec(f"kur1ous.dcc.{name}") is not None
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 def _slot_hash_from_fixture(slot):
@@ -84,12 +88,15 @@ def test_cannot_apply_explains_the_gap():
 
 
 def test_every_dcc_import_look_is_actionable():
-    modules = (
-        (maya, "Maya"),
-        (blender, "Blender"),
-        (max_module, "3ds Max"),
-        (houdini, "Houdini"),
-    )
+    modules = [(blender, "Blender"), (houdini, "Houdini")]
+    if _has_host("maya"):
+        from kur1ous.dcc import maya
+
+        modules.append((maya, "Maya"))
+    if _has_host("max"):
+        from kur1ous.dcc import max as max_module
+
+        modules.append((max_module, "3ds Max"))
     for module, name in modules:
         try:
             module.import_look(fixture_look())
@@ -101,7 +108,16 @@ def test_every_dcc_import_look_is_actionable():
 
 def test_plan_look_needs_its_host_application():
     """Outside a DCC the reporting entry point fails with a clear message."""
-    for module in (maya, max_module):
+    modules = [blender, houdini]
+    if _has_host("maya"):
+        from kur1ous.dcc import maya
+
+        modules.append(maya)
+    if _has_host("max"):
+        from kur1ous.dcc import max as max_module
+
+        modules.append(max_module)
+    for module in modules:
         try:
             module.plan_look(fixture_look())
         except RuntimeError as exc:

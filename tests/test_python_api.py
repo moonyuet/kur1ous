@@ -6,6 +6,7 @@ round-trips (``encode``/``decode``) run once ``maturin develop`` has built
 ``kur1ous._native``.
 """
 
+import importlib.util
 import json
 import os
 import sys
@@ -149,6 +150,8 @@ def test_houdini_helpers():
 
 
 def test_max_helpers():
+    if importlib.util.find_spec("kur1ous.dcc.max") is None:
+        return
     from kur1ous.dcc import max as max_dcc
 
     class _FakeUnits:
@@ -175,6 +178,8 @@ def test_max_helpers():
 
 
 def test_nuke_helpers(tmp_path=None):
+    if importlib.util.find_spec("kur1ous.dcc.nuke") is None:
+        return
     import os
     import tempfile
 

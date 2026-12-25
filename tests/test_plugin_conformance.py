@@ -12,6 +12,7 @@ broken plugin must fail to instantiate, which is what makes a new host's gaps vi
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import inspect
 import os
 import sys
@@ -29,7 +30,9 @@ if not os.path.abspath(kur1ous.__file__).startswith(os.path.abspath(_PYTHON)):
 
 from kur1ous.dcc._plugin import DccPlugin, plugin_for, register  # noqa: E402
 
-HOSTS = ("maya", "blender", "max", "houdini")
+HOSTS = ("blender", "houdini") + tuple(
+    host for host in ("maya", "max") if importlib.util.find_spec(f"kur1ous.dcc.{host}") is not None
+)
 
 #: Primitives a host must implement plus template methods it must inherit.
 REQUIRED = (

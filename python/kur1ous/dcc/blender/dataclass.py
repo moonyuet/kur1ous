@@ -21,7 +21,7 @@ UNITS = BLENDER_CONFIG.units
 bl_info: Dict[str, Any] = {
     "name": "Kur1ous",
     "author": "Kayla Man",
-    "version": (0, 1, 1),
+    "version": (0, 2, 0),
     "blender": (4, 0, 0),
     "location": "3D Viewport > Sidebar > Kur1ous",
     "category": "Import-Export",

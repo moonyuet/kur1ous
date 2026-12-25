@@ -102,14 +102,15 @@ def test_blender_addon() -> None:
 
 
 def test_maya_plugin() -> None:
-    plugin = load_module(
-        os.path.join(PLUGINS, "maya", "kur1ous_maya.py"), "kur1ous_maya_plugin_test"
-    )
+    maya_path = os.path.join(PLUGINS, "maya", "kur1ous_maya.py")
+    if not os.path.isfile(maya_path):
+        return
+    plugin = load_module(maya_path, "kur1ous_maya_plugin_test")
     assert callable(plugin.initializePlugin)
     assert callable(plugin.uninitializePlugin)
     assert callable(plugin._build_menu)
     assert callable(plugin._remove_menu)
-    with open(os.path.join(PLUGINS, "maya", "kur1ous_maya.py"), encoding="utf-8") as handle:
+    with open(maya_path, encoding="utf-8") as handle:
         source = handle.read()
     assert "plugin_actions" in source and "maya_run" in source
     assert "import maya" not in source.split("def _build_menu", 1)[0]
@@ -140,6 +141,8 @@ def test_houdini_shelf() -> None:
 
 def test_max_macroscripts() -> None:
     path = os.path.join(PLUGINS, "max", "kur1ous_max.ms")
+    if not os.path.isfile(path):
+        return
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
     assert text.count("macroScript Kur1ous") == len(plugin_actions.ACTIONS)

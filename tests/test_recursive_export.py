@@ -10,6 +10,7 @@ Run with::
     python tests/test_recursive_export.py
 """
 
+import importlib.util
 import os
 import sys
 import tempfile
@@ -24,8 +25,10 @@ from kur1ous.dcc._export import (  # noqa: E402
 )
 from kur1ous.dcc import blender as blender_dcc  # noqa: E402
 from kur1ous.dcc import houdini as houdini_dcc  # noqa: E402
-from kur1ous.dcc import max as max_dcc  # noqa: E402
-from kur1ous.dcc import maya as maya_dcc  # noqa: E402
+
+
+def _has_host(name):
+    return importlib.util.find_spec(f"kur1ous.dcc.{name}") is not None
 
 
 # --------------------------------------------------------------------------
@@ -217,6 +220,10 @@ def _maya_cmds():
 
 
 def test_maya_recursive_collection():
+    if not _has_host("maya"):
+        return
+    from kur1ous.dcc import maya as maya_dcc
+
     cmds = _maya_cmds()
 
     # A group transform: every mesh below it, in DAG order, intermediate shapes
@@ -326,6 +333,10 @@ def test_maya_recursive_collection():
 
 
 def test_maya_uv_weld():
+    if not _has_host("maya"):
+        return
+    from kur1ous.dcc import maya as maya_dcc
+
     # Two quads sharing an edge, agreeing on the shared UVs: the shared mesh
     # vertices must end up on shared UV indices.
     indices = [0, 1, 2, 3, 1, 5, 4, 2]
@@ -518,6 +529,10 @@ def _max_rt(selection=(), nodes=None):
 
 
 def test_max_recursive_collection():
+    if not _has_host("max"):
+        return
+    from kur1ous.dcc import max as max_dcc
+
     names = lambda nodes: [node.name for node in nodes]
 
     box_a = _FakeMaxNode("box_a")

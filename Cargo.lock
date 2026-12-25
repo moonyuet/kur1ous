@@ -136,7 +136,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kur1ous-animation"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-blend"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-cache"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-camera"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-cache",
  "kur1ous-combo",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-combo"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -203,11 +203,11 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-diff"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "kur1ous-fixtures"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-animation",
  "kur1ous-blend",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-geometry"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -241,14 +241,14 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-hash"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "kur1ous-index"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "flate2",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-layout"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-library"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-light"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-look"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-material"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-model"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-pointcloud"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-py"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "kur1ous-animation",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-reference"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-rig"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-texture"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-hash",
  "kur1ous-index",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "kur1ous-volume"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "kur1ous-index",
  "serde",
