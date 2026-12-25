@@ -21,29 +21,29 @@ def bind_host_api(
         fn.__module__ = module_name
         namespace[name] = fn
 
-    def import_layout(path, models=None):
+    def import_layout(path, models=None, optics=None):
         """Place a ``.krsly`` layout's models into the scene, parents first."""
-        return plugin.import_layout(path, models)
+        return plugin.import_layout(path, models, optics=optics)
 
     def plan_look_for_layout(look, layout, models=None, policy=DEFAULT_POLICY):
         """Plan one look across a whole ``.krsly``, without importing it first."""
         return plugin.plan_look_for_layout(look, layout, models, policy)
 
-    def import_camera(path):
+    def import_camera(path, optics=None):
         """Create every camera a ``.krscam`` describes."""
-        return plugin.import_camera(path)
+        return plugin.import_camera(path, optics=optics)
 
-    def export_camera(path, selection=None, name=None):
+    def export_camera(path, selection=None, name=None, optics=None):
         """Write the selected cameras as a ``.krscam``."""
-        return plugin.export_camera(path, selection, name)
+        return plugin.export_camera(path, selection, name, optics=optics)
 
-    def import_light(path):
+    def import_light(path, optics=None):
         """Create every light a ``.krsx`` describes."""
-        return plugin.import_light(path)
+        return plugin.import_light(path, optics=optics)
 
-    def export_light(path, selection=None, name=None):
+    def export_light(path, selection=None, name=None, optics=None):
         """Write the selected lights as a ``.krsx``."""
-        return plugin.export_light(path, selection, name)
+        return plugin.export_light(path, selection, name, optics=optics)
 
     def import_mtlx(path, texture_directory=None, notes=None):
         """Build this host's materials from a MaterialX ``.mtlx``."""
@@ -57,23 +57,33 @@ def bind_host_api(
             directory, selection, texture_directory, notes=notes, surface=surface
         )
 
-    def export_look(path, selection=None, name=None, texture_directory=None, notes=None):
+    def export_look(path, selection=None, name=None, texture_directory=None, notes=None, optics=None):
         """Capture the scene's materials as a ``.krsz`` plus payloads."""
-        return plugin.export_look(path, selection, name, texture_directory, notes=notes)
+        return plugin.export_look(
+            path, selection, name, texture_directory, notes=notes, optics=optics
+        )
 
-    def import_rig(path):
+    def import_rig(path, optics=None):
         """Create every joint a ``.krsr`` describes."""
-        return plugin.import_rig(path)
+        return plugin.import_rig(path, optics=optics)
 
-    def export_rig(path, selection=None, name=None):
+    def export_rig(path, selection=None, name=None, optics=None):
         """Write the selected skeleton as a ``.krsr``."""
-        return plugin.export_rig(path, selection, name)
+        return plugin.export_rig(path, selection, name, optics=optics)
+
+    def import_combo(path, name=None, selection=None, policy=DEFAULT_POLICY, optics=None):
+        """Import a ``.krsc`` combo bundle, using layer fallbacks for sealed layers."""
+        return plugin.import_combo(
+            path, name=name, selection=selection, policy=policy, optics=optics
+        )
 
     def export_combo(
-        path, name=None, selection=None, model_path=None, look_path=None, light_path=None
+        path, name=None, selection=None, model_path=None, look_path=None, light_path=None, optics=None
     ):
         """Bundle a model, a look and optionally a light as one ``.krsc``."""
-        return plugin.export_combo(path, name, selection, model_path, look_path, light_path)
+        return plugin.export_combo(
+            path, name, selection, model_path, look_path, light_path, optics=optics
+        )
 
     def export_cache(
         path,
@@ -84,13 +94,20 @@ def bind_host_api(
         rate=24.0,
         animate=None,
         encoding="binary",
+        optics=None,
     ):
         """Capture geometry over time as a ``.krsf`` cache."""
-        return plugin.export_cache(path, name, selection, start, end, rate, animate, encoding)
+        return plugin.export_cache(
+            path, name, selection, start, end, rate, animate, encoding, optics=optics
+        )
 
-    def export_library(path, name=None, selection=None):
+    def export_library(path, name=None, selection=None, optics=None):
         """Write a ``.krsl`` palette from this scene's materials."""
-        return plugin.export_library(path, name, selection)
+        return plugin.export_library(path, name, selection, optics=optics)
+
+    def optics_status(optics=None):
+        """Return optional ``kur1ous-optics`` availability and session status."""
+        return plugin.optics_status(optics)
 
     for fn in (
         import_layout,
@@ -104,8 +121,10 @@ def bind_host_api(
         export_look,
         import_rig,
         export_rig,
+        import_combo,
         export_combo,
         export_cache,
         export_library,
+        optics_status,
     ):
         _export(fn.__name__, fn)

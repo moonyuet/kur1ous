@@ -38,6 +38,7 @@ class HoudiniPlugin(BaseHostController):
     """Houdini: the hip's unit length, Y-up, row-vector transforms, one OBJ per placement."""
 
     config = HOUDINI_CONFIG
+    persist_decrypted_geometry = True
 
     def metres_per_unit(self):
         return _scene_unit_scale(_require_hou())
@@ -422,3 +423,59 @@ class HoudiniPlugin(BaseHostController):
             names, _slots = _material_slot_map(_material_paths(hou, geo, obj))
             targets.append((sop.name(), names))
         return targets
+
+    # ------------------------------------------------------------------ optics fallbacks
+
+    def tag_locked_node(self, node, locked):
+        if node is None:
+            return None
+        hou = _require_hou()
+        target = node
+        if isinstance(node, str):
+            target = hou.node(node)
+        if target is None:
+            return node
+        try:
+            for key, value in (
+                ("kur1ous_locked", "1"),
+                ("kur1ous_layer", str(locked.layer)),
+                ("kur1ous_workspace", str(locked.workspace_id)),
+                ("kur1ous_roles", ",".join(locked.roles)),
+                ("kur1ous_reason", str(locked.reason)),
+                ("kur1ous_source", str(locked.path or "")),
+            ):
+                parm = target.parm(key)
+                if parm is None and hasattr(target, "addSpareParmTuple") and hasattr(hou, "StringParmTemplate"):
+                    target.addSpareParmTuple(hou.StringParmTemplate(key, key, 1))
+                    parm = target.parm(key)
+                if parm is not None:
+                    parm.set(value)
+        except Exception:
+            pass
+        if hasattr(target, "setColor") and hasattr(hou, "Color"):
+            try:
+                target.setColor(hou.Color((0.85, 0.35, 0.2)))
+            except Exception:
+                pass
+        return node
+
+    def tag_locked_material(self, material, locked):
+        return self.tag_locked_node(material, locked)
+
+    def create_locked_placeholder(self, layer, name, locked, **options):
+        del options
+        hou = _require_hou()
+        if layer == "geometry":
+            container = hou.node("/obj").createNode("geo", name)
+            self.tag_locked_node(container, locked)
+            box = container.createNode("box", "locked_proxy")
+            box.setDisplayFlag(True)
+            box.setRenderFlag(True)
+            return box.path()
+        if layer == "cameras":
+            from kur1ous.camera import Camera
+
+            node = self.create_camera(Camera(name=name), name=name)
+            return self.tag_locked_node(node, locked)
+        node = self.create_empty(name)
+        return self.tag_locked_node(node, locked)

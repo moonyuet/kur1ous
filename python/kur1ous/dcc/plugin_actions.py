@@ -43,6 +43,8 @@ ACTIONS = (
            "Bake a canonical animation clip onto the matching joints"),
     Action("import_mtlx", "Import MaterialX...", "Import", "open", ".mtlx",
            "Import a MaterialX document as host materials"),
+    Action("import_combo", "Import Combo...", "Import", "open", ".krsc",
+           "Import a .krsc combo bundle (with optics layer fallbacks when sealed)"),
     Action("export_model", "Export Model...", "Export", "save", ".krsm",
            "Export the selection to content-addressed .krsm models"),
     Action("export_look", "Export Look...", "Export", "save", ".krsz",
@@ -131,9 +133,13 @@ def run_action(host_name: str, key: str, path: str):
         return host.import_layout(path)
     if key == "import_look":
         from kur1ous.look import Look
+        from kur1ous.optics import is_sealed
         from kur1ous.store import MaterialStore
 
         directory = material_directory(path)
+        if is_sealed(path):
+            resolver = MaterialStore(directory) if os.path.isdir(directory) else None
+            return host.import_look(path, resolver)
         if not os.path.isdir(directory):
             raise ValueError(
                 f"no material store beside {os.path.basename(path)}: "
@@ -163,6 +169,8 @@ def run_action(host_name: str, key: str, path: str):
     if key == "export_mtlx":
         os.makedirs(path, exist_ok=True)
         return host.export_mtlx(path)
+    if key == "import_combo":
+        return host.import_combo(path)
     if key == "export_combo":
         return host.export_combo(path)
     if key == "export_library":

@@ -169,11 +169,15 @@ def register(export_model_fn, import_model_fn):
         bl_category = "Kur1ous"
 
         def draw(self, context):
+            from kur1ous.optics import get_active_context
+
             layout = self.layout
             active = context.active_object
             selected = list(getattr(context, "selected_objects", None) or [])
             layout.label(text="Active: " + (active.name if active else "None"))
             layout.label(text=f"Selected: {len(selected)} object(s)")
+            box = layout.box()
+            box.label(text=get_active_context().status_summary())
             layout.operator("kur1ous.import_model")
             layout.operator("kur1ous.export_model")
             layout.separator()

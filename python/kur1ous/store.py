@@ -271,11 +271,14 @@ class MaterialStore:
         directory: Optional[str] = None,
         textures=None,
         compress: bool = False,
+        optics=None,
     ) -> None:
         self.directory = directory
         self.compress = compress
+        self._optics = optics
         self._by_address: Dict[str, Material] = {}
         self._by_name: Dict[str, str] = {}
+        self.locked_materials: Dict[str, Any] = {}
         # A texture store, or a directory to make one from. Given one, `resolve` hands back
         # materials whose texture references have become paths, which is the only form a DCC
         # integration can use — so nothing downstream has to know about addresses.
@@ -310,16 +313,40 @@ class MaterialStore:
         return address
 
     def load(self, directory: Optional[str] = None) -> int:
-        """Index every ``.krsmt`` in ``directory``; returns how many were read."""
+        """Index every ``.krsmt`` in ``directory``; returns how many were read.
+
+        Sealed ``0x10`` ``.krsmt`` payloads are opened through the configured or active
+        :class:`~kur1ous.optics.OpticsContext`. Unauthorized payloads are recorded in
+        :attr:`locked_materials` instead of failing the whole store load.
+        """
+        from .optics import is_sealed, resolve_context
+
         directory = directory or self.directory
         if not directory or not os.path.isdir(directory):
             return 0
         self.directory = directory
         found = 0
+        ctx = None
         for name in sorted(os.listdir(directory)):
             if not name.endswith(EXTENSION):
                 continue
-            material = Material.load(os.path.join(directory, name))
+            entry_path = os.path.join(directory, name)
+            if is_sealed(entry_path):
+                if ctx is None:
+                    ctx = resolve_context(self._optics)
+                result = ctx.open_file(entry_path)
+                if result.has_locked:
+                    locked = result.locked[0]
+                    locked.fallback_action = (
+                        "fallback_material" if ctx.policy == "fallback" else ctx.policy
+                    )
+                    if locked.plaintext_address:
+                        self.locked_materials[locked.plaintext_address.lower()] = locked
+                    self.locked_materials[os.path.splitext(name)[0]] = locked
+                    continue
+                material = Material.decode(result.data)
+            else:
+                material = Material.load(entry_path)
             address = material.address
             self._by_address[address] = material
             if material.name:
@@ -397,8 +424,25 @@ class MaterialStore:
         answer is left as it is rather than dropped, so a material never silently loses a
         channel — the application notes are where a gap should show up.
         """
-        material = self._by_address.get(_hex(address))
-        if material is None or self.textures is None or not material.textures:
+        hex_addr = _hex(address)
+        material = self._by_address.get(hex_addr)
+        if material is None:
+            locked = self.locked_materials.get(hex_addr)
+            if locked is not None:
+                from .optics import locked_material_def, resolve_context
+
+                ctx = resolve_context(self._optics)
+                if ctx.policy == "fallback":
+                    fallback_def = locked_material_def(hex_addr[:8], locked)
+                    return Material(
+                        name=fallback_def.name,
+                        shader=fallback_def.shader,
+                        values=dict(fallback_def.values),
+                        textures={},
+                        colorspaces={},
+                    )
+            return None
+        if self.textures is None or not material.textures:
             return material
 
         resolved = {}

@@ -41,6 +41,7 @@ KIND_EXTENSIONS = {
     0x0D: ".krsmt",
     0x0E: ".krsb",
     0x0F: ".krsgeo",
+    0x10: ".krse",
     0x11: ".krsvol",
     0x12: ".krstx",
     0x13: ".krsref",
@@ -146,15 +147,15 @@ class ReferenceResolution:
     def pinned(self) -> bool:
         return self.reference.pinned
 
-    def load(self):
-        """Load the referenced member when this resolution is ``ok``.
+    def load(self, optics=None):
+        """Load the referenced member when this resolution is ``ok`` (or ``locked`` with optics).
 
         Uses :func:`load_member`, so a resolved reference can be opened without the caller
         mapping its extension to a Python class first.
         """
-        if self.status != "ok":
+        if self.status not in ("ok", "locked"):
             raise ValueError(f"reference {self.namespace!r} is {self.status}, not ok")
-        return load_member(self.absolute)
+        return load_member(self.absolute, optics=optics)
 
 
 @dataclass
@@ -255,6 +256,22 @@ def _resolve_into(
             continue
         kind_code = records[0][0]
         kind = KIND_EXTENSIONS.get(kind_code, f"0x{kind_code:02x}")
+        if kind_code == 0x10:
+            from .optics import OpticsSecurityError, inspect_container
+
+            try:
+                inspected = inspect_container(absolute)
+                env = inspected[0].get("envelope") if inspected else None
+                if env is not None:
+                    inner_ext = KIND_EXTENSIONS.get(env.inner_kind, "")
+                    kind = f"sealed:{inner_ext}" if inner_ext else ".krse"
+            except OpticsSecurityError:
+                results.append(
+                    ReferenceResolution(
+                        current, reference.path, absolute, "invalid", ".krse", reference
+                    )
+                )
+                continue
         if reference.hash is not None:
             try:
                 matches = _hash_file(absolute) == reference.hash
@@ -267,6 +284,12 @@ def _resolve_into(
                     ReferenceResolution(current, reference.path, absolute, "changed", kind, reference)
                 )
                 continue
+
+        if kind_code == 0x10:
+            results.append(
+                ReferenceResolution(current, reference.path, absolute, "locked", kind, reference)
+            )
+            continue
 
         if recursive and kind_code == REFERENCE_KIND:
             try:
@@ -294,18 +317,30 @@ def _resolve_into(
             )
 
 
-def load_member(path: str):
+def load_member(path: str, optics=None):
     """Load one typed member by reading its first index record's kind.
 
     Supports the single-record member types that have a Python class (models, looks, lights,
     cameras, rigs, animation, caches, point clouds, blend sets, volumes, textures, materials,
-    libraries, layouts, combos and reference layers). A kind without a typed loader is refused with
-    its code rather than guessed at.
+    libraries, layouts, combos and reference layers). Sealed ``0x10`` envelopes are opened via
+    the supplied or active :class:`~kur1ous.optics.OpticsContext` (strictly: raises
+    :class:`~kur1ous.optics.OpticsLockedError` when unauthorized).
     """
     records = _ensure_native().read_records(path)
     if not records:
         raise ValueError(f"{path}: not a valid kur1ous container")
     kind = records[0][0]
+    raw_data = None
+    if kind == 0x10:
+        from .optics import read_container_records, resolve_context
+
+        result = resolve_context(optics).open_file(path, policy="strict")
+        raw_data = result.data
+        inner = read_container_records(raw_data, verify_hashes=True)
+        if not inner:
+            raise ValueError(f"{path}: sealed container holds no records")
+        kind = inner[0]["kind_code"]
+
     from . import (
         animation,
         blend,
@@ -345,6 +380,8 @@ def load_member(path: str):
     cls = classes.get(kind)
     if cls is None:
         raise ValueError(f"{path}: no typed member loader for kind 0x{kind:02x}")
+    if raw_data is not None:
+        return cls.decode(raw_data)
     return cls.load(path)
 
 

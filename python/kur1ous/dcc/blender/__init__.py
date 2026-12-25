@@ -55,14 +55,14 @@ _PLUGIN = BlenderPlugin()
 bind_host_api(_PLUGIN, globals())
 
 
-def export_model(obj, path: str, encoding: str = "ascii", layout=None, bake=None):
+def export_model(obj, path: str, encoding: str = "ascii", layout=None, bake=None, optics=None):
     """Export one mesh, or every mesh under ``obj``, as ``.krsm`` model(s)."""
-    return _PLUGIN.export_model(path, encoding, obj, layout, bake)
+    return _PLUGIN.export_model(path, encoding, obj, layout, bake, optics=optics)
 
 
-def import_model(path: str, up_axis: str = "Z"):
+def import_model(path: str, up_axis: str = "Z", optics=None):
     """Import a ``.krsm`` + ``.krsgeo`` pair."""
-    return _PLUGIN.import_model(path, up_axis=up_axis)
+    return _PLUGIN.import_model(path, up_axis=up_axis, optics=optics)
 
 
 def plan_look(look: Look, obj=None, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
@@ -76,9 +76,12 @@ def import_look(
     obj=None,
     policy: MatchPolicy = DEFAULT_POLICY,
     strict: bool = False,
+    optics=None,
 ) -> LookApplication:
     """Apply ``look`` to ``obj`` (or the selection)."""
-    return _PLUGIN.import_look(look, resolver, selection=obj, policy=policy, strict=strict)
+    return _PLUGIN.import_look(
+        look, resolver, selection=obj, policy=policy, strict=strict, optics=optics
+    )
 
 
 def register():

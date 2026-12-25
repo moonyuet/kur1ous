@@ -132,6 +132,74 @@ class Combo(MemberFile):
             [bytes(item) for item in texture_payloads],
         )
 
+    @staticmethod
+    def unpack_with_optics(data: bytes, optics=None):
+        """Read a possibly sealed ``.krsc`` bundle, returning locked layer metadata.
+
+        Returns ``(combo, model, look, light, geometry, materials, textures, locked)``.
+        When every layer is unsealed or authorized, this delegates to :meth:`unpack`
+        and returns an empty ``locked`` list. When some layers stay sealed under a
+        non-strict optics policy, unlocked records are decoded normally and locked
+        records are returned as ``None`` / omitted with their :class:`LockedLayer`
+        descriptors in ``locked``.
+        """
+        from .light import LightRig
+        from .look import Look
+        from .material import Material
+        from .model import Model
+        from .optics import (
+            RECORD_KIND_SEALED,
+            build_container_records,
+            read_container_records,
+            resolve_context,
+        )
+
+        ctx = resolve_context(optics)
+        result = ctx.open_bytes(bytes(data))
+        if not result.has_locked:
+            return (*Combo.unpack(result.data), [])
+
+        records = read_container_records(result.data, verify_hashes=True)
+        combo_obj = None
+        model_obj = None
+        look_obj = None
+        light_obj = None
+        geometry_bytes = None
+        materials: List[Material] = []
+        textures: List[bytes] = []
+
+        for rec in records:
+            kind = rec["kind_code"]
+            if kind == RECORD_KIND_SEALED:
+                continue
+            ver = rec["version"]
+            blob = rec["payload"]
+            if kind == COMBO_KIND:
+                combo_obj = Combo.decode(build_container_records([(kind, ver, blob)]))
+            elif kind == MODEL_KIND:
+                model_obj = Model.decode(build_container_records([(kind, ver, blob)]))
+            elif kind == LOOK_KIND:
+                look_obj = Look.decode(build_container_records([(kind, ver, blob)]))
+            elif kind == LIGHT_KIND:
+                light_obj = LightRig.decode(build_container_records([(kind, ver, blob)]))
+            elif kind == GEOMETRY_KIND:
+                geometry_bytes = blob
+            elif kind == MATERIAL_KIND:
+                materials.append(Material.decode(build_container_records([(kind, ver, blob)])))
+            elif kind == TEXTURE_KIND:
+                textures.append(blob)
+
+        return (
+            combo_obj,
+            model_obj,
+            look_obj,
+            light_obj,
+            geometry_bytes,
+            materials,
+            textures,
+            list(result.locked),
+        )
+
     def to_dict(self) -> Dict[str, Any]:
         """Return the JSON interchange form expected by the Rust core."""
         data: Dict[str, Any] = {"name": self.name, "model": list(self.model)}

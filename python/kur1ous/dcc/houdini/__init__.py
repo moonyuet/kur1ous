@@ -80,14 +80,14 @@ _PLUGIN = HoudiniPlugin()
 bind_host_api(_PLUGIN, globals())
 
 
-def export_model(path, encoding="ascii", node=None, layout=None, bake=None):
+def export_model(path, encoding="ascii", node=None, layout=None, bake=None, optics=None):
     """Export the selected SOP geometry — and everything under it — as ``.krsm``."""
-    return _PLUGIN.export_model(path, encoding, node, layout, bake)
+    return _PLUGIN.export_model(path, encoding, node, layout, bake, optics=optics)
 
 
-def import_model(path, node=None, cache=False):
+def import_model(path, node=None, cache=False, optics=None):
     """Import a ``.krsm`` + ``.krsgeo`` pair."""
-    return _PLUGIN.import_model(path, node=node, cache=cache)
+    return _PLUGIN.import_model(path, node=node, cache=cache, optics=optics)
 
 
 def plan_look(look: Look, node=None, policy: MatchPolicy = DEFAULT_POLICY) -> AssignmentReport:
@@ -103,6 +103,7 @@ def import_look(
     strict: bool = False,
     shader=None,
     reuse_existing: bool = True,
+    optics=None,
 ) -> LookApplication:
     """Apply ``look`` to ``node`` (or the selection)."""
     shader_profile(shader)
@@ -114,4 +115,5 @@ def import_look(
         strict=strict,
         shader=shader,
         reuse_existing=reuse_existing,
+        optics=optics,
     )

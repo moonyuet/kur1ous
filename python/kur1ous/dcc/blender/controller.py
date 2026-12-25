@@ -451,3 +451,54 @@ class BlenderPlugin(BaseHostController):
             (mesh.name, [slot.name for slot in mesh.material_slots])
             for mesh in self.iter_meshes(selection)
         ]
+
+    # ------------------------------------------------------------------ optics fallbacks
+
+    def tag_locked_node(self, node, locked):
+        if node is None:
+            return None
+        try:
+            node["kur1ous_locked"] = True
+            node["kur1ous_layer"] = locked.layer
+            node["kur1ous_workspace"] = locked.workspace_id
+            node["kur1ous_roles"] = ",".join(locked.roles)
+            node["kur1ous_reason"] = locked.reason
+            if locked.path:
+                node["kur1ous_source"] = locked.path
+        except (TypeError, AttributeError):
+            pass
+        return node
+
+    def tag_locked_material(self, material, locked):
+        if material is None:
+            return None
+        try:
+            material["kur1ous_locked"] = True
+            material["kur1ous_layer"] = locked.layer
+            material["kur1ous_workspace"] = locked.workspace_id
+            material["kur1ous_roles"] = ",".join(locked.roles)
+            material["kur1ous_reason"] = locked.reason
+        except (TypeError, AttributeError):
+            pass
+        return material
+
+    def create_locked_placeholder(self, layer, name, locked, **options):
+        del options
+        if layer == "cameras":
+            from kur1ous.camera import Camera
+
+            node = self.create_camera(Camera(name=name), name=name)
+            return self.tag_locked_node(node, locked)
+        node = self.create_empty(name)
+        display_map = {
+            "geometry": "CUBE",
+            "rig": "ARROWS",
+            "layout": "PLAIN_AXES",
+            "light": "PLAIN_AXES",
+        }
+        display_type = display_map.get(layer, "PLAIN_AXES")
+        try:
+            node.empty_display_type = display_type
+        except AttributeError:
+            pass
+        return self.tag_locked_node(node, locked)

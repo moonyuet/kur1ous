@@ -69,6 +69,14 @@ plugin_actions.houdini_run(hou, 'import_mtlx')
 ]]></script>
   </tool>
 
+  <tool name="kur1ous_import_combo" label="Import Combo" icon="SOP/box">
+    <helpText><![CDATA[Import a .krsc combo bundle (with optics layer fallbacks when sealed)]]></helpText>
+    <script scriptType="python"><![CDATA[import hou
+from kur1ous.dcc import plugin_actions
+plugin_actions.houdini_run(hou, 'import_combo')
+]]></script>
+  </tool>
+
   <tool name="kur1ous_export_model" label="Export Model" icon="SOP/box">
     <helpText><![CDATA[Export the selection to content-addressed .krsm models]]></helpText>
     <script scriptType="python"><![CDATA[import hou
@@ -150,6 +158,7 @@ plugin_actions.houdini_run(hou, 'export_library')
     <memberTool name="kur1ous_import_rig"/>
     <memberTool name="kur1ous_import_animation"/>
     <memberTool name="kur1ous_import_mtlx"/>
+    <memberTool name="kur1ous_import_combo"/>
     <memberTool name="kur1ous_export_model"/>
     <memberTool name="kur1ous_export_look"/>
     <memberTool name="kur1ous_export_light"/>
