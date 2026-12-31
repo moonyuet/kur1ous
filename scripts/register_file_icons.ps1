@@ -33,6 +33,8 @@ $fileTypes = @(
     @{ Ext = ".krsvol"; ProgId = "Kur1ous.Volume";     Description = "Kur1ous Volume References" }
     @{ Ext = ".krstx";  ProgId = "Kur1ous.Texture";    Description = "Kur1ous KTX2 Texture" }
     @{ Ext = ".krsref"; ProgId = "Kur1ous.Reference";  Description = "Kur1ous Reference Layer" }
+    @{ Ext = ".krsgrant"; ProgId = "Kur1ous.OpticsGrant"; Description = "Kur1ous Optics Grant" }
+    @{ Ext = ".krskeystore"; ProgId = "Kur1ous.Keystore"; Description = "Kur1ous Keystore" }
 )
 
 $classesRoot = "HKCU:\Software\Classes"

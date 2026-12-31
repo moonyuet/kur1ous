@@ -178,8 +178,9 @@ mayapy -m pip install maturin        # or: python -m pip install maturin
 
 ## Windows file icons
 
-`register_file_icons.ps1` registers every `.krs*` extension (all 18, including the later
-`.krspt`, `.krsvol`, `.krstx` and `.krsref` members) under `HKCU:\Software\Classes`, points each
+`register_file_icons.ps1` registers every `.krs*` extension (all 20, including the later
+`.krspt`, `.krsvol`, `.krstx` and `.krsref` members and the `kur1ous-optics` `.krsgrant` and
+`.krskeystore` files) under `HKCU:\Software\Classes`, points each
 ProgID at `icons\kur1ous_logo.ico`, broadcasts the shell-association change and refreshes the
 Explorer icon cache. No administrator rights are needed. If PowerShell's execution policy blocks a
 plain invocation, run it through the policy bypass:
