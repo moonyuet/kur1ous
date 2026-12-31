@@ -3,8 +3,8 @@
     Register or unregister Windows Explorer file icons for kur1ous (.krs*) output files.
 
 .EXAMPLE
-    .\scripts\register_file_icons.ps1
-    .\scripts\register_file_icons.ps1 -Unregister
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\register_file_icons.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\register_file_icons.ps1 -Unregister
 #>
 param(
     [string]$IconPath = (Join-Path $PSScriptRoot "..\icons\kur1ous_logo.ico"),
@@ -29,6 +29,10 @@ $fileTypes = @(
     @{ Ext = ".krsb";   ProgId = "Kur1ous.Blend";     Description = "Kur1ous Blend Shapes" }
     @{ Ext = ".krsgeo"; ProgId = "Kur1ous.Geometry";  Description = "Kur1ous Geometry" }
     @{ Ext = ".krsmt";  ProgId = "Kur1ous.Material";  Description = "Kur1ous Material" }
+    @{ Ext = ".krspt";  ProgId = "Kur1ous.PointCloud"; Description = "Kur1ous Point Cloud" }
+    @{ Ext = ".krsvol"; ProgId = "Kur1ous.Volume";     Description = "Kur1ous Volume References" }
+    @{ Ext = ".krstx";  ProgId = "Kur1ous.Texture";    Description = "Kur1ous KTX2 Texture" }
+    @{ Ext = ".krsref"; ProgId = "Kur1ous.Reference";  Description = "Kur1ous Reference Layer" }
 )
 
 $classesRoot = "HKCU:\Software\Classes"
@@ -76,3 +80,13 @@ public static extern void SHChangeNotify(uint wEventId, uint uFlags, System.IntP
 "@
 }
 [Kur1ous.ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+
+# Explorer sometimes keeps the old shell icon until the icon cache is rebuilt.
+$ie4uinit = Join-Path $env:WINDIR "System32\ie4uinit.exe"
+if (Test-Path -LiteralPath $ie4uinit) {
+    try {
+        Start-Process -FilePath $ie4uinit -ArgumentList "-show" -Wait -WindowStyle Hidden
+    } catch {
+        # The association change above is still enough; do not fail registration.
+    }
+}

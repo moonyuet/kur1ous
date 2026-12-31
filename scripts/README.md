@@ -175,3 +175,16 @@ mayapy -m pip install maturin        # or: python -m pip install maturin
 * **Installing with `--target`** (Blender) does not replace existing files, so the
   script removes only the previous `kur1ous*` entries inside that one directory before
   installing. Nothing outside the install target is ever deleted.
+
+## Windows file icons
+
+`register_file_icons.ps1` registers every `.krs*` extension (all 18, including the later
+`.krspt`, `.krsvol`, `.krstx` and `.krsref` members) under `HKCU:\Software\Classes`, points each
+ProgID at `icons\kur1ous_logo.ico`, broadcasts the shell-association change and refreshes the
+Explorer icon cache. No administrator rights are needed. If PowerShell's execution policy blocks a
+plain invocation, run it through the policy bypass:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\register_file_icons.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\register_file_icons.ps1 -Unregister
+```
