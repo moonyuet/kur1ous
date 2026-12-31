@@ -19,6 +19,7 @@ with :func:`register`, and run the conformance suite.
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import warnings
 from abc import ABC, abstractmethod
@@ -526,6 +527,19 @@ class DccPlugin(ABC):
         """Apply a payload of that shape to a mesh. Returns the mesh."""
         raise NotImplementedError(f"skin capture is not implemented for {self.name} yet")
 
+    def _call_read_materials(self, selection=None, notes=None, texture_directory=None):
+        """Call ``read_materials`` passing optional kwargs only when accepted."""
+        sig = inspect.signature(self.read_materials)
+        params = sig.parameters
+        accepts_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        kwargs = {}
+        if notes is not None and ("notes" in params or accepts_varkw):
+            kwargs["notes"] = notes
+        if texture_directory is not None and ("texture_directory" in params or accepts_varkw):
+            td = getattr(texture_directory, "directory", None)
+            kwargs["texture_directory"] = os.fspath(td if td is not None else texture_directory)
+        return self.read_materials(selection, **kwargs)
+
     def read_materials(self, selection=None, notes=None):
         """Read this scene's materials back out as `(slot, Material)` pairs.
 
@@ -616,12 +630,32 @@ class DccPlugin(ABC):
         native = _ensure_native()
 
         meshes = list(self.iter_meshes(selection))
-        output_paths = plan_output_paths(path, [self.mesh_name(mesh) for mesh in meshes])
+        captured_meshes = []
+        for mesh in meshes:
+            verts, offsets, indices, corner_uvs, slot_names, face_slots = self.mesh_geometry(mesh)
+            if len(offsets) < 2 or len(indices) == 0:
+                if len(meshes) > 1:
+                    warnings.warn(
+                        f"skipping {self.mesh_name(mesh)!r}: no polygons to export",
+                        stacklevel=2,
+                    )
+                    continue
+                require_polygons(self.mesh_name(mesh), offsets, indices)
+            captured_meshes.append(
+                (mesh, verts, offsets, indices, corner_uvs, slot_names, face_slots)
+            )
+        if not captured_meshes:
+            raise ValueError("no polygons found in any selected mesh (nothing to export)")
+
+        output_paths = plan_output_paths(
+            path, [self.mesh_name(item[0]) for item in captured_meshes]
+        )
         entries = []
 
         models = []
-        for mesh, output_path in zip(meshes, output_paths):
-            verts, offsets, indices, corner_uvs, slot_names, face_slots = self.mesh_geometry(mesh)
+        for (mesh, verts, offsets, indices, corner_uvs, slot_names, face_slots), output_path in zip(
+            captured_meshes, output_paths
+        ):
             require_polygons(self.mesh_name(mesh), offsets, indices)
             world = list(self.world_matrix(mesh))
 
@@ -938,7 +972,7 @@ class DccPlugin(ABC):
         store = MaterialStore(directory)
         presets = []
         used: set = set()
-        captured = self.read_materials(selection) if notes is None else self.read_materials(selection, notes=notes)
+        captured = self._call_read_materials(selection=selection, notes=notes)
         for slot, material in captured:
             # A palette's names must be unique, and a host may report one shader name for several
             # slots (Maya does when the look created placeholders). Suffix rather than drop: the
@@ -971,7 +1005,9 @@ class DccPlugin(ABC):
         stem = os.path.splitext(os.path.basename(path))[0]
         directory = os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_materials")
         store = MaterialStore(directory, textures=texture_directory)
-        captured = self.read_materials(selection) if notes is None else self.read_materials(selection, notes=notes)
+        captured = self._call_read_materials(
+            selection=selection, notes=notes, texture_directory=store.textures
+        )
         store.write_look(path, captured, name=name, textures=store.textures)
         return store
 
@@ -992,10 +1028,8 @@ class DccPlugin(ABC):
         """
         from kur1ous import materialx
 
-        captured = (
-            self.read_materials(selection)
-            if notes is None
-            else self.read_materials(selection, notes=notes)
+        captured = self._call_read_materials(
+            selection=selection, notes=notes, texture_directory=texture_directory
         )
         os.makedirs(directory, exist_ok=True)
         exports = []
@@ -1080,12 +1114,17 @@ class DccPlugin(ABC):
         model_path=None,
         look_path=None,
         light_path=None,
+        *,
+        encoding="ascii",
+        merge=True,
+        texture_directory=None,
     ):
-        """Bundle a model, a look and optionally a light as one `.krsc`.
+        """Bundle a model, a look and optionally a light as one ``.krsc``.
 
         Parts named by path are used as they are; parts not named are captured through the same
         `export_model` / `export_look` flows every other export uses, so a combo never invents a
-        second way to capture.
+        second way to capture. When multiple meshes are selected and ``merge=True`` (the default),
+        their evaluated geometry is merged in canonical space with deduplicated material slots.
 
         **Geometry and materials are embedded**, so the bundle is self-contained instead of relying on
         sidecars: the model's `.krsgeo` bytes go in under their own record kind, and the look's
@@ -1096,34 +1135,82 @@ class DccPlugin(ABC):
         import shutil
         import tempfile
 
+        from kur1ous import _ensure_native
         from kur1ous.combo import Combo
         from kur1ous.dcc._export import geometry_path_for
         from kur1ous.light import LightRig
         from kur1ous.look import Look
         from kur1ous.model import Model
 
+        if encoding not in ("ascii", "binary"):
+            raise ValueError("encoding must be 'ascii' or 'binary'")
+
         directory = tempfile.mkdtemp(prefix="kur1ous_combo_")
         try:
             if model_path is not None:
                 model = Model.load(model_path)
                 geometry_source = geometry_path_for(model_path)
+                geometry = None
+                if os.path.isfile(geometry_source):
+                    with open(geometry_source, "rb") as handle:
+                        geometry = handle.read()
             else:
-                models = self.export_model(
-                    os.path.join(directory, "model.krsm"), selection=selection
-                )
-                if len(models) != 1:
-                    raise ValueError(
-                        f"a combo names one model, but the selection holds {len(models)} meshes"
+                meshes = list(self.iter_meshes(selection))
+                valid = []
+                for mesh in meshes:
+                    geo = self.mesh_geometry(mesh)
+                    verts, offsets, indices = geo[0], geo[1], geo[2]
+                    if len(offsets) < 2 or len(indices) == 0:
+                        if len(meshes) > 1:
+                            warnings.warn(
+                                f"skipping {self.mesh_name(mesh)!r}: no polygons to export",
+                                stacklevel=2,
+                            )
+                            continue
+                        require_polygons(self.mesh_name(mesh), offsets, indices)
+                    valid.append((mesh, *geo))
+                if not valid:
+                    raise ValueError("no polygons found in any selected mesh (nothing to export)")
+
+                if len(valid) == 1:
+                    mesh, verts, offsets, indices, corner_uvs, slot_names, face_slots = valid[0]
+                    native = _ensure_native()
+                    world = list(self.world_matrix(mesh))
+                    encoded, digest = native.encode_geometry(
+                        verts,
+                        self.bake_matrix(mesh, world, True),
+                        offsets,
+                        indices,
+                        encoding,
+                        corner_uvs,
+                        None if face_slots is None else array("i", face_slots),
                     )
-                model = models[0]
-                geometry_source = geometry_path_for(os.path.join(directory, "model.krsm"))
+                    geometry = bytes(encoded)
+                    model = Model(
+                        name=self.mesh_name(mesh),
+                        material_slots=slot_names,
+                        geometry_hash=bytes(digest),
+                        geometry_size=len(geometry),
+                    )
+                else:
+                    if not merge:
+                        raise ValueError(
+                            f"a combo names one model, but the selection holds {len(valid)} meshes "
+                            "(pass merge=True to combine them)"
+                        )
+                    stem = os.path.splitext(os.path.basename(path))[0]
+                    model, geometry = _merge_meshes_to_model(
+                        self, valid, name or stem, encoding
+                    )
 
             if look_path is not None:
                 look = Look.load(look_path)
                 materials = _look_materials(look, look_path)
             else:
                 captured = os.path.join(directory, "look.krsz")
-                store = self.export_look(captured, selection=selection)
+                store = self.export_look(
+                    captured, selection=selection, texture_directory=texture_directory
+                )
                 look = Look.load(captured)
                 resolved = [store.resolve(binding.material_hash) for binding in look.bindings]
                 materials = (
@@ -1131,10 +1218,6 @@ class DccPlugin(ABC):
                 )
 
             light = LightRig.load(light_path) if light_path is not None else None
-            geometry = None
-            if os.path.isfile(geometry_source):
-                with open(geometry_source, "rb") as handle:
-                    geometry = handle.read()
 
             data = Combo.bundle(
                 name or model.name,
@@ -1333,6 +1416,154 @@ def load(host: Optional[str] = None) -> DccPlugin:
     raise ValueError(
         "not running inside a supported host; pass host= one of " + ", ".join(sorted(_PLUGINS))
     )
+
+
+def _merge_meshes_to_model(plugin, items, model_name, encoding):
+    """Merge multiple extracted meshes into a single canonical Model + encoded geometry."""
+    from kur1ous import _ensure_native
+    from kur1ous.model import Model
+
+    global_slots: List[str] = []
+    slot_to_idx: Dict[str, int] = {}
+
+    def _slot_index(slot_name: str) -> int:
+        key = slot_name or "default"
+        idx = slot_to_idx.get(key)
+        if idx is None:
+            idx = len(global_slots)
+            global_slots.append(key)
+            slot_to_idx[key] = idx
+        return idx
+
+    any_uvs = any(item[4] is not None for item in items)
+    any_slots = any(bool(item[5]) for item in items)
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover
+        np = None
+
+    if np is not None:
+        all_verts = []
+        all_indices = []
+        all_totals = []
+        all_uvs = []
+        all_face_slots = []
+        vert_offset = 0
+        total_polys = 0
+        for mesh, verts, offsets, indices, corner_uvs, slot_names, face_slots in items:
+            v = np.asarray(verts, dtype=np.float32).reshape(-1, 3)
+            world = list(plugin.world_matrix(mesh))
+            mat = np.asarray(plugin.bake_matrix(mesh, world, True), dtype=np.float32).reshape(4, 4)
+            v_canon = v @ mat[:3, :3].T + mat[:3, 3]
+            all_verts.append(v_canon.astype(np.float32, copy=False))
+
+            off = np.asarray(offsets, dtype=np.int32)
+            idx = np.asarray(indices, dtype=np.int32) + vert_offset
+            totals = np.diff(off)
+            all_indices.append(idx)
+            all_totals.append(totals)
+
+            if any_uvs:
+                if corner_uvs is not None:
+                    all_uvs.append(np.asarray(corner_uvs, dtype=np.float32))
+                else:
+                    all_uvs.append(np.zeros(len(idx) * 2, dtype=np.float32))
+
+            if any_slots:
+                poly_count = len(totals)
+                if slot_names:
+                    local_map = np.asarray([_slot_index(sn) for sn in slot_names], dtype=np.int32)
+                    if face_slots is not None and len(face_slots) == poly_count:
+                        local_idx = np.clip(np.asarray(face_slots, dtype=np.int32), 0, len(slot_names) - 1)
+                        all_face_slots.append(local_map[local_idx])
+                    else:
+                        all_face_slots.append(np.full(poly_count, local_map[0], dtype=np.int32))
+                else:
+                    fb_idx = _slot_index("default")
+                    all_face_slots.append(np.full(poly_count, fb_idx, dtype=np.int32))
+
+            vert_offset += len(v)
+            total_polys += len(totals)
+
+        verts_flat = np.concatenate(all_verts, axis=0).reshape(-1)
+        merged_indices = np.concatenate(all_indices, axis=0)
+        merged_totals = np.concatenate(all_totals, axis=0)
+        merged_offsets = np.empty(total_polys + 1, dtype=np.int32)
+        merged_offsets[0] = 0
+        np.cumsum(merged_totals, out=merged_offsets[1:])
+        merged_uvs = np.concatenate(all_uvs, axis=0) if any_uvs else None
+        merged_face_slots = np.concatenate(all_face_slots, axis=0) if any_slots else None
+    else:
+        verts_flat = []
+        merged_indices = []
+        merged_offsets = [0]
+        merged_uvs = [] if any_uvs else None
+        merged_face_slots = [] if any_slots else None
+        vert_offset = 0
+        for mesh, verts, offsets, indices, corner_uvs, slot_names, face_slots in items:
+            raw_v = [float(x) for x in verts]
+            world = list(plugin.world_matrix(mesh))
+            m = plugin.bake_matrix(mesh, world, True)
+            for i in range(0, len(raw_v), 3):
+                x, y, z = raw_v[i], raw_v[i + 1], raw_v[i + 2]
+                verts_flat.extend((
+                    m[0] * x + m[1] * y + m[2] * z + m[3],
+                    m[4] * x + m[5] * y + m[6] * z + m[7],
+                    m[8] * x + m[9] * y + m[10] * z + m[11],
+                ))
+            raw_off = [int(x) for x in offsets]
+            raw_idx = [int(x) for x in indices]
+            for j in range(1, len(raw_off)):
+                merged_offsets.append(merged_offsets[-1] + (raw_off[j] - raw_off[j - 1]))
+            merged_indices.extend(i + vert_offset for i in raw_idx)
+            if merged_uvs is not None:
+                if corner_uvs is not None:
+                    merged_uvs.extend(float(x) for x in corner_uvs)
+                else:
+                    merged_uvs.extend(0.0 for _ in range(len(raw_idx) * 2))
+            if merged_face_slots is not None:
+                poly_count = max(0, len(raw_off) - 1)
+                if slot_names:
+                    local_map = [_slot_index(sn) for sn in slot_names]
+                    if face_slots is not None and len(face_slots) == poly_count:
+                        for fidx in face_slots:
+                            clamped = max(0, min(len(slot_names) - 1, int(fidx)))
+                            merged_face_slots.append(local_map[clamped])
+                    else:
+                        merged_face_slots.extend([local_map[0]] * poly_count)
+                else:
+                    fb_idx = _slot_index("default")
+                    merged_face_slots.extend([fb_idx] * poly_count)
+            vert_offset += len(raw_v) // 3
+
+    native = _ensure_native()
+    if np is None:
+        verts_arg = array("f", verts_flat)
+        offsets_arg = array("i", merged_offsets)
+        indices_arg = array("i", merged_indices)
+        uvs_arg = None if merged_uvs is None else array("f", merged_uvs)
+    else:
+        verts_arg = verts_flat
+        offsets_arg = merged_offsets
+        indices_arg = merged_indices
+        uvs_arg = merged_uvs
+    encoded, digest = native.encode_geometry(
+        verts_arg,
+        IDENTITY,
+        offsets_arg,
+        indices_arg,
+        encoding,
+        uvs_arg,
+        None if merged_face_slots is None else array("i", merged_face_slots),
+    )
+    geometry = bytes(encoded)
+    model = Model(
+        name=model_name,
+        material_slots=global_slots,
+        geometry_hash=bytes(digest),
+        geometry_size=len(geometry),
+    )
+    return model, geometry
 
 
 def _look_materials(look, look_path):

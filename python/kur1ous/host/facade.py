@@ -78,11 +78,29 @@ def bind_host_api(
         )
 
     def export_combo(
-        path, name=None, selection=None, model_path=None, look_path=None, light_path=None, optics=None
+        path,
+        name=None,
+        selection=None,
+        model_path=None,
+        look_path=None,
+        light_path=None,
+        optics=None,
+        encoding="ascii",
+        merge=True,
+        texture_directory=None,
     ):
         """Bundle a model, a look and optionally a light as one ``.krsc``."""
         return plugin.export_combo(
-            path, name, selection, model_path, look_path, light_path, optics=optics
+            path,
+            name,
+            selection,
+            model_path,
+            look_path,
+            light_path,
+            optics=optics,
+            encoding=encoding,
+            merge=merge,
+            texture_directory=texture_directory,
         )
 
     def export_cache(

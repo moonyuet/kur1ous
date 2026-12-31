@@ -9,7 +9,9 @@ from kur1ous.host import BaseHostController, register_plugin
 from .dataclass import BLENDER_CONFIG, BLENDER_LIGHT_KINDS, BLENDER_LIGHT_TYPES
 from .geometry import (
     _extract_geometry,
+    _extract_mesh_geometry,
     _gather_meshes,
+    _material_slots_from_mesh,
     _numpy,
     _require_bpy,
     _scene_basis,
@@ -63,7 +65,7 @@ class BlenderPlugin(BaseHostController):
                 view_layer.update()
             except Exception:
                 pass
-        return super().mesh_geometry(mesh)
+        return _extract_mesh_geometry(mesh)
 
     def world_matrix(self, mesh):
         return [float(mesh.matrix_world[i][j]) for i in range(4) for j in range(4)]
@@ -124,9 +126,22 @@ class BlenderPlugin(BaseHostController):
         return obj
 
     def material_slots(self, mesh):
+        evaluated_get = getattr(mesh, "evaluated_get", None)
+        if callable(evaluated_get):
+            bpy = _require_bpy()
+            evaluated = evaluated_get(bpy.context.evaluated_depsgraph_get())
+            ev_mesh = evaluated.to_mesh()
+            try:
+                return _material_slots_from_mesh(mesh, ev_mesh)
+            finally:
+                evaluated.to_mesh_clear()
+        slot_names = [slot.name or "" for slot in mesh.material_slots]
+        if not slot_names:
+            return slot_names, None
+        max_slot = len(slot_names) - 1
         return (
-            [slot.name for slot in mesh.material_slots],
-            [int(polygon.material_index) for polygon in mesh.data.polygons],
+            slot_names,
+            [max(0, min(max_slot, int(polygon.material_index))) for polygon in mesh.data.polygons],
         )
 
     def create_empty(self, name):
@@ -443,8 +458,13 @@ class BlenderPlugin(BaseHostController):
     def write_weights(self, mesh, weights):
         return write_mesh_weights(mesh, weights)
 
-    def read_materials(self, selection=None, notes=None):
-        return read_scene_materials(_require_bpy(), selection=selection, notes=notes)
+    def read_materials(self, selection=None, notes=None, texture_directory=None):
+        return read_scene_materials(
+            _require_bpy(),
+            selection=selection,
+            notes=notes,
+            texture_directory=texture_directory,
+        )
 
     def iter_targets(self, selection=None):
         return [

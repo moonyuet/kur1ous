@@ -63,13 +63,26 @@ def _is_collection(bpy, obj) -> bool:
     return hasattr(obj, "objects") and hasattr(obj, "children") and not hasattr(obj, "type")
 
 
-def _iter_collection_meshes(collection):
+def _is_exportable_mesh(obj, *, include_hidden: bool = False) -> bool:
+    """True when ``obj`` is a MESH eligible for export."""
+    if getattr(obj, "type", None) != "MESH":
+        return False
+    if not include_hidden:
+        if bool(getattr(obj, "hide_render", False)):
+            return False
+        visible_get = getattr(obj, "visible_get", None)
+        if callable(visible_get) and not visible_get():
+            return False
+    return True
+
+
+def _iter_collection_meshes(collection, *, include_hidden: bool = False):
     """Yield the MESH objects in ``collection`` and its child collections."""
     for member in getattr(collection, "objects", None) or []:
-        if getattr(member, "type", None) == "MESH":
+        if _is_exportable_mesh(member, include_hidden=include_hidden):
             yield member
     for child in getattr(collection, "children", None) or []:
-        yield from _iter_collection_meshes(child)
+        yield from _iter_collection_meshes(child, include_hidden=include_hidden)
 
 
 def _descendant_objects(obj):
@@ -86,7 +99,7 @@ def _descendant_objects(obj):
     return out
 
 
-def _gather_meshes(bpy, target):
+def _gather_meshes(bpy, target, *, include_hidden: bool = False):
     """Return the MESH objects reachable from ``target``, de-duplicated."""
     if target is None:
         selected = list(getattr(bpy.context, "selected_objects", None) or [])
@@ -115,17 +128,17 @@ def _gather_meshes(bpy, target):
         if obj is None:
             return
         if _is_collection(bpy, obj):
-            for member in _iter_collection_meshes(obj):
+            for member in _iter_collection_meshes(obj, include_hidden=include_hidden):
                 add(member)
             return
-        if getattr(obj, "type", None) == "MESH":
+        if _is_exportable_mesh(obj, include_hidden=include_hidden):
             add(obj)
         instance = getattr(obj, "instance_collection", None)
         if instance is not None:
-            for member in _iter_collection_meshes(instance):
+            for member in _iter_collection_meshes(instance, include_hidden=include_hidden):
                 add(member)
         for child in _descendant_objects(obj):
-            if getattr(child, "type", None) == "MESH":
+            if _is_exportable_mesh(child, include_hidden=include_hidden):
                 add(child)
 
     for candidate in targets:
@@ -138,6 +151,63 @@ def _gather_meshes(bpy, target):
         )
         raise ValueError(f"no meshes found under the selection: {described}")
     return ordered
+
+
+def _material_slots_from_mesh(obj, mesh):
+    """Return ``(slot_names, face_slots)`` read from an evaluated Blender mesh."""
+    np = _numpy()
+    ev_mats = list(getattr(mesh, "materials", None) or ())
+    if ev_mats:
+        slot_names = [mat.name if mat is not None else "" for mat in ev_mats]
+    else:
+        obj_slots = getattr(obj, "material_slots", None) or ()
+        slot_names = [slot.name or "" for slot in obj_slots]
+
+    poly_count = len(mesh.polygons)
+    if not slot_names or poly_count == 0:
+        return slot_names, None
+
+    face_slots = np.empty(poly_count, dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", face_slots)
+    face_slots = np.clip(face_slots, 0, len(slot_names) - 1)
+    return slot_names, face_slots
+
+
+def _extract_mesh_geometry(obj):
+    """Pull positions, topology, active UVs, and material slots in one evaluated pass."""
+    np = _numpy()
+    bpy = _require_bpy()
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = evaluated.to_mesh()
+    try:
+        vert_count = len(mesh.vertices)
+        poly_count = len(mesh.polygons)
+        loop_count = len(mesh.loops)
+
+        verts = np.empty(vert_count * 3, dtype=np.float32)
+        if vert_count > 0:
+            mesh.vertices.foreach_get("co", verts)
+
+        offsets = np.empty(poly_count + 1, dtype=np.int32)
+        if poly_count > 0:
+            loop_start = np.empty(poly_count, dtype=np.int32)
+            mesh.polygons.foreach_get("loop_start", loop_start)
+            offsets[:-1] = loop_start
+        offsets[-1] = loop_count
+
+        loop_verts = np.empty(loop_count, dtype=np.int32)
+        if loop_count > 0:
+            mesh.loops.foreach_get("vertex_index", loop_verts)
+
+        corner_uvs = None
+        if loop_count > 0 and mesh.uv_layers.active is not None:
+            corner_uvs = np.empty(loop_count * 2, dtype=np.float32)
+            mesh.uv_layers.active.data.foreach_get("uv", corner_uvs)
+
+        slot_names, face_slots = _material_slots_from_mesh(obj, mesh)
+        return verts, offsets, loop_verts, corner_uvs, slot_names, face_slots
+    finally:
+        evaluated.to_mesh_clear()
 
 
 def _extract_geometry(obj):
