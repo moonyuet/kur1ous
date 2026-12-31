@@ -27,6 +27,8 @@ from kur1ous.light import LightRig  # noqa: E402
 from kur1ous.look import Look, MaterialBinding  # noqa: E402
 from kur1ous.material import Material  # noqa: E402
 from kur1ous.model import Model  # noqa: E402
+from kur1ous.camera import CameraRig  # noqa: E402
+from kur1ous.layout import Layout  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -137,6 +139,27 @@ def test_a_bundle_holds_the_manifest_first_then_each_part():
     ]
 
 
+def test_layout_and_camera_embed_with_the_scene():
+    layout = Layout.load(os.path.join(FIXTURES, "hero_set.krsly"))
+    camera = CameraRig.load(os.path.join(FIXTURES, "hero_cams.krscam"))
+    data = Combo.bundle(
+        "scene", hero_model(), geometry=geometry(), layout=layout, camera=camera
+    )
+    combo, model, look, light, embedded_geometry, materials, shapes, back_layout, back_camera = (
+        Combo.unpack_scene(data)
+    )
+    assert combo.names() == ["model", "geometry", "layout", "camera"]
+    # unpack is still the historical 7-tuple.
+    legacy = Combo.unpack(data)
+    assert len(legacy) == 7
+    assert model == hero_model() and look is None and light is None
+    assert embedded_geometry == geometry()
+    assert materials == [] and shapes == []
+    assert back_layout == layout
+    assert back_camera == camera
+    assert combo.layout is not None and combo.camera is not None
+
+
 def test_the_shipped_bundle_unpacks():
     with open(os.path.join(FIXTURES, "hero_bundle.krsc"), "rb") as handle:
         data = handle.read()
@@ -235,6 +258,8 @@ if __name__ == "__main__":
     test_a_bundle_holds_the_manifest_first_then_each_part()
     test_the_shipped_bundle_unpacks()
     test_optional_parts_can_be_omitted()
+    test_optional_parts_can_be_omitted()
+    test_layout_and_camera_embed_with_the_scene()
     test_a_tampered_payload_is_refused()
     test_a_tampered_geometry_is_refused()
     test_a_placeholder_reference_is_refused_before_writing()

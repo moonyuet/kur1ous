@@ -1,4 +1,5 @@
-//! Combo members: one file that holds a model, its geometry, and the look and light that finish it.
+//! Combo members: one file that holds a model, its geometry, the look, light, camera and layout
+//! that finish it.
 //!
 //! A `.krsc` is a **bundle**: record 0 is the combo manifest and records 1..N are the payloads it
 //! names, each under its own kind **in the manifest's order**. The manifest refers to each part by
@@ -74,6 +75,12 @@ pub struct Combo {
     /// bytes, which is the same address a material's `textures` map names. After the materials.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub textures: Vec<[u8; 32]>,
+    /// Content address of the embedded `.krsly` layout payload, when the combo carries transforms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<[u8; 32]>,
+    /// Content address of the embedded `.krscam` camera rig, when the combo carries cameras.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<[u8; 32]>,
 }
 
 impl Combo {
@@ -87,6 +94,8 @@ impl Combo {
             light: None,
             materials: Vec::new(),
             textures: Vec::new(),
+            layout: None,
+            camera: None,
         }
     }
 
@@ -114,6 +123,18 @@ impl Combo {
     /// Embed KTX2 texture payloads, in the order they are stored after the materials.
     pub fn with_textures(mut self, textures: Vec<[u8; 32]>) -> Self {
         self.textures = textures;
+        self
+    }
+
+    /// Embed a `.krsly` layout payload.
+    pub fn with_layout(mut self, layout: [u8; 32]) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    /// Embed a `.krscam` camera-rig payload.
+    pub fn with_camera(mut self, camera: [u8; 32]) -> Self {
+        self.camera = Some(camera);
         self
     }
 
@@ -168,6 +189,22 @@ impl Combo {
                 required: false,
             });
         }
+        if let Some(address) = self.layout {
+            parts.push(Part {
+                name: "layout",
+                kind: RecordKind::Layout,
+                address,
+                required: false,
+            });
+        }
+        if let Some(address) = self.camera {
+            parts.push(Part {
+                name: "camera",
+                kind: RecordKind::Camera,
+                address,
+                required: false,
+            });
+        }
         parts
     }
 
@@ -188,6 +225,8 @@ impl Combo {
             && self.light.map_or(true, real)
             && self.materials.iter().all(|address| real(*address))
             && self.textures.iter().all(|address| real(*address))
+            && self.layout.map_or(true, real)
+            && self.camera.map_or(true, real)
     }
 
     /// Build this combo's manifest-only container: the first record and nothing else.
@@ -236,6 +275,12 @@ impl Combo {
         for (address, bytes) in self.textures.iter().zip(parts.textures) {
             payloads.push(("texture", *address, bytes));
         }
+        if let Some(part) = optional_part("layout", self.layout, parts.layout)? {
+            payloads.push(part);
+        }
+        if let Some(part) = optional_part("camera", self.camera, parts.camera)? {
+            payloads.push(part);
+        }
 
         for (part, address, bytes) in &payloads {
             let found = kur1ous_hash::sha256(bytes);
@@ -261,8 +306,13 @@ impl Combo {
         if self.model.iter().all(|byte| *byte == 0) {
             return Err(BundleError::ZeroReference { part: "model" });
         }
-        for (part, address) in [("geometry", self.geometry), ("look", self.look), ("light", self.light)]
-        {
+        for (part, address) in [
+            ("geometry", self.geometry),
+            ("look", self.look),
+            ("light", self.light),
+            ("layout", self.layout),
+            ("camera", self.camera),
+        ] {
             if address.is_some_and(|address| address.iter().all(|byte| *byte == 0)) {
                 return Err(BundleError::ZeroReference { part });
             }
@@ -305,6 +355,10 @@ pub struct BundleParts<'a> {
     pub materials: &'a [&'a [u8]],
     /// The KTX2 texture payloads, in the same order as the manifest's texture addresses.
     pub textures: &'a [&'a [u8]],
+    /// The `.krsly` layout payload, when the combo carries one.
+    pub layout: Option<&'a [u8]>,
+    /// The `.krscam` camera-rig payload, when the combo carries one.
+    pub camera: Option<&'a [u8]>,
 }
 
 /// Pair an optional manifest reference with the payload supplied for it.
@@ -338,6 +392,10 @@ pub struct Unpacked<'a> {
     pub materials: Vec<Cow<'a, [u8]>>,
     /// The KTX2 texture payload bytes, in the manifest's texture order.
     pub textures: Vec<Cow<'a, [u8]>>,
+    /// The `.krsly` layout payload bytes, when the bundle carries a layout.
+    pub layout: Option<Cow<'a, [u8]>>,
+    /// The `.krscam` camera-rig payload bytes, when the bundle carries cameras.
+    pub camera: Option<Cow<'a, [u8]>>,
 }
 
 /// Read a bundle back, checking every record against the manifest.
@@ -398,6 +456,8 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
     let mut light = None;
     let mut materials = Vec::new();
     let mut textures = Vec::new();
+    let mut layout = None;
+    let mut camera = None;
     for (part, record) in references.iter().zip(&records) {
         let payload = index
             .payload_uncompressed(record)
@@ -424,6 +484,8 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
             "light" => light = Some(payload),
             "material" => materials.push(payload),
             "texture" => textures.push(payload),
+            "layout" => layout = Some(payload),
+            "camera" => camera = Some(payload),
             other => unreachable!("unknown part {other}"),
         }
     }
@@ -435,6 +497,8 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked<'_>, BundleError> {
         light,
         materials,
         textures,
+        layout,
+        camera,
     })
 }
 
@@ -554,6 +618,8 @@ mod tests {
                 light: Some(&light),
                 materials: &materials,
                   textures: &[],
+                  layout: None,
+                  camera: None,
             })
             .expect("bundles")
     }
@@ -720,6 +786,8 @@ mod tests {
                 light: Some(&bytes("light")),
                 materials: &too_many,
                   textures: &[],
+                  layout: None,
+                  camera: None,
             })
             .expect_err("three materials where the manifest names two");
         assert!(error.to_string().contains("does not name one"), "{error}");

@@ -255,7 +255,9 @@ pub fn hero_bundle() -> std::io::Result<Vec<u8>> {
         look: Some(&look),
         light: Some(&light),
         materials: &[],
-          textures: &[],
+        textures: &[],
+        layout: None,
+        camera: None,
     };
     hero_combo().bundle(&parts).map_err(io_err)
 }
