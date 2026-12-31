@@ -36,8 +36,6 @@ LIGHT_KIND = 0x04
 GEOMETRY_KIND = 0x0F
 MATERIAL_KIND = 0x0D
 TEXTURE_KIND = 0x12
-LAYOUT_KIND = 0x07
-CAMERA_KIND = 0x08
 
 
 @dataclass
@@ -56,8 +54,6 @@ class Combo(MemberFile):
     light: Optional[bytes] = None
     materials: List[bytes] = field(default_factory=list)
     textures: List[bytes] = field(default_factory=list)
-    layout: Optional[bytes] = None
-    camera: Optional[bytes] = None
 
     def references(self) -> List[Tuple[str, bytes]]:
         """The named parts and their content addresses, the required part first.
@@ -77,10 +73,6 @@ class Combo(MemberFile):
             parts.append(("material", address))
         for address in self.textures:
             parts.append(("texture", address))
-        if self.layout is not None:
-            parts.append(("layout", self.layout))
-        if self.camera is not None:
-            parts.append(("camera", self.camera))
         return parts
 
     def names(self) -> List[str]:
@@ -92,8 +84,7 @@ class Combo(MemberFile):
         return all(any(address) for _name, address in self.references())
 
     @staticmethod
-    def bundle(name: str, model, look=None, light=None, geometry=None, materials=None, textures=None,
-               layout=None, camera=None) -> bytes:
+    def bundle(name: str, model, look=None, light=None, geometry=None, materials=None, textures=None) -> bytes:
         """Build a `.krsc` bundle from member objects; returns the container bytes.
 
         The addresses are derived inside the core from the payloads being written, so a manifest and
@@ -110,8 +101,6 @@ class Combo(MemberFile):
                 bytes(geometry) if geometry is not None else None,
                 [payload(material.to_dict()) for material in (materials or [])],
                 [bytes(item) for item in (textures or [])],
-                payload(layout.to_dict()) if layout is not None else None,
-                payload(camera.to_dict()) if camera is not None else None,
             )
         )
 
@@ -130,53 +119,9 @@ class Combo(MemberFile):
         from .model import Model
 
         native = _ensure_native()
-        (
-            manifest,
-            model_json,
-            look_json,
-            light_json,
-            geometry,
-            material_json,
-            texture_payloads,
-            _layout_json,
-            _camera_json,
-        ) = native.unpack_combo(bytes(data))
-        return (
-            Combo.from_dict(json.loads(manifest)),
-            Model.from_dict(json.loads(model_json)),
-            Look.from_dict(json.loads(look_json)) if look_json is not None else None,
-            LightRig.from_dict(json.loads(light_json)) if light_json is not None else None,
-            bytes(geometry) if geometry is not None else None,
-            [Material.from_dict(json.loads(text)) for text in material_json],
-            [bytes(item) for item in texture_payloads],
+        manifest, model_json, look_json, light_json, geometry, material_json, texture_payloads = native.unpack_combo(
+            bytes(data)
         )
-
-    @staticmethod
-    def unpack_scene(data: bytes):
-        """Read a bundle including its embedded layout and camera rig, when present.
-
-        Returns ``(combo, model, look, light, geometry, materials, textures, layout, camera)``.
-        The historical :meth:`unpack` tuple stays seven items for compatibility.
-        """
-        from .camera import CameraRig
-        from .layout import Layout
-        from .light import LightRig
-        from .look import Look
-        from .material import Material
-        from .model import Model
-
-        native = _ensure_native()
-        (
-            manifest,
-            model_json,
-            look_json,
-            light_json,
-            geometry,
-            material_json,
-            texture_payloads,
-            layout_json,
-            camera_json,
-        ) = native.unpack_combo(bytes(data))
         return (
             Combo.from_dict(json.loads(manifest)),
             Model.from_dict(json.loads(model_json)),
@@ -185,8 +130,6 @@ class Combo(MemberFile):
             bytes(geometry) if geometry is not None else None,
             [Material.from_dict(json.loads(text)) for text in material_json],
             [bytes(item) for item in texture_payloads],
-            Layout.from_dict(json.loads(layout_json)) if layout_json is not None else None,
-            CameraRig.from_dict(json.loads(camera_json)) if camera_json is not None else None,
         )
 
     @staticmethod
@@ -270,10 +213,6 @@ class Combo(MemberFile):
             data["materials"] = [list(address) for address in self.materials]
         if self.textures:
             data["textures"] = [list(address) for address in self.textures]
-        if self.layout is not None:
-            data["layout"] = list(self.layout)
-        if self.camera is not None:
-            data["camera"] = list(self.camera)
         return data
 
     @classmethod
@@ -290,6 +229,4 @@ class Combo(MemberFile):
             light=address("light"),
             materials=[bytes(raw) for raw in data.get("materials", [])],
             textures=[bytes(raw) for raw in data.get("textures", [])],
-            layout=address("layout"),
-            camera=address("camera"),
         )

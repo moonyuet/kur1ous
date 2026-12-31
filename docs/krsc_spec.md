@@ -23,8 +23,6 @@ materials its look binds — each by content address.
 | `geometry` | 32 bytes, optional | a `.krsgeo` payload carried by the bundle |
 | `look` / `light` | 32 bytes, optional | the `.krsz` / `.krsx` payloads |
 | `materials` | array of 32 bytes | `.krsmt` payloads in the look's binding order |
-| `layout` | 32 bytes, optional | an embedded `.krsly` layout payload |
-| `camera` | 32 bytes, optional | an embedded `.krscam` camera-rig payload |
 
 ## Container and address
 
@@ -41,7 +39,7 @@ SHA-256 of that canonical payload, which is what a binding or a manifest stores 
   the look's **binding order**. Their addresses are the hashes of the encoded payloads in the bundle,
   which for geometry is the model's canonical address only when that payload is binary.
 - **A reference of all zeroes names nothing** and is refused (`model` is required).
-- The optional parts are `geometry`, `look`, `light`, `materials`, `layout` and `camera`; a missing part is reported by
+- The optional parts are `geometry`, `look`, `light` and `materials`; a missing part is reported by
   name rather than as a generic order mismatch.
 
 ## Tests

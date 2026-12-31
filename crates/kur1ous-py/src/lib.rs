@@ -532,7 +532,7 @@ fn member_payload<T: serde::de::DeserializeOwned + serde::Serialize>(json: &str)
 /// Geometry is raw `.krsgeo` payload bytes; materials are their members' JSON forms, in the look's
 /// binding order.
 #[pyfunction]
-#[pyo3(signature = (name, model_json, look_json=None, light_json=None, geometry=None, materials=None, textures=None, layout_json=None, camera_json=None))]
+#[pyo3(signature = (name, model_json, look_json=None, light_json=None, geometry=None, materials=None, textures=None))]
 fn bundle_combo(
     py: Python<'_>,
     name: &str,
@@ -542,8 +542,6 @@ fn bundle_combo(
     geometry: Option<&[u8]>,
     materials: Option<Vec<String>>,
     textures: Option<Vec<Vec<u8>>>,
-    layout_json: Option<&str>,
-    camera_json: Option<&str>,
 ) -> PyResult<Py<PyBytes>> {
     let model = member_payload::<Model>(model_json)?;
     let look = match look_json {
@@ -569,14 +567,6 @@ fn bundle_combo(
     for bytes in &texture_payloads {
         kur1ous_texture::validate(bytes).map_err(value_err)?;
     }
-    let layout = match layout_json {
-        Some(text) => Some(member_payload::<Layout>(text)?),
-        None => None,
-    };
-    let camera = match camera_json {
-        Some(text) => Some(member_payload::<CameraRig>(text)?),
-        None => None,
-    };
 
     let mut combo = Combo::new(name, kur1ous_hash::sha256(&model));
     if let Some(bytes) = &geometry {
@@ -604,12 +594,6 @@ fn bundle_combo(
                 .collect(),
         );
     }
-    if let Some(bytes) = &layout {
-        combo = combo.with_layout(kur1ous_hash::sha256(bytes));
-    }
-    if let Some(bytes) = &camera {
-        combo = combo.with_camera(kur1ous_hash::sha256(bytes));
-    }
 
     let material_refs: Vec<&[u8]> = material_payloads
         .iter()
@@ -626,8 +610,6 @@ fn bundle_combo(
         light: light.as_deref(),
         materials: &material_refs,
         textures: &texture_refs,
-        layout: layout.as_deref(),
-        camera: camera.as_deref(),
     };
     let bytes = combo.bundle(&parts).map_err(value_err)?;
     Ok(PyBytes::new_bound(py, &bytes).unbind())
@@ -647,8 +629,6 @@ fn unpack_combo(
     Option<Py<PyBytes>>,
     Vec<String>,
       Vec<Py<PyBytes>>,
-    Option<String>,
-    Option<String>,
 )> {
     let unpacked = kur1ous_combo::unpack(data).map_err(value_err)?;
     let manifest = serde_json::to_string(&unpacked.combo).map_err(value_err)?;
@@ -680,24 +660,7 @@ fn unpack_combo(
       for bytes in unpacked.textures {
           textures.push(PyBytes::new_bound(py, bytes.as_ref()).unbind());
       }
-      let layout = match unpacked.layout {
-          Some(bytes) => {
-              let value: Layout = serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
-              Some(serde_json::to_string(&value).map_err(value_err)?)
-          }
-          None => None,
-      };
-      let camera = match unpacked.camera {
-          Some(bytes) => {
-              let value: CameraRig =
-                  serde_json::from_slice(bytes.as_ref()).map_err(value_err)?;
-              Some(serde_json::to_string(&value).map_err(value_err)?)
-          }
-          None => None,
-      };
-      Ok((
-          manifest, model_json, look, light, geometry, materials, textures, layout, camera,
-      ))
+      Ok((manifest, model_json, look, light, geometry, materials, textures))
 }
 
 #[pymodule]
