@@ -30,6 +30,7 @@ __all__ = [
     "pointcloud",
     "reference",
     "rig",
+    "sim_cache",
     "store",
     "__version__",
 ]
@@ -69,6 +70,7 @@ from . import (  # noqa: E402
     pointcloud,
     reference,
     rig,
+    sim_cache,
     store,
     texture,
     volume,

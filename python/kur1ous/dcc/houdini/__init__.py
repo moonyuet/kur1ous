@@ -75,6 +75,13 @@ from .materials import (
     shader_profile,
 )
 
+from .simulation import (
+    export_flip_cache,
+    export_rbd_cache,
+    read_houdini_flip_frame,
+    read_houdini_rbd_frame,
+)
+
 #: The plugin the module-level functions delegate to.
 _PLUGIN = HoudiniPlugin()
 bind_host_api(_PLUGIN, globals())

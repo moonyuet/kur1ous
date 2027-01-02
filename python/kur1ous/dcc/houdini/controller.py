@@ -479,3 +479,47 @@ class HoudiniPlugin(BaseHostController):
             return self.tag_locked_node(node, locked)
         node = self.create_empty(name)
         return self.tag_locked_node(node, locked)
+
+    # ------------------------------------------------------------------ simulation caches
+
+    def export_flip_cache(
+        self,
+        directory,
+        node=None,
+        frame_range=None,
+        config=None,
+        vdb_paths=None,
+        name=None,
+    ):
+        from .simulation import export_flip_cache
+
+        return export_flip_cache(
+            directory,
+            node=node,
+            frame_range=frame_range,
+            config=config,
+            vdb_paths=vdb_paths,
+            name=name,
+        )
+
+    def export_rbd_cache(
+        self,
+        directory,
+        node=None,
+        frame_range=None,
+        impact_node=None,
+        config=None,
+        name=None,
+        encoding="binary",
+    ):
+        from .simulation import export_rbd_cache
+
+        return export_rbd_cache(
+            directory,
+            node=node,
+            frame_range=frame_range,
+            impact_node=impact_node,
+            config=config,
+            name=name,
+            encoding=encoding,
+        )
