@@ -27,6 +27,15 @@ on:
         required: false
         type: boolean
         default: false
+      pypi_target:
+        description: "Optional PyPI publish target via Trusted Publishing (none, testpypi, or pypi)."
+        required: false
+        type: choice
+        default: "none"
+        options:
+          - "none"
+          - "testpypi"
+          - "pypi"
 
 permissions:
   contents: write
@@ -108,6 +117,25 @@ jobs:
             exit 1
           fi
 
+  sdist:
+    name: Source distribution (sdist)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Verify sdist
+        run: |
+          ls dist/kur1ous-"${{ needs.prepare.outputs.version }}".tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
   wheels:
     name: Wheel (${{ matrix.target }})
     needs: prepare
@@ -118,16 +146,26 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            manylinux: auto
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            manylinux: auto
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            manylinux: ""
           - os: macos-latest
             target: aarch64-apple-darwin
+            manylinux: ""
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            manylinux: ""
     steps:
       - uses: actions/checkout@v4
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
           args: --release --out dist
       - name: Verify wheel version
         shell: bash
@@ -142,7 +180,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [prepare, wheels]
+    needs: [prepare, sdist, wheels]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -183,3 +221,52 @@ jobs:
           fi
 
           gh release create "${args[@]}" dist/*
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    if: ${{ inputs.pypi_target == 'testpypi' }}
+    needs: [prepare, sdist, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/kur1ous
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check distributions with twine
+        run: |
+          python3 -m pip install --upgrade twine
+          twine check --strict dist/*
+      - name: Publish to TestPyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: ${{ inputs.pypi_target == 'pypi' }}
+    needs: [prepare, sdist, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/kur1ous
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check distributions with twine
+        run: |
+          python3 -m pip install --upgrade twine
+          twine check --strict dist/*
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

@@ -13,10 +13,24 @@ license-files = ["LICENSE"]
 authors = [{ name = "Kayla Man" }]
 keywords = ["vfx", "lookdev", "cg", "pipeline", "3d", "blender", "houdini", "dcc", "content-addressing"]
 classifiers = [
-    "Programming Language :: Rust",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
     "Topic :: Multimedia :: Graphics :: 3D Modeling",
 ]
+
+[project.urls]
+Homepage = "https://github.com/moonyuet/kur1ous"
+Repository = "https://github.com/moonyuet/kur1ous"
+Issues = "https://github.com/moonyuet/kur1ous/issues"
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.23"]
