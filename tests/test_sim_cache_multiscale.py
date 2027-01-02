@@ -19,6 +19,7 @@ from kur1ous.dcc.blender import (  # noqa: E402
     blender_rest_vertices_to_canonical,
     blender_world_matrix_to_canonical_pose,
     compute_rbd_velocities_and_impulses,
+    read_blender_particle_frame,
 )
 from kur1ous.dcc.houdini import read_houdini_flip_frame, read_houdini_rbd_frame  # noqa: E402
 from kur1ous.layout import Layout  # noqa: E402
@@ -563,6 +564,37 @@ def test_blender_rbd_simulation_adapters_hostless():
         assert len(found) == 1
 
 
+def test_blender_flip_simulation_adapter_hostless():
+    class _FakeParticle:
+        def __init__(self, loc, vel, size=0.0, alive_state="ALIVE"):
+            self.location = loc
+            self.velocity = vel
+            self.size = size
+            self.alive_state = alive_state
+
+    class _FakeParticleSystem:
+        def __init__(self, particles):
+            self.particles = particles
+
+    ps = _FakeParticleSystem([
+        _FakeParticle((100.0, 200.0, 300.0), (10.0, -20.0, 50.0), size=20.0, alive_state="ALIVE"),
+        _FakeParticle((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), size=10.0, alive_state="DEAD"),
+        _FakeParticle((110.0, 200.0, 300.0), (10.0, -20.0, 50.0), size=0.0, alive_state="ALIVE"),
+    ])
+    frame = read_blender_particle_frame(ps, time=0.25, metres_per_unit=0.01)
+    # Dead particle filtered out; Z-up -> Y-up with cm->m scale (0.01).
+    assert len(frame.positions) == 2
+    assert [round(c, 6) for c in frame.positions[0]] == [1.0, 3.0, -2.0]
+    assert [round(c, 6) for c in frame.velocities[0]] == [0.1, 0.5, 0.2]
+    assert frame.masses[0] > 0.0 and frame.masses[1] == 1.0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        res = export_flip_multiscale(tmp, "blender_flip_test", [frame])
+        assert os.path.isfile(res.manifest_path)
+        assert os.path.isfile(res.volume_set_path)
+        assert res.manifest.total_particles == 2
+
+
 if __name__ == "__main__":
     test_flip_knudsen_scale_separation_and_artifacts()
     test_flip_conservation_invariants_pass_and_detect_violations()
@@ -571,4 +603,5 @@ if __name__ == "__main__":
     test_rbd_fine_debris_aggregation_preserves_momentum()
     test_houdini_simulation_adapters_hostless()
     test_blender_rbd_simulation_adapters_hostless()
+    test_blender_flip_simulation_adapter_hostless()
     print("sim cache multiscale tests: ok")

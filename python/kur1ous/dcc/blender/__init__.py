@@ -56,7 +56,9 @@ from .simulation import (
     blender_rest_vertices_to_canonical,
     blender_world_matrix_to_canonical_pose,
     compute_rbd_velocities_and_impulses,
+    export_flip_cache,
     export_rbd_cache,
+    read_blender_particle_frame,
 )
 
 #: The plugin the module-level functions delegate to.

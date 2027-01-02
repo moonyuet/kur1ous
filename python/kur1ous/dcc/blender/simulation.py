@@ -17,11 +17,15 @@ from kur1ous.dcc._bake import column_length, quaternion_from_matrix
 from kur1ous.dcc._layout import scene_matrix_to_canonical
 from kur1ous.sim_cache import (
     ContactImpulse,
+    FlipExportResult,
+    FlipFrameInput,
+    FlipMultiScaleConfig,
     RbdExportResult,
     RbdFrameInput,
     RbdMultiScaleConfig,
     RbdPieceRest,
     RbdPieceState,
+    export_flip_multiscale,
     export_rbd_multiscale,
 )
 
@@ -354,4 +358,129 @@ def export_rbd_cache(
         rbd_frames,
         config=cfg,
         encoding=encoding,
+    )
+
+
+def _zup_vec_to_yup(vec: Sequence[float], scale: float) -> List[float]:
+    return [float(vec[0]) * scale, float(vec[2]) * scale, -float(vec[1]) * scale]
+
+
+def read_blender_particle_frame(
+    source,
+    time: float,
+    metres_per_unit: float = 1.0,
+    vdb_path: Optional[str] = None,
+) -> FlipFrameInput:
+    """Read one Blender particle-system or pointcloud/mesh frame into canonical :class:`FlipFrameInput`.
+
+    Accepts either an object carrying a ``particles`` sequence (each with ``.location``,
+    ``.velocity``, optional ``.size``, and ``.alive_state``) or a mesh/pointcloud carrying
+    ``vertices`` (each with ``.co``) and an optional ``v``/``velocity`` point attribute.
+    Converts Blender Z-up ``(x, y, z)`` into canonical Y-up metres ``(x, z, -y)``.
+    """
+    scale = float(metres_per_unit)
+    positions: List[List[float]] = []
+    velocities: List[List[float]] = []
+    masses: List[float] = []
+
+    particles = getattr(source, "particles", None)
+    if particles is not None:
+        for p in particles:
+            alive = str(getattr(p, "alive_state", "ALIVE")).upper()
+            if alive == "DEAD":
+                continue
+            loc = getattr(p, "location", (0.0, 0.0, 0.0))
+            vel = getattr(p, "velocity", (0.0, 0.0, 0.0))
+            size = float(getattr(p, "size", 0.0) or 0.0)
+            positions.append(_zup_vec_to_yup(loc, scale))
+            velocities.append(_zup_vec_to_yup(vel, scale))
+            if size > 0.0:
+                r = size * 0.5 * scale
+                masses.append(max((4.0 / 3.0) * math.pi * r * r * r * 1000.0, 1e-6))
+            else:
+                masses.append(1.0)
+        return FlipFrameInput(
+            time=float(time),
+            positions=positions,
+            velocities=velocities,
+            masses=masses,
+            vdb_path=vdb_path,
+        )
+
+    mesh = getattr(source, "data", source)
+    vertices = list(getattr(mesh, "vertices", ()))
+    vel_attr = None
+    attributes = getattr(mesh, "attributes", None)
+    if attributes is not None:
+        vel_attr = attributes.get("velocity") or attributes.get("v")
+    vel_data = getattr(vel_attr, "data", None) if vel_attr is not None else None
+
+    for idx, v in enumerate(vertices):
+        co = getattr(v, "co", v)
+        positions.append(_zup_vec_to_yup(co, scale))
+        if vel_data is not None and idx < len(vel_data):
+            raw_v = getattr(vel_data[idx], "vector", vel_data[idx])
+            velocities.append(_zup_vec_to_yup(raw_v, scale))
+        else:
+            velocities.append([0.0, 0.0, 0.0])
+        masses.append(1.0)
+
+    return FlipFrameInput(
+        time=float(time),
+        positions=positions,
+        velocities=velocities,
+        masses=masses,
+        vdb_path=vdb_path,
+    )
+
+
+def export_flip_cache(
+    directory: str,
+    obj=None,
+    particle_system=None,
+    frame_range: Optional[Tuple[int, int]] = None,
+    config: Optional[FlipMultiScaleConfig] = None,
+    vdb_paths: Optional[Sequence[Optional[str]]] = None,
+    name: Optional[str] = None,
+) -> FlipExportResult:
+    """Export a Blender FLIP / fluid particle object across ``frame_range``."""
+    bpy = _require_bpy()
+    scene = bpy.context.scene
+    fps = float(scene.render.fps) / float(getattr(scene.render, "fps_base", 1.0) or 1.0)
+    unit_scale = _scene_unit_scale(bpy)
+
+    if obj is None:
+        obj = getattr(bpy.context, "active_object", None)
+    if obj is None:
+        raise ValueError("select a Blender fluid/particle object first (or pass obj=...)")
+    if frame_range is not None:
+        first, last = int(frame_range[0]), int(frame_range[1])
+    else:
+        first, last = int(scene.frame_start), int(scene.frame_end)
+
+    frames: List[FlipFrameInput] = []
+    for idx, frame in enumerate(range(first, last + 1)):
+        scene.frame_set(frame)
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        ev_obj = obj.evaluated_get(depsgraph)
+        source = ev_obj
+        if particle_system is not None:
+            ps_map = getattr(ev_obj, "particle_systems", None)
+            if ps_map is not None:
+                source = (
+                    ps_map[particle_system]
+                    if isinstance(particle_system, (str, int))
+                    else particle_system
+                )
+        elif getattr(ev_obj, "particle_systems", None):
+            if len(ev_obj.particle_systems) > 0:
+                source = ev_obj.particle_systems[0]
+        vdb = vdb_paths[idx] if vdb_paths is not None and idx < len(vdb_paths) else None
+        frames.append(read_blender_particle_frame(source, (frame - first) / fps, unit_scale, vdb))
+
+    return export_flip_multiscale(
+        directory,
+        name or getattr(obj, "name", None) or "blender_flip_fx",
+        frames,
+        config=config,
     )

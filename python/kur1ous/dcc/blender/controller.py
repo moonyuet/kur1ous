@@ -548,3 +548,25 @@ class BlenderPlugin(BaseHostController):
             encoding=encoding,
             impulse_threshold=impulse_threshold,
         )
+
+    def export_flip_cache(
+        self,
+        directory,
+        obj=None,
+        particle_system=None,
+        frame_range=None,
+        config=None,
+        vdb_paths=None,
+        name=None,
+    ):
+        from .simulation import export_flip_cache
+
+        return export_flip_cache(
+            directory,
+            obj=obj,
+            particle_system=particle_system,
+            frame_range=frame_range,
+            config=config,
+            vdb_paths=vdb_paths,
+            name=name,
+        )
