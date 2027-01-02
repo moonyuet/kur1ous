@@ -1650,9 +1650,10 @@ def export_rbd_multiscale(
     cfg = config or RbdMultiScaleConfig()
     native = _ensure_native()
     os.makedirs(directory, exist_ok=True)
-    geo_dir = os.path.join(directory, f"{name}_rest")
+    # Write deduplicated .krsgeo/.krsm beside <name>.krsly so import_layout and
+    # kur1ous-enigma resolve every LayoutNode.model directly without overrides.
+    geo_dir = directory
     debris_dir = os.path.join(directory, f"{name}_debris")
-    os.makedirs(geo_dir, exist_ok=True)
     os.makedirs(debris_dir, exist_ok=True)
 
     # 1. Content-address unique fractured rest geometries once via SHA-256.

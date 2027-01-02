@@ -522,3 +522,29 @@ class BlenderPlugin(BaseHostController):
         except AttributeError:
             pass
         return self.tag_locked_node(node, locked)
+
+    # ------------------------------------------------------------------ simulation caches
+
+    def export_rbd_cache(
+        self,
+        directory,
+        objects=None,
+        frame_range=None,
+        bake=True,
+        config=None,
+        name=None,
+        encoding="binary",
+        impulse_threshold=0.5,
+    ):
+        from .simulation import export_rbd_cache
+
+        return export_rbd_cache(
+            directory,
+            objects=objects,
+            frame_range=frame_range,
+            bake=bake,
+            config=config,
+            name=name,
+            encoding=encoding,
+            impulse_threshold=impulse_threshold,
+        )

@@ -14,6 +14,12 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 from kur1ous.animation import Clip  # noqa: E402
+from kur1ous.dcc._layout import resolve_layout_models  # noqa: E402
+from kur1ous.dcc.blender import (  # noqa: E402
+    blender_rest_vertices_to_canonical,
+    blender_world_matrix_to_canonical_pose,
+    compute_rbd_velocities_and_impulses,
+)
 from kur1ous.dcc.houdini import read_houdini_flip_frame, read_houdini_rbd_frame  # noqa: E402
 from kur1ous.layout import Layout  # noqa: E402
 from kur1ous.model import Model  # noqa: E402
@@ -498,6 +504,65 @@ def test_houdini_simulation_adapters_hostless():
         assert os.path.isfile(res_r.manifest_path)
 
 
+def test_blender_rbd_simulation_adapters_hostless():
+    verts, offsets, indices = _make_cube_mesh(0.5)
+    # Blender Z-up (x, y, z) = (1, 2, 3) with scale (2, 1, 0.5) and cm units (0.01)
+    # -> canonical Y-up (x*2*0.01, z*0.5*0.01, -y*1*0.01) = (0.02, 0.015, -0.02).
+    canon_verts, radius = blender_rest_vertices_to_canonical(
+        [1.0, 2.0, 3.0, -1.0, -2.0, -3.0],
+        scale_xyz=(2.0, 1.0, 0.5),
+        metres_per_unit=0.01,
+    )
+    assert abs(canon_verts[0] - 0.02) < 1e-9
+    assert abs(canon_verts[1] - 0.015) < 1e-9
+    assert abs(canon_verts[2] + 0.02) < 1e-9
+    assert abs(radius - math.sqrt(0.02**2 + 0.015**2 + 0.02**2)) < 1e-9
+
+    # 90 deg rotation around Blender +Z axis -> 90 deg rotation around canonical +Y axis.
+    # Blender matrix_world (row-major, col-vector) with translation (1, 2, 3).
+    mw_z90 = [
+        0.0, -1.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 1.0, 3.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    pos, quat = blender_world_matrix_to_canonical_pose(mw_z90, metres_per_unit=1.0)
+    assert [round(c, 6) for c in pos] == [1.0, 3.0, -2.0], pos
+    assert abs(quat[0] - math.sqrt(0.5)) < 1e-6, quat
+    assert abs(quat[2] - math.sqrt(0.5)) < 1e-6, quat
+
+    # Finite-difference velocities + bounce impulse detection.
+    dt = 1.0 / 24.0
+    times = [0.0, dt, 2.0 * dt, 3.0 * dt]
+    poses = [
+        {"brick": ([0.0, 1.0, 0.0], (1.0, 0.0, 0.0, 0.0))},
+        {"brick": ([0.0, 1.0 - 4.0 * dt, 0.0], (1.0, 0.0, 0.0, 0.0))},
+        {"brick": ([0.0, 1.0 - 8.0 * dt, 0.0], (math.cos(0.1), 0.0, math.sin(0.1), 0.0))},
+        {"brick": ([0.0, 1.0 - 5.0 * dt, 0.0], (math.cos(0.2), 0.0, math.sin(0.2), 0.0))},
+    ]
+    frames = compute_rbd_velocities_and_impulses(
+        times,
+        poses,
+        masses={"brick": 2.0},
+        radii={"brick": 0.5},
+        impulse_threshold=0.5,
+    )
+    assert abs(frames[1].states[0].linear_velocity[1] + 4.0) < 1e-6
+    assert abs(frames[2].states[0].angular_velocity[1] - 0.2 / dt) < 1e-5
+    assert len(frames[3].contacts) == 1
+    assert frames[3].contacts[0].piece_a == "brick"
+    assert frames[3].contacts[0].impulse_magnitude > 10.0
+
+    # Verify export_rbd_multiscale writes .krsm/.krsgeo beside .krsly for self-resolution.
+    with tempfile.TemporaryDirectory() as tmp:
+        rest = [RbdPieceRest("brick", verts, offsets, indices, mass=2.0, bounding_radius=0.5)]
+        res = export_rbd_multiscale(tmp, "self_resolve", rest, frames)
+        layout = Layout.load(res.rest_layout_path)
+        found, missing = resolve_layout_models(layout, tmp)
+        assert not missing, missing
+        assert len(found) == 1
+
+
 if __name__ == "__main__":
     test_flip_knudsen_scale_separation_and_artifacts()
     test_flip_conservation_invariants_pass_and_detect_violations()
@@ -505,4 +570,5 @@ if __name__ == "__main__":
     test_rbd_rest_dedupe_sleeping_islands_impulses_and_subframe()
     test_rbd_fine_debris_aggregation_preserves_momentum()
     test_houdini_simulation_adapters_hostless()
+    test_blender_rbd_simulation_adapters_hostless()
     print("sim cache multiscale tests: ok")

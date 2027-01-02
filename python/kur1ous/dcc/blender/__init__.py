@@ -52,6 +52,13 @@ from .materials import (
     _set_blender_colorspace,
 )
 
+from .simulation import (
+    blender_rest_vertices_to_canonical,
+    blender_world_matrix_to_canonical_pose,
+    compute_rbd_velocities_and_impulses,
+    export_rbd_cache,
+)
+
 #: The plugin the module-level functions delegate to.
 _PLUGIN = BlenderPlugin()
 bind_host_api(_PLUGIN, globals())
